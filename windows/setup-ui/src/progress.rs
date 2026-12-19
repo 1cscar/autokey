@@ -58,16 +58,16 @@ impl OperationKind {
     pub const fn finish_body(self) -> &'static str {
         match self {
             Self::Install => {
-                "已經開著的程式切一次輸入法（Win + 空白鍵）就能開始用。\r\n\r\n如果輸入法清單裡沒有看到善解輸入法：到「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」加入「善解輸入法」。"
+                "已經開著的程式切一次輸入法（Win + 空白鍵）就能開始用。\r\n\r\n如果輸入法清單裡沒有看到簡拼注音：到「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」加入「簡拼注音」。"
             }
             Self::Upgrade => {
-                "新開啟的程式可直接切換善解輸入法（Win + 空白鍵）使用。升級前已經開著的程式（含檔案總管）請重新開啟，或直接登出再登入／重新開機讓所有程式切到新版。\r\n\r\n如果輸入法清單裡沒有看到善解輸入法：到「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」加入「善解輸入法」。"
+                "新開啟的程式可直接切換簡拼注音（Win + 空白鍵）使用。升級前已經開著的程式（含檔案總管）請重新開啟，或直接登出再登入／重新開機讓所有程式切到新版。\r\n\r\n如果輸入法清單裡沒有看到簡拼注音：到「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」加入「簡拼注音」。"
             }
             Self::Repair => {
-                "善解輸入法的檔案與登錄項目已修復完成。若修復前已有程式正在使用善解輸入法，請重新開啟該程式，或登出再登入／重新開機。"
+                "簡拼注音的檔案與登錄項目已修復完成。若修復前已有程式正在使用簡拼注音，請重新開啟該程式，或登出再登入／重新開機。"
             }
             Self::Uninstall => {
-                "已從這台電腦移除善解輸入法。若有程式剛才仍在使用輸入法，待該程式重新開啟後即完全清除。"
+                "已從這台電腦移除簡拼注音。若有程式剛才仍在使用輸入法，待該程式重新開啟後即完全清除。"
             }
         }
     }
@@ -81,16 +81,16 @@ impl OperationKind {
     pub const fn finish_body_reboot(self) -> &'static str {
         match self {
             Self::Install => {
-                "安裝已經完成，但有些正在被使用的檔案要等重新啟動電腦才會換成新版。\r\n\r\n請點選「重新啟動」（而非「關機」後再開機），完整套用這次安裝；重新啟動後再開啟的程式就會使用新版。\r\n\r\n如果輸入法清單裡沒有看到善解輸入法：到「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」加入「善解輸入法」。"
+                "安裝已經完成，但有些正在被使用的檔案要等重新啟動電腦才會換成新版。\r\n\r\n請點選「重新啟動」（而非「關機」後再開機），完整套用這次安裝；重新啟動後再開啟的程式就會使用新版。\r\n\r\n如果輸入法清單裡沒有看到簡拼注音：到「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」加入「簡拼注音」。"
             }
             Self::Upgrade => {
-                "更新已經完成，但有些正在被使用的檔案要等重新啟動電腦才會換成新版。\r\n\r\n請點選「重新啟動」（而非「關機」後再開機），完整套用這次更新；重新啟動後再開啟的程式就會使用新版。\r\n\r\n如果輸入法清單裡沒有看到善解輸入法：到「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」加入「善解輸入法」。"
+                "更新已經完成，但有些正在被使用的檔案要等重新啟動電腦才會換成新版。\r\n\r\n請點選「重新啟動」（而非「關機」後再開機），完整套用這次更新；重新啟動後再開啟的程式就會使用新版。\r\n\r\n如果輸入法清單裡沒有看到簡拼注音：到「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」加入「簡拼注音」。"
             }
             Self::Repair => {
                 "修復已經完成，但有些正在被使用的檔案要等重新啟動電腦才會換成新版。請點選「重新啟動」（而非「關機」後再開機），完整套用這次修復。"
             }
             Self::Uninstall => {
-                "已從這台電腦移除善解輸入法，部分檔案會在重新啟動電腦後清除（請點選「重新啟動」，而非「關機」後再開機）。"
+                "已從這台電腦移除簡拼注音，部分檔案會在重新啟動電腦後清除（請點選「重新啟動」，而非「關機」後再開機）。"
             }
         }
     }
@@ -386,10 +386,10 @@ pub fn format_error(op: OperationKind, code: u32) -> ErrorDisplay {
     let summary = match code {
         ERROR_CANCELLED_CODE => "已取消使用者帳戶控制（UAC）授權，沒有變更任何檔案。",
         ERROR_INSTALL_USEREXIT_CODE => "操作已取消，系統已自動還原先前的狀態。",
-        ERROR_UNKNOWN_PRODUCT_CODE => "這台電腦目前沒有安裝善解輸入法。",
-        ERROR_INSTALL_SOURCE_ABSENT_CODE => "找不到安裝來源檔，請重新執行善解輸入法安裝程式進行修復。",
+        ERROR_UNKNOWN_PRODUCT_CODE => "這台電腦目前沒有安裝簡拼注音。",
+        ERROR_INSTALL_SOURCE_ABSENT_CODE => "找不到安裝來源檔，請重新執行簡拼注音安裝程式進行修復。",
         ERROR_INSTALL_ALREADY_RUNNING_CODE => "目前已有另一個安裝程式正在執行，請稍候完成後再試一次。",
-        ERROR_PRODUCT_VERSION_CODE => "這台電腦已經安裝了相同或較新版本的善解輸入法。",
+        ERROR_PRODUCT_VERSION_CODE => "這台電腦已經安裝了相同或較新版本的簡拼注音。",
         ERROR_INSTALL_FAILURE_CODE => "安裝過程發生錯誤，系統已自動還原先前的狀態。",
         ERR_EXTRACT_RESOURCE_MISSING => "安裝程式內部封裝資料遺失或損毀，請重新下載安裝程式。",
         ERR_EXTRACT_TEMP_FAILED => "無法建立受保護的暫存安裝目錄，請確認磁碟空間與權限。",
@@ -643,19 +643,19 @@ mod tests {
     fn files_in_use_filters_self_and_sanitizes_other_apps() {
         // Self-only entries yield empty list -> silent IDIGNORE.
         let only_self = vec![
-            ("4321".to_owned(), "管理善解輸入法".to_owned()),
-            (r"C:\Apps\Shanjie\SHANJIE-MAINTAIN.EXE".to_owned(), "善解".to_owned()),
-            ("9999".to_owned(), "管理善解輸入法".to_owned()),
+            ("4321".to_owned(), "管理簡拼注音".to_owned()),
+            (r"C:\Apps\Jianpin\SHANJIE-MAINTAIN.EXE".to_owned(), "善解".to_owned()),
+            ("9999".to_owned(), "管理簡拼注音".to_owned()),
         ];
-        assert!(filter_files_in_use(&only_self, 4321, "shanjie-maintain.exe", "管理善解輸入法", &[]).is_empty());
+        assert!(filter_files_in_use(&only_self, 4321, "shanjie-maintain.exe", "管理簡拼注音", &[]).is_empty());
 
         // Mixed self + Notepad yields only Notepad, with paths stripped.
         let mixed = vec![
-            ("4321".to_owned(), "管理善解輸入法".to_owned()),
+            ("4321".to_owned(), "管理簡拼注音".to_owned()),
             ("8888".to_owned(), "未命名 - 記事本".to_owned()),
             (r"C:\Apps\Demo\editor.exe".to_owned(), "".to_owned()),
         ];
-        let got = filter_files_in_use(&mixed, 4321, "shanjie-maintain.exe", "管理善解輸入法", &[]);
+        let got = filter_files_in_use(&mixed, 4321, "shanjie-maintain.exe", "管理簡拼注音", &[]);
         assert_eq!(got, vec!["未命名 - 記事本".to_owned(), "editor.exe".to_owned()]);
     }
 
@@ -736,38 +736,38 @@ mod tests {
     fn files_in_use_never_prompts_for_our_own_processes() {
         // Issue #439: settings and host are ours; their entries must be dropped, not shown.
         let own = vec![
-            (r"C:\Program Files\Shanjie\shanjie-settings.exe".to_owned(), "善解輸入法設定".to_owned()),
+            (r"C:\Program Files\Jianpin\shanjie-settings.exe".to_owned(), "簡拼注音設定".to_owned()),
             ("1234".to_owned(), "SHANJIE-HOST.EXE".to_owned()),
         ];
-        assert!(filter_files_in_use(&own, 4321, "shanjie-maintain.exe", "管理善解輸入法", &[]).is_empty());
+        assert!(filter_files_in_use(&own, 4321, "shanjie-maintain.exe", "管理簡拼注音", &[]).is_empty());
 
         // A third-party app next to our own process still surfaces.
         let mixed = vec![
-            (r"C:\Program Files\Shanjie\shanjie-settings.exe".to_owned(), "善解輸入法設定".to_owned()),
+            (r"C:\Program Files\Jianpin\shanjie-settings.exe".to_owned(), "簡拼注音設定".to_owned()),
             ("8888".to_owned(), "未命名 - 記事本".to_owned()),
         ];
         assert_eq!(
-            filter_files_in_use(&mixed, 4321, "shanjie-maintain.exe", "管理善解輸入法", &[]),
+            filter_files_in_use(&mixed, 4321, "shanjie-maintain.exe", "管理簡拼注音", &[]),
             vec!["未命名 - 記事本".to_owned()]
         );
 
         // PID-only records (the common MSI shape) are dropped through the enumerated own PIDs.
         let pid_only = vec![
-            ("1234".to_owned(), "善解輸入法設定".to_owned()),
+            ("1234".to_owned(), "簡拼注音設定".to_owned()),
             ("5678".to_owned(), "未命名 - 記事本".to_owned()),
         ];
         assert_eq!(
-            filter_files_in_use(&pid_only, 4321, "shanjie-maintain.exe", "管理善解輸入法", &[1234]),
+            filter_files_in_use(&pid_only, 4321, "shanjie-maintain.exe", "管理簡拼注音", &[1234]),
             vec!["未命名 - 記事本".to_owned()]
         );
 
         // The built-in FilesInUse may report the bare process stem without `.exe`.
         let stem_only = vec![
-            ("shanjie-settings".to_owned(), "善解輸入法設定".to_owned()),
+            ("shanjie-settings".to_owned(), "簡拼注音設定".to_owned()),
             ("8888".to_owned(), "未命名 - 記事本".to_owned()),
         ];
         assert_eq!(
-            filter_files_in_use(&stem_only, 4321, "shanjie-maintain.exe", "管理善解輸入法", &[]),
+            filter_files_in_use(&stem_only, 4321, "shanjie-maintain.exe", "管理簡拼注音", &[]),
             vec!["未命名 - 記事本".to_owned()]
         );
     }

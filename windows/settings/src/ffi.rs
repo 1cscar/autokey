@@ -30,15 +30,15 @@ const VER_CSTR_BUF: [u8; VER_BYTES.len() + 1] = {
 };
 
 const PRODUCT_NAME_CSTR: &CStr = if cfg!(feature = "release-ids") {
-    c"善解輸入法"
+    c"簡拼注音"
 } else {
-    c"善解輸入法（開發版）"
+    c"簡拼注音（開發版）"
 };
 
 const WINDOW_TITLE_CSTR: &CStr = if cfg!(feature = "release-ids") {
-    c"善解輸入法設定"
+    c"簡拼注音設定"
 } else {
-    c"善解輸入法（開發版）設定"
+    c"簡拼注音（開發版）設定"
 };
 
 fn into_c_str(s: String) -> *mut c_char {

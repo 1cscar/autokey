@@ -34,10 +34,10 @@ fn main() {
                 version_str: &ver_str,
                 is_dll: true,
                 product_name: &product_name,
-                file_description: "善解輸入法文字服務",
+                file_description: "簡拼注音文字服務",
                 internal_name: dll_name,
                 original_filename: dll_name,
-                company_name: "善解輸入法",
+                company_name: "簡拼注音",
             },
         );
         println!("cargo:rustc-cdylib-link-arg={}", res.display());

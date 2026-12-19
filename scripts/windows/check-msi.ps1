@@ -146,7 +146,7 @@ $expectedDirs = [Collections.Specialized.OrderedDictionary]::new([StringComparer
 $expectedDirs.Add('TARGETDIR',            @{ Parent = $null;                  Name = 'SourceDir'; ExactName = $true })
 $expectedDirs.Add('ProgramFiles64Folder', @{ Parent = 'TARGETDIR';            Name = '.';         ExactName = $false })
 $expectedDirs.Add('ProgramMenuFolder',    @{ Parent = 'TARGETDIR';            Name = '.';         ExactName = $false })
-$expectedDirs.Add('InstallDir',           @{ Parent = 'ProgramFiles64Folder'; Name = 'Shanjie';   ExactName = $true })
+$expectedDirs.Add('InstallDir',           @{ Parent = 'ProgramFiles64Folder'; Name = 'Jianpin';   ExactName = $true })
 $expectedDirs.Add('DataDir',              @{ Parent = 'InstallDir';           Name = 'data';      ExactName = $true })
 $expectedDirs.Add('LexiconDir',           @{ Parent = 'DataDir';              Name = 'lexicon';   ExactName = $true })
 $expectedDirs.Add('PacksDir',             @{ Parent = 'DataDir';              Name = 'packs';     ExactName = $true })
@@ -608,7 +608,7 @@ $productNode = @(Nodes '/w:Wix/w:Product')
 $msiProductName = if ($productNode.Count -eq 1) { Attr $productNode[0] 'Name' } else { '' }
 $msiVersion = if ($productNode.Count -eq 1) { Attr $productNode[0] 'Version' } else { '' }
 Write-Host "MSI Product: Name='$msiProductName' Version='$msiVersion'"
-if ($msiProductName -cne '善解輸入法') { Fail 'Product' "MSI Product/@Name is '$msiProductName', expected '善解輸入法'" }
+if ($msiProductName -cne '簡拼注音') { Fail 'Product' "MSI Product/@Name is '$msiProductName', expected '簡拼注音'" }
 
 $forbiddenNetDlls = @(
     'winhttp.dll', 'wininet.dll', 'ws2_32.dll', 'wsock32.dll', 'dnsapi.dll', 'urlmon.dll',
@@ -1794,7 +1794,7 @@ foreach ($c in Nodes '//w:Control') {
     }
 }
 # The exit page's sentence: shown by WiX's OptionalText control only when NOT Installed (the whole condition, as shanjie.wxs gets it from WiX).
-$finishText = '善解輸入法已經裝好。首次安裝可直接切輸入法使用；若為升級，請重開已開啟的程式或登出再登入。'
+$finishText = '簡拼注音已經裝好。首次安裝可直接切輸入法使用；若為升級，請重開已開啟的程式或登出再登入。'
 $optional = @(Nodes "//w:Dialog[@Id='ExitDialog']/w:Control[@Id='OptionalText']")
 if ($optional.Count -ne 1) { Fail 'Dialogs' 'ExitDialog has no OptionalText control' }
 elseif (-not (@(Nodes "w:Condition[@Action='show']" $optional[0]) | Where-Object { $_.InnerText.Trim() -ceq 'WIXUI_EXITDIALOGOPTIONALTEXT AND NOT Installed' })) { Fail 'Dialogs' 'ExitDialog/OptionalText is not shown only when NOT Installed' }
@@ -1873,7 +1873,7 @@ if ($shortcuts.Count -ne 1) {
     }
     if ((Attr $sc 'Id') -cne 'StartMenuSettings') { Fail 'Shortcut' "Id is '$(Attr $sc 'Id')', expected 'StartMenuSettings'" }
     if ((Attr $sc 'Directory') -cne 'ProgramMenuFolder') { Fail 'Shortcut' "Directory is '$(Attr $sc 'Directory')', expected 'ProgramMenuFolder'" }
-    if ((Attr $sc 'Name') -cne '善解輸入法設定') { Fail 'Shortcut' "Name is '$(Attr $sc 'Name')', expected '善解輸入法設定'" }
+    if ((Attr $sc 'Name') -cne '簡拼注音設定') { Fail 'Shortcut' "Name is '$(Attr $sc 'Name')', expected '簡拼注音設定'" }
     $sn = Attr $sc 'ShortName'
     if ($null -ne $sn -and $sn -cnotmatch '^[A-Za-z0-9_~-]{1,8}(\.[A-Za-z0-9_~-]{1,3})?$') {
         Fail 'Shortcut' "ShortName '$sn' does not match 8.3 pattern"
@@ -1894,12 +1894,12 @@ foreach ($t in 'Class', 'Extension', 'RemoveFile', 'RemoveFolder', 'CreateFolder
 }
 
 # ---- registry: the Run value + the 8 64-bit ARP rows (WIN-W11 S4) ----
-$arpKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Shanjie'
+$arpKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Jianpin'
 $expectedReg = [ordered]@{
     "HKLM|Software\Microsoft\Windows\CurrentVersion\Run|Shanjie" = @{ Type = 'string'; Value = "`"[$installId]shanjie-host.exe`" --resident --logon" }
-    "HKLM|$arpKey|DisplayName"                                   = @{ Type = 'string'; Value = '善解輸入法' }
+    "HKLM|$arpKey|DisplayName"                                   = @{ Type = 'string'; Value = '簡拼注音' }
     "HKLM|$arpKey|DisplayVersion"                                = @{ Type = 'string'; Value = $msiVersion }
-    "HKLM|$arpKey|Publisher"                                     = @{ Type = 'string'; Value = '善解輸入法' }
+    "HKLM|$arpKey|Publisher"                                     = @{ Type = 'string'; Value = '簡拼注音' }
     "HKLM|$arpKey|UninstallString"                               = @{ Type = 'string'; Value = "`"[$installId]shanjie-maintain.exe`" --uninstall" }
     "HKLM|$arpKey|ModifyPath"                                    = @{ Type = 'string'; Value = "`"[$installId]shanjie-maintain.exe`" --modify" }
     "HKLM|$arpKey|QuietUninstallString"                          = @{ Type = 'string'; Value = "`"[$installId]shanjie-maintain.exe`" --uninstall --quiet" }

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Deterministic generator and verifier for windows/assets/shanjie.ico.
 
-Generates multi-resolution frames from the official app icon PNGs in site/assets/:
+Generates multi-resolution frames from the Windows icon PNGs in windows/assets/icon/:
   - 16, 24, 32, 48, 64, 96, 128: 32-bpp BGRA BI_RGB DIB (BITMAPINFOHEADER with
     biHeight = 2*h, bottom-up BGRA pixels, plus 1-bpp AND mask derived from
     alpha == 0 padded to 4-byte rows).
-  - 256: exact raw PNG bytes of site/assets/shanjie-icon-256.png (bWidth = 0, bHeight = 0).
+  - 256: exact raw PNG bytes of windows/assets/icon/shanjie-icon-256.png (bWidth = 0, bHeight = 0).
 
 Uses only Python 3 standard library for bit-exact reproducibility across platforms.
 """
@@ -314,7 +314,7 @@ def verify_ico(ico_bytes: bytes, expected_256_png: bytes) -> list[tuple[int, str
 def main() -> int:
     repo = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--assets", type=Path, default=repo / "site" / "assets")
+    parser.add_argument("--assets", type=Path, default=repo / "windows" / "assets" / "icon")
     parser.add_argument("--out", type=Path, default=repo / "windows" / "assets" / "shanjie.ico")
     parser.add_argument("--check", action="store_true", help="verify existing .ico matches deterministic output")
     args = parser.parse_args()

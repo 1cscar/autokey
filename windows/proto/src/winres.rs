@@ -42,11 +42,11 @@ pub fn env_version() -> (String, (u16, u16, u16)) {
     (raw, parsed)
 }
 
-/// Reads `SHANJIE_PRODUCT_NAME` from the build environment (default `"善解輸入法"`), appending
+/// Reads `SHANJIE_PRODUCT_NAME` from the build environment (default `"簡拼注音"`), appending
 /// `"（開發版）"` for non-release builds when `dev_suffix` is true.
 #[allow(dead_code)]
 pub fn env_product_name(release: bool) -> String {
-    let base = std::env::var("SHANJIE_PRODUCT_NAME").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "善解輸入法".to_owned());
+    let base = std::env::var("SHANJIE_PRODUCT_NAME").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "簡拼注音".to_owned());
     assert!(!base.contains('\0'), "SHANJIE_PRODUCT_NAME must not contain NUL");
     if release {
         base
@@ -368,11 +368,11 @@ mod tests {
             version: (1, 2, 3),
             version_str: "1.2.3",
             is_dll: true,
-            product_name: "善解輸入法",
-            file_description: "善解輸入法文字服務",
+            product_name: "簡拼注音",
+            file_description: "簡拼注音文字服務",
             internal_name: "shanjie_tip.dll",
             original_filename: "shanjie_tip.dll",
-            company_name: "善解輸入法",
+            company_name: "簡拼注音",
         };
         let res = build_version_res(&info);
         assert_eq!(res.len() % 4, 0, ".res must end on 4-byte boundary");
@@ -431,7 +431,7 @@ mod tests {
             map.insert(k, v);
             cur = align4(cur + entry_len);
         }
-        assert_eq!(map.get("ProductName").map(String::as_str), Some("善解輸入法"));
+        assert_eq!(map.get("ProductName").map(String::as_str), Some("簡拼注音"));
         assert_eq!(map.get("ProductVersion").map(String::as_str), Some("1.2.3"));
         assert_eq!(map.get("FileVersion").map(String::as_str), Some("1.2.3"));
         assert_eq!(map.get("OriginalFilename").map(String::as_str), Some("shanjie_tip.dll"));
@@ -457,11 +457,11 @@ mod tests {
             version: (0, 6, 1),
             version_str: "0.6.1",
             is_dll: false,
-            product_name: "善解輸入法",
-            file_description: "善解輸入法設定",
+            product_name: "簡拼注音",
+            file_description: "簡拼注音設定",
             internal_name: "shanjie-settings.exe",
             original_filename: "shanjie-settings.exe",
-            company_name: "善解輸入法",
+            company_name: "簡拼注音",
         };
         let res = build_version_and_icon_res(&info, ico);
         assert_eq!(res.len() % 4, 0, ".res must end on a 4-byte boundary");

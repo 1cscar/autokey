@@ -6,11 +6,11 @@
 //! - `KillHost` (deferred, system): ends every process whose image path is the installed `shanjie-host.exe` (its CustomActionData).
 //! - `InstallTipLayout` (deferred, impersonated, first-time install only): verifies the installing user's token and loaded
 //!   `HKEY_USERS\<SID>` hive, then dynamically loads System32 `input.dll` and calls `InstallLayoutOrTip` to add the RELEASE TIP.
-//! - `DeleteSettings` (deferred, impersonated): deletes the uninstalling user's `HKCU\Software\Shanjie` without following registry links.
+//! - `DeleteSettings` (deferred, impersonated): deletes the uninstalling user's `HKCU\Software\Jianpin` without following registry links.
 //! - `DeleteMemory` (deferred, impersonated): resolves `HKLM\...\ProfileList\<user_sid>\ProfileImagePath` (expanding ONLY leading
-//!   `%SystemDrive%`), walks `\??\<profile_root>\AppData\Local\Shanjie\learning` layer-by-layer with `NtOpenFile`
+//!   `%SystemDrive%`), walks `\??\<profile_root>\AppData\Local\Jianpin\learning` layer-by-layer with `NtOpenFile`
 //!   (`FILE_OPEN_REPARSE_POINT`), verifies `!REPARSE_POINT` and strict `Owner == user_sid`, and handle-relative deletes only the
-//!   4 whitelisted learning/lock files plus empty `learning` & `Shanjie` directories.
+//!   4 whitelisted learning/lock files plus empty `learning` & `Jianpin` directories.
 //!
 //! Only the Windows code is Windows-only (`ca`); the rules it applies (`DLGTEMPLATE` construction, dialog answer,
 //! `ProfileImagePath` expansion, path comparison, settings/memory layers, TIP layout string formatting) are plain functions here,
@@ -146,13 +146,13 @@ pub fn build_ask_keep_template() -> Vec<u32> {
     b.push_i16(128); // cy
     b.push_u16(0); // menu (none)
     b.push_u16(0); // window class (default dialog class)
-    b.push_wstr("善解輸入法"); // title
+    b.push_wstr("簡拼注音"); // title
     // DS_SETFONT fields: pointsize + typeface
     b.push_u16(9);
     b.push_wstr("Microsoft JhengHei UI");
 
     // 1-2: Static instructions (no links, no edit controls)
-    b.push_item(WS_CHILD | WS_VISIBLE | SS_LEFT, 12, 10, 236, 14, 0xFFFF, ATOM_STATIC, "要解除安裝善解輸入法嗎？");
+    b.push_item(WS_CHILD | WS_VISIBLE | SS_LEFT, 12, 10, 236, 14, 0xFFFF, ATOM_STATIC, "要解除安裝簡拼注音嗎？");
     b.push_item(
         WS_CHILD | WS_VISIBLE | SS_LEFT,
         12,
@@ -161,7 +161,7 @@ pub fn build_ask_keep_template() -> Vec<u32> {
         24,
         0xFFFF,
         ATOM_STATIC,
-        "開著的 App 如果還在用善解輸入法，要等那些 App 重新開啟之後，善解輸入法才會完全移除。",
+        "開著的 App 如果還在用簡拼注音，要等那些 App 重新開啟之後，簡拼注音才會完全移除。",
     );
     // 3-4: Two checkboxes (checked by default in WM_INITDIALOG)
     b.push_item(WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 12, 56, 236, 12, ID_KEEP_SETTINGS, ATOM_BUTTON, "保留設定");
@@ -293,13 +293,13 @@ pub fn expand_profile_image_path(raw: &[u16], sys_win_dir: &[u16]) -> Option<Vec
 }
 
 /// The settings key `DeleteSettings` removes, as the layers it opens one by one under the user's hive: the RELEASE identity's
-/// `Software\Shanjie` (the installer only installs that identity). `None` if the table held an empty layer.
+/// `Software\Jianpin` (the installer only installs that identity). `None` if the table held an empty layer.
 pub fn settings_layers() -> Option<Vec<&'static str>> {
     let v: Vec<&'static str> = RELEASE.settings_key.split('\\').collect();
     (v.len() >= 2 && v.iter().all(|s| !s.is_empty())).then_some(v)
 }
 
-/// The `%LOCALAPPDATA%` subfolder `DeleteMemory` cleans: the RELEASE identity's `Shanjie`.
+/// The `%LOCALAPPDATA%` subfolder `DeleteMemory` cleans: the RELEASE identity's `Jianpin`.
 pub fn memory_timing_dir() -> &'static str {
     RELEASE.timing_dir
 }
@@ -327,7 +327,7 @@ pub fn format_tip_layout_string(lang_id: u16, clsid: u128, profile: u128) -> Str
 }
 
 /// Returns the `InstallLayoutOrTip` descriptor string for the RELEASE identity:
-/// `"0x0404:{CFF5E6BC-DCCE-4B58-8B53-FD7E67C8D182}{0D7B85A2-A8B7-44DB-9A6D-92A5534F0FD9}"`.
+/// `"0x0404:{CE257EDD-B4AF-4B81-8ECE-17ABB9130231}{73D7F8C7-44C0-4EE5-93EE-97A35E169C5D}"`.
 pub fn release_tip_layout_string() -> String {
     format_tip_layout_string(LANGID_ZH_TW, RELEASE.clsid, RELEASE.profile)
 }
@@ -391,7 +391,7 @@ mod tests {
         assert_eq!(words[9], 0, "no menu");
         assert_eq!(words[10], 0, "default dialog class");
         let (title, mut pos) = read_wstr(11);
-        assert_eq!(title, "善解輸入法");
+        assert_eq!(title, "簡拼注音");
         let pt = words[pos];
         assert_eq!(pt, 9);
         let (font, next_pos) = read_wstr(pos + 1);
@@ -464,12 +464,12 @@ mod tests {
 
     #[test]
     fn paths_compare_ignoring_ascii_case_only() {
-        let p = w(r"C:\Program Files\Shanjie\shanjie-host.exe");
-        assert!(same_path(&p, &w(r"c:\PROGRAM FILES\shanjie\SHANJIE-HOST.EXE")));
-        assert!(!same_path(&p, &w(r"C:\Program Files\shanjie-dev\shanjie-host.exe")), "the development build's host");
-        assert!(!same_path(&p, &w(r"C:\Program Files\Shanjie\shanjie-host.exe ")), "a longer path");
-        assert!(!same_path(&p, &w(r"C:\Program Files\Shanjie\shanjie-host.ex")), "a shorter path");
-        assert!(!same_path(&p, &w(r"D:\Program Files\Shanjie\shanjie-host.exe")), "another drive");
+        let p = w(r"C:\Program Files\Jianpin\shanjie-host.exe");
+        assert!(same_path(&p, &w(r"c:\PROGRAM FILES\jianpin\SHANJIE-HOST.EXE")));
+        assert!(!same_path(&p, &w(r"C:\Program Files\jianpin-dev\shanjie-host.exe")), "the development build's host");
+        assert!(!same_path(&p, &w(r"C:\Program Files\Jianpin\shanjie-host.exe ")), "a longer path");
+        assert!(!same_path(&p, &w(r"C:\Program Files\Jianpin\shanjie-host.ex")), "a shorter path");
+        assert!(!same_path(&p, &w(r"D:\Program Files\Jianpin\shanjie-host.exe")), "another drive");
         assert!(!same_path(&w("É"), &w("é")), "non-ASCII letters are compared exactly");
         assert!(!same_path(&w("@"), &w("`")), "only letters fold");
         assert!(same_path(&[], &[]));
@@ -477,14 +477,14 @@ mod tests {
 
     #[test]
     fn only_a_drive_absolute_host_path_is_a_parameter() {
-        assert!(is_host_path(&w(r"C:\Program Files\Shanjie\shanjie-host.exe")));
+        assert!(is_host_path(&w(r"C:\Program Files\Jianpin\shanjie-host.exe")));
         assert!(is_host_path(&w(r"d:\x\SHANJIE-HOST.EXE")));
         assert!(!is_host_path(&w("")), "empty CustomActionData");
         assert!(!is_host_path(&w("shanjie-host.exe")), "a bare name");
         assert!(!is_host_path(&w(r"C:shanjie-host.exe")), "drive-relative");
         assert!(!is_host_path(&w(r"\\server\share\shanjie-host.exe")), "UNC");
-        assert!(!is_host_path(&w(r"C:\Program Files\Shanjie\notepad.exe")), "another program");
-        assert!(!is_host_path(&w(r"C:\Program Files\Shanjie\xshanjie-host.exe")), "a name that only ends the same");
+        assert!(!is_host_path(&w(r"C:\Program Files\Jianpin\notepad.exe")), "another program");
+        assert!(!is_host_path(&w(r"C:\Program Files\Jianpin\xshanjie-host.exe")), "a name that only ends the same");
         assert!(!is_host_path(&w(r"C:\shanjie-host.exe.bak")));
         assert!(!is_host_path(&w("C:\\a\0\\shanjie-host.exe")), "a NUL inside");
         assert!(!is_host_path(&w(r"C:\shanjie-host.exe")), "the drive root: never where the installer puts it");
@@ -492,9 +492,9 @@ mod tests {
 
     #[test]
     fn the_settings_key_and_memory_dir_are_the_release_identitys() {
-        assert_eq!(settings_layers(), Some(vec!["Software", "Shanjie"]));
-        assert_eq!(RELEASE.settings_key, r"Software\Shanjie");
-        assert_eq!(memory_timing_dir(), "Shanjie");
+        assert_eq!(settings_layers(), Some(vec!["Software", "Jianpin"]));
+        assert_eq!(RELEASE.settings_key, r"Software\Jianpin");
+        assert_eq!(memory_timing_dir(), "Jianpin");
     }
 
     #[test]
@@ -506,8 +506,8 @@ mod tests {
             "{00000001-0002-0003-0004-000000000005}"
         );
         assert_eq!(format_guid_braced(u128::MAX), "{FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF}");
-        assert_eq!(format_guid_braced(RELEASE.clsid), "{CFF5E6BC-DCCE-4B58-8B53-FD7E67C8D182}");
-        assert_eq!(format_guid_braced(RELEASE.profile), "{0D7B85A2-A8B7-44DB-9A6D-92A5534F0FD9}");
+        assert_eq!(format_guid_braced(RELEASE.clsid), "{CE257EDD-B4AF-4B81-8ECE-17ABB9130231}");
+        assert_eq!(format_guid_braced(RELEASE.profile), "{73D7F8C7-44C0-4EE5-93EE-97A35E169C5D}");
 
         let custom = format_tip_layout_string(0x0009, 0x0000000a_000b_000c_000d_00000000000e, 0);
         assert_eq!(custom, "0x0009:{0000000A-000B-000C-000D-00000000000E}{00000000-0000-0000-0000-000000000000}");
@@ -516,7 +516,7 @@ mod tests {
         let rel = release_tip_layout_string();
         assert_eq!(
             rel,
-            "0x0404:{CFF5E6BC-DCCE-4B58-8B53-FD7E67C8D182}{0D7B85A2-A8B7-44DB-9A6D-92A5534F0FD9}"
+            "0x0404:{CE257EDD-B4AF-4B81-8ECE-17ABB9130231}{73D7F8C7-44C0-4EE5-93EE-97A35E169C5D}"
         );
         assert!(rel.is_ascii());
         assert!(!rel.contains('\0'));

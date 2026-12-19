@@ -5,18 +5,18 @@
 
 use crate::progress::OperationKind;
 
-pub const WELCOME_MAINTAIN_HEADING: &str = "管理善解輸入法";
+pub const WELCOME_MAINTAIN_HEADING: &str = "管理簡拼注音";
 pub const SAME_INSTALLED_HEADING: &str = "這個版本已經裝好了";
 pub const NEWER_INSTALLED_HEADING: &str = "已經裝了更新的版本";
-pub const NOT_INSTALLED_HEADING: &str = "善解輸入法";
-pub const UNINSTALL_CONFIRM_HEADING: &str = "解除安裝善解輸入法";
+pub const NOT_INSTALLED_HEADING: &str = "簡拼注音";
+pub const UNINSTALL_CONFIRM_HEADING: &str = "解除安裝簡拼注音";
 
 pub fn welcome_install_heading(ver: &str) -> String {
-    format!("善解輸入法 {ver}")
+    format!("簡拼注音 {ver}")
 }
 
 pub fn welcome_upgrade_heading(ver: &str) -> String {
-    format!("更新善解輸入法 {ver}")
+    format!("更新簡拼注音 {ver}")
 }
 
 /// Representative heading samples covering every `Page` variant and every version-string digit/dot

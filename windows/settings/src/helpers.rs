@@ -74,17 +74,17 @@ pub fn parse_cli_mode(args: &[String]) -> Option<CliMode> {
 
 pub(crate) const fn product_name() -> &'static str {
     if cfg!(feature = "release-ids") {
-        "善解輸入法"
+        "簡拼注音"
     } else {
-        "善解輸入法（開發版）"
+        "簡拼注音（開發版）"
     }
 }
 
 pub(crate) const fn window_title_str() -> &'static str {
     if cfg!(feature = "release-ids") {
-        "善解輸入法設定"
+        "簡拼注音設定"
     } else {
-        "善解輸入法（開發版）設定"
+        "簡拼注音（開發版）設定"
     }
 }
 
@@ -94,7 +94,7 @@ pub(crate) fn memory_status_text(host_cfg: Option<ClientConfig>) -> &'static str
         Some(c) if c.learning_status_flags & LEARNING_STATUS_UNAVAILABLE != 0 => "選字記憶狀態：尚未啟用持久化（目前僅於本次工作階段暫存）。",
         Some(c) if c.learning_status_flags & LEARNING_STATUS_CANNOT_SAVE != 0 => "選字記憶狀態：上次儲存失敗，請檢查本機存取權限。",
         Some(_) => "選字記憶狀態：運作正常。",
-        None => "選字記憶狀態：尚未連線到善解輸入法常駐程序。",
+        None => "選字記憶狀態：尚未連線到簡拼注音常駐程序。",
     }
 }
 
@@ -606,9 +606,9 @@ mod win {
 
     pub(crate) fn window_title() -> PCWSTR {
         if cfg!(feature = "release-ids") {
-            w!("善解輸入法設定")
+            w!("簡拼注音設定")
         } else {
-            w!("善解輸入法（開發版）設定")
+            w!("簡拼注音（開發版）設定")
         }
     }
 
@@ -875,7 +875,7 @@ mod tests {
 
     #[test]
     fn mutex_name_tracks_build_identity() {
-        let prefix = if cfg!(feature = "release-ids") { "shanjie-" } else { "shanjie-dev-" };
+        let prefix = if cfg!(feature = "release-ids") { "jianpin-" } else { "jianpin-dev-" };
         let m_gui = mutex_name("S-1-5-21-1-2-3-1001", 2);
         let m_upd = updater_mutex_name("S-1-5-21-1-2-3-1001", 2);
         let m_clr = clear_learning_mutex_name("S-1-5-21-1-2-3-1001", 2);

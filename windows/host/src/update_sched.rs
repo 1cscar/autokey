@@ -148,7 +148,7 @@ mod win_impl {
     }
 
     pub fn spawn(install_dir: PathBuf) {
-        if !scheduling_enabled(cfg!(feature = "release-ids"), cfg!(feature = "timing"), shanjie_win_proto::APP_VERSION.tuple()) {
+        if !shanjie_win_proto::UPDATES_ENABLED || !scheduling_enabled(cfg!(feature = "release-ids"), cfg!(feature = "timing"), shanjie_win_proto::APP_VERSION.tuple()) {
             return;
         }
         let _ = std::thread::Builder::new().spawn(move || {

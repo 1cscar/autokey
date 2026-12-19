@@ -833,12 +833,12 @@ Windows 版標點候選註記（`docs/spec/keys-and-composition.md` §8.3）：W
 
 | 項目 | 開發版身分 | 正式版身分（MSI 裝的） |
 |---|---|---|
-| 安裝資料夾 | `C:\Program Files\shanjie-dev\`（手動複製） | `C:\Program Files\Shanjie\` |
+| 安裝資料夾 | `C:\Program Files\jianpin-dev\`（手動複製） | `C:\Program Files\Jianpin\` |
 | CLSID、設定檔 GUID、顯示屬性 GUID | 一組 | 另一組 |
-| 設定檔名稱 | 善解輸入法（開發版） | 善解輸入法 |
-| pipe 名稱開頭 | `shanjie-dev-` | `shanjie-` |
-| 設定的登錄位置 | `HKCU\Software\shanjie-dev` | `HKCU\Software\Shanjie` |
-| 使用者本機資料夾（選字記憶 `learning\` 與 `host.lock`，§5.5、§6.7；帶 `timing` 建置亦放計時檔，§3.11） | `%LOCALAPPDATA%\shanjie-dev\` | `%LOCALAPPDATA%\Shanjie\` |
+| 設定檔名稱 | 簡拼注音（開發版） | 簡拼注音 |
+| pipe 名稱開頭 | `jianpin-dev-` | `jianpin-` |
+| 設定的登錄位置 | `HKCU\Software\jianpin-dev` | `HKCU\Software\Jianpin` |
+| 使用者本機資料夾（選字記憶 `learning\` 與 `host.lock`，§5.5、§6.7；帶 `timing` 建置亦放計時檔，§3.11） | `%LOCALAPPDATA%\jianpin-dev\` | `%LOCALAPPDATA%\Jianpin\` |
 
 - 名稱表在 `windows/proto/src/ids.rs`（`DEV`、`RELEASE` 兩組常數，兩組永遠都編；這個建置用的是 `IDS`）。cargo feature `release-ids`（`shanjie-win-proto`、`shanjie-tip`、`shanjie-host`、`shanjie-settings`、`shanjie-setup-ui`、`shanjie-maintain`、`shanjie-setup` 各一個，開了其中一個會連動 `shanjie-win-proto` 的）選正式版身分；不開就是開發版身分。`shanjie-tip` 的 `guids.rs`、pipe 名稱（`shanjie_win_proto::pipe_name`）、常駐程序與設定程式讀寫設定的路徑（`startup::settings_subkey`）、設定程式單實例 mutex 與視窗標題（「善解輸入法設定」／「善解輸入法（開發版）設定」）、使用者本機資料夾（`timing_dir`）都從 `IDS` 取，程式裡沒有別的字面值。
 - 不屬於身分的：安裝資料夾（每個 exe 從自己的路徑找旁邊的檔，§3.3）與候選窗的視窗類別名（DLL 註冊的類別只屬於那個模組，兩個 DLL 在同一個程序裡不衝突）。

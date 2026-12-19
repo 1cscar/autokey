@@ -477,8 +477,8 @@ pub fn validated_open_update_version(release_ids: bool, timing: bool, current: (
 /// Formats fixed local zh-TW notification strings interpolating ONLY numeric `(major, minor, patch)` (W9-05).
 pub fn notification_text(ver: (u16, u16, u16)) -> (&'static str, String) {
     (
-        "善解輸入法有新版本",
-        format!("已推出善解輸入法 {}.{}.{}，按一下前往下載頁面。", ver.0, ver.1, ver.2),
+        "簡拼注音有新版本",
+        format!("已推出簡拼注音 {}.{}.{}，按一下前往下載頁面。", ver.0, ver.1, ver.2),
     )
 }
 
@@ -704,6 +704,11 @@ mod win_impl {
     /// and returns the resulting `UpdateState`.
     pub fn check_now() -> UpdateState {
         let mut st = reg::read_update_state();
+        if !shanjie_win_proto::UPDATES_ENABLED {
+            // No network and no registry write.
+            st.available_version = None;
+            return st;
+        }
         let current = shanjie_win_proto::APP_VERSION.tuple();
         let now = now_unix();
         st.last_check_unix = now;
@@ -729,6 +734,9 @@ mod win_impl {
 
     /// Opens the official GitHub release page for `ver` in the user's browser (W9-02).
     pub(crate) fn open_download_page_checked(hwnd: Option<HWND>, ver: (u16, u16, u16)) -> bool {
+        if !shanjie_win_proto::UPDATES_ENABLED {
+            return false;
+        }
         let url = download_url_for(ver);
         let url_w = wide_nul(&url);
         // SAFETY: hardcoded official HTTPS release-tag URL template with strictly numeric version components.
@@ -903,7 +911,7 @@ mod win_impl {
                 Anonymous: NOTIFYICONDATAW_0 { uVersion: NOTIFYICON_VERSION_4 },
                 ..Default::default()
             };
-            copy_wide_trunc(&mut nid.szTip, "善解輸入法");
+            copy_wide_trunc(&mut nid.szTip, "簡拼注音");
             copy_wide_trunc(&mut nid.szInfoTitle, title);
             copy_wide_trunc(&mut nid.szInfo, &body);
 
@@ -929,6 +937,9 @@ mod win_impl {
     /// Background `--check-update` entrypoint: verifies feed, updates HKCU, and shows native notification
     /// ONLY if both `UpdateAutoCheck` and `UpdateNotify` are enabled and a newer version is available.
     pub fn run_background_check() {
+        if !shanjie_win_proto::UPDATES_ENABLED {
+            return;
+        }
         let st = check_now();
         if st.auto_check && st.notify && st.status == UpdateStatus::Available {
             if let Some(ver) = st.available_version {

@@ -238,7 +238,7 @@ mod file {
         }
     }
 
-    /// `%LOCALAPPDATA%\<ids::IDS.timing_dir>\timing\<prefix>-<pid>.txt` (`shanjie-dev` or `Shanjie`); the folder is made by the driver script, never by the TIP or the host.
+    /// `%LOCALAPPDATA%\<ids::IDS.timing_dir>\timing\<prefix>-<pid>.txt` (`jianpin-dev` or `Jianpin`); the folder is made by the driver script, never by the TIP or the host.
     fn open_file(prefix: &str) -> Option<std::fs::File> {
         if !is_medium() {
             return None;

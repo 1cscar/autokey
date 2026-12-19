@@ -26,7 +26,7 @@ use crate::theme::{
     ROW_GAP_DIP, SEAL_SIZE_DIP, SMALL_PT, STEP_DOT_SIZE_DIP, TITLE_PT, VERTICAL_INSET_DIP,
     WINDOW_HEIGHT_DIP, WINDOW_WIDTH_DIP,
 };
-use crate::title_font::{EmbeddedTitleFont, TITLE_FONT_FACE, TITLE_FONT_FALLBACK_FACE};
+use crate::title_font::{EmbeddedTitleFont, TITLE_FONT_COVERS_HEADINGS, TITLE_FONT_FACE, TITLE_FONT_FALLBACK_FACE};
 use crate::version::{self, InstallRelation, Version};
 use crate::AppMode;
 use std::cell::RefCell;
@@ -108,7 +108,7 @@ const ODS_NOFOCUSRECT: u32 = 0x0200;
 const STEP_FIRST: &str = "歡迎";
 const STEP_LAST: &str = "完成";
 
-const WELCOME_DETAILS_TEXT: &str = "安裝位置：C:\\Program Files\\Shanjie\\（供這台電腦的所有使用者使用，安裝與移除時會由系統請求管理員權限）。\r\n升級與修復會保留原有的設定與選字記憶；隨時可於「設定 → 應用程式 → 已安裝的應用程式」中修復或解除安裝。\r\n授權：程式 Apache-2.0；詞庫 MIT（小麥注音）；語言模型與擴充詞庫 CC BY-SA 4.0；介面字型 SIL OFL 1.1（Noto Serif TC）。";
+const WELCOME_DETAILS_TEXT: &str = "安裝位置：C:\\Program Files\\Jianpin\\（供這台電腦的所有使用者使用，安裝與移除時會由系統請求管理員權限）。\r\n升級與修復會保留原有的設定與選字記憶；隨時可於「設定 → 應用程式 → 已安裝的應用程式」中修復或解除安裝。\r\n授權：程式 Apache-2.0；詞庫 MIT（小麥注音）；語言模型與擴充詞庫 CC BY-SA 4.0；介面字型 SIL OFL 1.1（Noto Serif TC）。";
 
 /// Configuration handed to `ui::run`.
 pub struct UiConfig {
@@ -378,10 +378,10 @@ pub fn window_class_name(mode: AppMode) -> &'static str {
 
 pub fn window_title_for(mode: AppMode, action: CliAction) -> &'static str {
     match mode {
-        AppMode::Maintain => "管理善解輸入法",
+        AppMode::Maintain => "管理簡拼注音",
         AppMode::Setup => match action {
-            CliAction::Modify | CliAction::Uninstall | CliAction::Repair | CliAction::UninstallQuiet => "管理善解輸入法",
-            CliAction::Default => "安裝善解輸入法",
+            CliAction::Modify | CliAction::Uninstall | CliAction::Repair | CliAction::UninstallQuiet => "管理簡拼注音",
+            CliAction::Default => "安裝簡拼注音",
         },
     }
 }
@@ -451,7 +451,7 @@ fn compute_initial_page(cfg: &UiConfig, installed: &Option<(String, Option<Versi
                 (
                     Page::WelcomeMaintain {
                         heading: headings::WELCOME_MAINTAIN_HEADING.to_owned(),
-                        body: format!("目前已安裝善解輸入法 {ver_s}。\r\n選擇要修復或解除安裝善解輸入法。"),
+                        body: format!("目前已安裝簡拼注音 {ver_s}。\r\n選擇要修復或解除安裝簡拼注音。"),
                         product_code: pc.clone(),
                     },
                     None,
@@ -511,7 +511,7 @@ fn compute_initial_page(cfg: &UiConfig, installed: &Option<(String, Option<Versi
                             Page::WelcomeMaintain {
                                 heading: headings::SAME_INSTALLED_HEADING.to_owned(),
                                 body: format!(
-                                    "這台電腦已經安裝善解輸入法 {}。\r\n你可以修復缺失或損毀的檔案，或從這台電腦解除安裝。",
+                                    "這台電腦已經安裝簡拼注音 {}。\r\n你可以修復缺失或損毀的檔案，或從這台電腦解除安裝。",
                                     cfg.bundled_version.display()
                                 ),
                                 product_code,
@@ -558,15 +558,15 @@ fn page_texts(page: &Page, bundled_ver: &str) -> (String, String) {
         Page::WelcomeMaintain { heading, body, .. } => (heading.clone(), body.clone()),
         Page::NewerInstalled { installed_ver } => (
             headings::NEWER_INSTALLED_HEADING.to_owned(),
-            format!("這台電腦目前已安裝善解輸入法 {installed_ver}，較這個安裝程式（{bundled_ver}）更新。\r\n不支援降級安裝；如需改回舊版，請先解除安裝現有版本。"),
+            format!("這台電腦目前已安裝簡拼注音 {installed_ver}，較這個安裝程式（{bundled_ver}）更新。\r\n不支援降級安裝；如需改回舊版，請先解除安裝現有版本。"),
         ),
         Page::NotInstalledNotice => (
             headings::NOT_INSTALLED_HEADING.to_owned(),
-            "這台電腦目前沒有安裝善解輸入法。".to_owned(),
+            "這台電腦目前沒有安裝簡拼注音。".to_owned(),
         ),
         Page::UninstallConfirm { .. } => (
             headings::UNINSTALL_CONFIRM_HEADING.to_owned(),
-            "將從這台電腦移除善解輸入法與輸入法登錄項目。請選擇要保留的個人資料：".to_owned(),
+            "將從這台電腦移除簡拼注音與輸入法登錄項目。請選擇要保留的個人資料：".to_owned(),
         ),
         Page::Progress { op, is_rollback, cancel_pending, .. } => (
             op.progress_heading().to_owned(),
@@ -1594,7 +1594,7 @@ fn handle_files_in_use(hwnd: HWND) -> i32 {
     }
     let list = apps.join("\r\n• ");
     let msg = format!(
-        "下列程式正在使用善解輸入法：\r\n\r\n• {list}\r\n\r\n請先關閉這些程式後按「重試」，或按「繼續」略過（程式重新開啟後會自動完成更新或清除），或按「取消」中止操作。"
+        "下列程式正在使用簡拼注音：\r\n\r\n• {list}\r\n\r\n請先關閉這些程式後按「重試」，或按「繼續」略過（程式重新開啟後會自動完成更新或清除），或按「取消」中止操作。"
     );
     let msg_w = wide_nul(&msg);
     let cap_w = wide_nul("檔案正在使用中");
@@ -2191,7 +2191,7 @@ pub fn run(cfg: UiConfig) -> i32 {
         let y = ((sy - wh) / 2).max(0);
         SetWindowPos(hwnd, std::ptr::null_mut(), x, y, ww, wh, SWP_NOZORDER);
 
-        let embedded_title_font = EmbeddedTitleFont::load();
+        let embedded_title_font = if TITLE_FONT_COVERS_HEADINGS { EmbeddedTitleFont::load() } else { None };
         let (title_face, title_outline_only) = if embedded_title_font.is_some() {
             (TITLE_FONT_FACE, true)
         } else {

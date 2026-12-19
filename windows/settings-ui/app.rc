@@ -31,9 +31,9 @@
 #endif
 
 #if SHANJIE_RELEASE_IDS
-#define SJ_PRODUCT_NAME "善解輸入法"
+#define SJ_PRODUCT_NAME "簡拼注音"
 #else
-#define SJ_PRODUCT_NAME "善解輸入法（開發版）"
+#define SJ_PRODUCT_NAME "簡拼注音（開發版）"
 #endif
 
 IDI_APPICON ICON "..\\assets\\shanjie.ico"
@@ -51,8 +51,8 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName", "善解輸入法"
-            VALUE "FileDescription", "善解輸入法設定"
+            VALUE "CompanyName", "簡拼注音"
+            VALUE "FileDescription", "簡拼注音設定"
             VALUE "FileVersion", SHANJIE_VER_STR
             VALUE "InternalName", "shanjie-settings.exe"
             VALUE "OriginalFilename", "shanjie-settings.exe"
@@ -61,8 +61,8 @@ BEGIN
         END
         BLOCK "040404B0"
         BEGIN
-            VALUE "CompanyName", "善解輸入法"
-            VALUE "FileDescription", "善解輸入法設定"
+            VALUE "CompanyName", "簡拼注音"
+            VALUE "FileDescription", "簡拼注音設定"
             VALUE "FileVersion", SHANJIE_VER_STR
             VALUE "InternalName", "shanjie-settings.exe"
             VALUE "OriginalFilename", "shanjie-settings.exe"

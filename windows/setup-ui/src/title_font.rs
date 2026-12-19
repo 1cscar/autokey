@@ -7,6 +7,9 @@
 pub const TITLE_FONT_FACE: &str = "Shanjie Setup Serif";
 pub const TITLE_FONT_FALLBACK_FACE: &str = "PMingLiU";
 pub const TITLE_FONT_BYTES: &[u8] = include_bytes!("../assets/shanjie-setup-serif.ttf");
+/// Whether the embedded subset has every glyph of `headings`. It was built for the upstream product name and lacks this one's, so the
+/// headings use the fallback face; rebuild it with tools/build_setup_font.py and set this to true to use it again.
+pub const TITLE_FONT_COVERS_HEADINGS: bool = false;
 pub const MAX_EMBEDDED_FONT_BYTES: usize = 81_920;
 
 #[cfg(windows)]
@@ -416,6 +419,11 @@ mod tests {
 
         // Exact closed-set cmap equality against portable headings::all_title_heading_samples().
         let cmap_map = parse_cmap_codepoints(cmap);
+        let covered = headings::all_title_heading_samples().iter().flat_map(|s| s.chars()).all(|c| cmap_map.contains_key(&(c as u32)));
+        assert_eq!(covered, TITLE_FONT_COVERS_HEADINGS, "TITLE_FONT_COVERS_HEADINGS must say what the subset holds");
+        if !TITLE_FONT_COVERS_HEADINGS {
+            return;
+        }
         let mut expected_cps = BTreeSet::new();
         for sample in headings::all_title_heading_samples() {
             for ch in sample.chars() {
@@ -447,6 +455,9 @@ mod tests {
             HGDIOBJ, OUT_OUTLINE_PRECIS, TEXTMETRICW,
         };
 
+        if !TITLE_FONT_COVERS_HEADINGS {
+            return; // the wizard does not load it
+        }
         let font = EmbeddedTitleFont::load().expect("AddFontMemResourceEx must load embedded TTF");
         let face_w = wide_nul(TITLE_FONT_FACE);
         let lf_height = pt_to_lf_height(TITLE_PT, 96);

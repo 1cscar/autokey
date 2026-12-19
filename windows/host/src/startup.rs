@@ -47,7 +47,7 @@ pub fn parse_args(args: &[String]) -> Launch {
     }
 }
 
-/// The `HKCU` subkey the host reads `KeyScheme` and `Rerank` from: this build's settings key (`Software\shanjie-dev` or `Software\Shanjie`).
+/// The `HKCU` subkey the host reads `KeyScheme` and `Rerank` from: this build's settings key (`Software\jianpin-dev` or `Software\Jianpin`).
 pub fn settings_subkey() -> &'static str {
     IDS.settings_key
 }
@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn the_key_scheme_is_read_from_this_builds_settings_key() {
         assert_eq!(settings_subkey(), IDS.settings_key);
-        assert_eq!(settings_subkey(), if cfg!(feature = "release-ids") { r"Software\Shanjie" } else { r"Software\shanjie-dev" });
+        assert_eq!(settings_subkey(), if cfg!(feature = "release-ids") { r"Software\Jianpin" } else { r"Software\jianpin-dev" });
     }
 
     #[test]

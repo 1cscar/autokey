@@ -158,20 +158,20 @@ mod tests {
 
     #[test]
     fn guid_validation_is_strict() {
-        assert!(is_valid_guid("{FB841E3C-8E3D-4303-8BC3-80CF831BF022}"));
+        assert!(is_valid_guid("{5F0B53E1-DF42-4DF5-B359-C168A0F3749A}"));
         assert!(is_valid_guid("{00000000-0000-0000-0000-000000000000}"));
         assert!(is_valid_guid("{abcdef01-2345-6789-abcd-ef0123456789}"));
 
         for bad in [
             "",
-            "FB841E3C-8E3D-4303-8BC3-80CF831BF022",
-            "{FB841E3C-8E3D-4303-8BC3-80CF831BF02}",
-            "{FB841E3C-8E3D-4303-8BC3-80CF831BF0222}",
-            "{FB841E3C_8E3D_4303_8BC3_80CF831BF022}",
+            "5F0B53E1-DF42-4DF5-B359-C168A0F3749A",
+            "{5F0B53E1-DF42-4DF5-B359-C168A0F3749}",
+            "{5F0B53E1-DF42-4DF5-B359-C168A0F3749A2}",
+            "{5F0B53E1_DF42_4DF5_B359_C168A0F37492}",
             "{GB841E3C-8E3D-4303-8BC3-80CF831BF022}",
-            "{FB841E3C-8E3D-4303-8BC3-80CF831BF022} ",
-            " {FB841E3C-8E3D-4303-8BC3-80CF831BF022}",
-            "{FB841E3C-8E3D-4303-8BC3-80CF831BF02\0}",
+            "{5F0B53E1-DF42-4DF5-B359-C168A0F3749A} ",
+            " {5F0B53E1-DF42-4DF5-B359-C168A0F3749A}",
+            "{5F0B53E1-DF42-4DF5-B359-C168A0F3749\0}",
         ] {
             assert!(!is_valid_guid(bad), "must reject {bad:?}");
         }

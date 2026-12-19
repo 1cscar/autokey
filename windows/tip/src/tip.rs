@@ -3914,7 +3914,7 @@ impl TextService_Impl {
                     return Ok(false);
                 }
                 // Cold-start / post-60s-idle reconnect: Welcome just populated `LAST_CONFIG`;
-                // zero-syscall mismatch check updates taskbar "解" <-> "簡" outside any edit session.
+                // zero-syscall mismatch check updates taskbar "注" <-> "簡" outside any edit session.
                 self.sync_langbar_if_simplified_mismatched();
                 // A connection made or replaced just now may belong to a host with another ClientConfig: decide again with the live one,
                 // routing Caps Lock again from the raw Mods under its key scheme (WIN-CAPS-SHIFT-1: the first decision used the last-seen
@@ -5249,9 +5249,9 @@ impl ITfDisplayAttributeProvider_Impl for TextService_Impl {
 #[cfg(windows)]
 fn configure_display_name() -> &'static str {
     if cfg!(feature = "release-ids") {
-        "善解輸入法設定"
+        "簡拼注音設定"
     } else {
-        "善解輸入法（開發版）設定"
+        "簡拼注音（開發版）設定"
     }
 }
 

@@ -176,8 +176,8 @@ mod tests {
     #[test]
     fn escapes_rfc8259_control_chars_quotes_backslashes_and_utf8() {
         let mut out = String::new();
-        push_escaped_str(&mut out, "a\"b\\c\x08\x0c\n\r\t\x00\x1f善解輸入法");
-        assert_eq!(out, r#""a\"b\\c\b\f\n\r\t\u0000\u001f善解輸入法""#);
+        push_escaped_str(&mut out, "a\"b\\c\x08\x0c\n\r\t\x00\x1f簡拼注音");
+        assert_eq!(out, r#""a\"b\\c\b\f\n\r\t\u0000\u001f簡拼注音""#);
     }
 
     #[test]

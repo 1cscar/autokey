@@ -62,7 +62,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const MANIFEST_RESOURCE: usize = 2;
 /// DELETE (winnt.h): the right `NtDeleteKey` needs on the handle.
 const DELETE: REG_SAM_FLAGS = REG_SAM_FLAGS(0x0001_0000);
-/// How deep `delete_key` goes below `Software\Shanjie` (the program writes one level; a deeper tree is left as it is).
+/// How deep `delete_key` goes below `Software\Jianpin` (the program writes one level; a deeper tree is left as it is).
 const MAX_DEPTH: usize = 32;
 /// How many subkeys one level may have before `delete_key` gives up (it never loops for ever on a key that keeps a child).
 const MAX_CHILDREN: u32 = 4096;
@@ -580,7 +580,7 @@ fn end_if_host(pid: u32, target: &[u16]) -> Option<bool> {
 
 // ---- DeleteSettings ----
 
-/// Deferred, impersonated. Deletes `HKCU\Software\Shanjie` of the user the action runs as (`RegOpenCurrentUser`), every layer opened with
+/// Deferred, impersonated. Deletes `HKCU\Software\Jianpin` of the user the action runs as (`RegOpenCurrentUser`), every layer opened with
 /// REG_OPTION_OPEN_LINK so a link is deleted as itself and never followed; enumeration and deletion go through the opened handles
 /// (`NtDeleteKey`), never a name looked up again. Does nothing for SYSTEM, LocalService or NetworkService. Always returns success.
 #[no_mangle]
@@ -755,9 +755,9 @@ impl Drop for OwnedHandle {
 /// Deferred, impersonated, `TerminalServerAware="yes"`, `Return="ignore"`, scheduled `DeleteSettings > DeleteMemory > InstallFinalize`
 /// when `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND KEEPMEMORY="0"`.
 /// Zero `shell32`/`ole32` imports: resolves `HKLM\...\ProfileList\<user_sid>\ProfileImagePath`, expands ONLY leading
-/// `%SystemDrive%` via `GetSystemWindowsDirectoryW`, walks `\??\<profile_root>\AppData\Local\Shanjie\learning`
+/// `%SystemDrive%` via `GetSystemWindowsDirectoryW`, walks `\??\<profile_root>\AppData\Local\Jianpin\learning`
 /// layer-by-layer with `NtOpenFile` (`FILE_OPEN_REPARSE_POINT`), verifies `!REPARSE_POINT` on every layer and strict
-/// `Owner == user_sid` (`TokenUser` ONLY) on `Shanjie`, `learning`, and the 4 whitelisted files, then handle-relative deletes them.
+/// `Owner == user_sid` (`TokenUser` ONLY) on `Jianpin`, `learning`, and the 4 whitelisted files, then handle-relative deletes them.
 /// MSI log contains ONLY fixed ASCII status codes (zero paths, zero usernames, zero SIDs).
 #[no_mangle]
 pub extern "system" fn DeleteMemory(h: MSIHANDLE) -> u32 {
@@ -975,7 +975,7 @@ fn open_user_shanjie_dir(user_sid: &[u8]) -> Result<OwnedHandle, &'static str> {
     if !verify_dir(local_h.0, None) {
         return Err("rejected-local");
     }
-    // Layer 4: `Shanjie` (pinned: `DELETE`, no `FILE_SHARE_DELETE`; strict `Owner == user_sid`)
+    // Layer 4: `Jianpin` (pinned: `DELETE`, no `FILE_SHARE_DELETE`; strict `Owner == user_sid`)
     let pin_access = (FILE_DELETE | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE).0;
     let pin_share = (FILE_SHARE_READ | FILE_SHARE_WRITE).0;
     let shanjie_w: Vec<u16> = memory_timing_dir().encode_utf16().collect();
@@ -1033,10 +1033,10 @@ fn delete_memory(h: MSIHANDLE) -> u32 {
         }
     }
 
-    // Whitelisted file 4: `Shanjie\host.lock` (handle-relative to pinned `shanjie_h`).
+    // Whitelisted file 4: `Jianpin\host.lock` (handle-relative to pinned `shanjie_h`).
     count(delete_file_rel(shanjie_h.0, "host.lock", &user_sid));
 
-    // Try removing empty `Shanjie` via its pinned handle (only if `learning` did not fail unexpectedly).
+    // Try removing empty `Jianpin` via its pinned handle (only if `learning` did not fail unexpectedly).
     if learning_ok {
         let _ = mark_delete(shanjie_h.0);
     }

@@ -5,7 +5,7 @@
 //! compiles and tests on every platform; COM/TSF/Direct2D/GDI code lives under `#[cfg(windows)]`.
 //!
 //! Security invariants (WIN-W12 S1–S11):
-//! - S1: Zero HKCU `Software\Shanjie` writes, zero `ShellExecuteW`, zero `comctl32.dll`, zero `winhttp.dll`.
+//! - S1: Zero HKCU `Software\Jianpin` writes, zero `ShellExecuteW`, zero `comctl32.dll`, zero `winhttp.dll`.
 //!   All settings mutations and UI launches go through host `T_MENU_ACTION (0x0C)`.
 //! - S2: `InitMenu` / `OnClick(TF_LBI_CLK_RIGHT)` disable toggle/launch items when caller token fails `may_menu_action`.
 //! - S6: `may_register_langbar` rejects Session 0, service accounts, `>= SYSTEM_RID`, or `!client::may_connect()`;
@@ -353,10 +353,10 @@ pub fn build_menu_spec(cfg: &ClientConfig, inp: MenuInputs) -> Vec<MenuEntry> {
         });
     }
 
-    // 12. 善解輸入法設定…
+    // 12. 簡拼注音設定…
     items.push(MenuEntry::Item {
         id: MenuCmd::OpenSettings.id(),
-        label: "善解輸入法設定…".to_owned(),
+        label: "簡拼注音設定…".to_owned(),
         checked: false,
         enabled: act,
     });
@@ -396,14 +396,14 @@ pub fn alloc_cookie(next: &mut u32, is_used: impl Fn(u32) -> bool) -> Option<u32
 }
 
 /// Static mode glyph for taskbar icon and `GetText`:
-/// `"英"` (English, takes precedence), `"簡"` (Chinese + Simplified output), `"解"` (Traditional Chinese).
+/// `"英"` (English, takes precedence), `"簡"` (Chinese + Simplified output), `"注"` (Traditional Chinese).
 pub const fn icon_glyph(ascii: bool, simplified: bool) -> &'static str {
     if ascii {
         "英"
     } else if simplified {
         "簡"
     } else {
-        "解"
+        "注"
     }
 }
 
@@ -411,18 +411,18 @@ pub const fn icon_glyph(ascii: bool, simplified: bool) -> &'static str {
 pub const fn tooltip_text(ascii: bool, simplified: bool) -> &'static str {
     if cfg!(feature = "release-ids") {
         if ascii {
-            "善解輸入法（英文）"
+            "簡拼注音（英文）"
         } else if simplified {
-            "善解輸入法（簡體中文）"
+            "簡拼注音（簡體中文）"
         } else {
-            "善解輸入法（中文）"
+            "簡拼注音（中文）"
         }
     } else if ascii {
-        "善解輸入法（開發版）（英文）"
+        "簡拼注音（開發版）（英文）"
     } else if simplified {
-        "善解輸入法（開發版）（簡體中文）"
+        "簡拼注音（開發版）（簡體中文）"
     } else {
-        "善解輸入法（開發版）（中文）"
+        "簡拼注音（開發版）（中文）"
     }
 }
 
@@ -1542,7 +1542,7 @@ mod win_impl {
             let _gdi = crate::GDI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let btn = ComObject::new(LangBarButton::new_standalone_for_test(false, false, true));
             let iface: ITfLangBarItemButton = btn.to_interface();
-            // Warm up D2D/DWrite once for Traditional ('解'), Simplified ('簡'), and English ('英') so first-call
+            // Warm up D2D/DWrite once for Traditional ('注'), Simplified ('簡'), and English ('英') so first-call
             // lazy system/font-cache allocations don't skew the process-wide GR_GDIOBJECTS delta.
             for (ascii, simplified) in [(false, false), (false, true), (true, false)] {
                 btn.sync_state(ascii, simplified, false);
@@ -1977,7 +1977,7 @@ mod tests {
                 "---",
                 "這個 App 用聊天設定",
                 "有新版本 1.2.3，按此更新…",
-                "善解輸入法設定…",
+                "簡拼注音設定…",
                 "清除選字記憶…",
                 "選字記憶無法存檔",
             ]
@@ -2221,26 +2221,26 @@ mod tests {
 
     #[test]
     fn icon_glyph_tooltip_and_cache_key_separate_traditional_simplified_and_english() {
-        // Glyph matrix: ascii always wins ("英"), else simplified -> "簡", traditional -> "解".
-        assert_eq!(icon_glyph(false, false), "解");
+        // Glyph matrix: ascii always wins ("英"), else simplified -> "簡", traditional -> "注".
+        assert_eq!(icon_glyph(false, false), "注");
         assert_eq!(icon_glyph(false, true), "簡");
         assert_eq!(icon_glyph(true, false), "英");
         assert_eq!(icon_glyph(true, true), "英");
 
         // Tooltip matrix matches dev vs release-ids contract.
         if cfg!(feature = "release-ids") {
-            assert_eq!(tooltip_text(false, false), "善解輸入法（中文）");
-            assert_eq!(tooltip_text(false, true), "善解輸入法（簡體中文）");
-            assert_eq!(tooltip_text(true, false), "善解輸入法（英文）");
-            assert_eq!(tooltip_text(true, true), "善解輸入法（英文）");
+            assert_eq!(tooltip_text(false, false), "簡拼注音（中文）");
+            assert_eq!(tooltip_text(false, true), "簡拼注音（簡體中文）");
+            assert_eq!(tooltip_text(true, false), "簡拼注音（英文）");
+            assert_eq!(tooltip_text(true, true), "簡拼注音（英文）");
         } else {
-            assert_eq!(tooltip_text(false, false), "善解輸入法（開發版）（中文）");
-            assert_eq!(tooltip_text(false, true), "善解輸入法（開發版）（簡體中文）");
-            assert_eq!(tooltip_text(true, false), "善解輸入法（開發版）（英文）");
-            assert_eq!(tooltip_text(true, true), "善解輸入法（開發版）（英文）");
+            assert_eq!(tooltip_text(false, false), "簡拼注音（開發版）（中文）");
+            assert_eq!(tooltip_text(false, true), "簡拼注音（開發版）（簡體中文）");
+            assert_eq!(tooltip_text(true, false), "簡拼注音（開發版）（英文）");
+            assert_eq!(tooltip_text(true, true), "簡拼注音（開發版）（英文）");
         }
 
-        // 4-tuple pixel cache keys keep Traditional ('解'), Simplified ('簡'), English ('英'),
+        // 4-tuple pixel cache keys keep Traditional ('注'), Simplified ('簡'), English ('英'),
         // themes, and DPI sizes strictly distinct.
         let trad_light = icon_cache_key(24, false, false, true);
         let simp_light = icon_cache_key(24, false, true, true);
