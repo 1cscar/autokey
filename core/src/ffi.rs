@@ -1047,6 +1047,23 @@ pub unsafe extern "C" fn shanjie_engine_set_key_scheme(
     rc
 }
 
+/// docs/spec/mobile-scheme.md §2: key scheme 3's state (0 idle, 1 composing, 2 selecting, 3 expanded, 4 next words) after the last call; 0 under every
+/// other scheme and layout. Reads only.
+///
+/// # Safety
+/// `engine` is NULL or a live handle; `state` is NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn shanjie_engine_mobile_state(engine: *const ShanjieEngine, state: *mut u32) -> i32 {
+    guard(|| {
+        if engine.is_null() || state.is_null() {
+            return SHANJIE_ERR_NULL;
+        }
+        // SAFETY: live handle, single-threaded use (docs/spec/c-abi.md §1); `state` checked non-NULL.
+        unsafe { *state = (*engine).0.mobile_ui_state() };
+        0
+    })
+}
+
 /// docs/spec/c-abi.md, docs/spec/keys-and-composition.md §4.1.1. `on` 0 (default) or 1: whether a vertical candidate window opened under
 /// `key_scheme == 1` expands into 3×9 columns on `Tab` / `Shift+Tab` / `Right` when `total > 9`. Latched at window open (`Cands::win_expand`);
 /// any other value changes nothing and returns 2.
@@ -2975,7 +2992,7 @@ mod tests {
             unsafe { shanjie_output_free(a) };
             unsafe { shanjie_output_free(b) };
         }
-        for bad in [3u32, u32::MAX] {
+        for bad in [4u32, u32::MAX] {
             let mut a: *mut ShanjieOutput = sentinel();
             assert!(unsafe { shanjie_engine_set_key_scheme(e, bad, &mut a) } == 2 && a.is_null());
         }

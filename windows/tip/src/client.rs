@@ -1991,6 +1991,7 @@ mod tests {
             active_span_utf16_len: 0,
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
+            ui_state: 0,
             candidates: vec![],
         }
     }
@@ -2600,6 +2601,7 @@ mod guard_tests {
             active_span_utf16_len: 1,
             unfinished_span_utf16_start: 1,
             unfinished_span_utf16_len: 1,
+            ui_state: 0,
             candidates: (0..27).map(|i| vec![0x4E00 + i as u16]).collect(),
         }
     }
@@ -2866,6 +2868,7 @@ mod pending_key_tests {
             active_span_utf16_len: 0,
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
+            ui_state: 0,
             candidates: vec![],
         }
     }

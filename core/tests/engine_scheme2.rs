@@ -59,7 +59,7 @@ fn is_punct_unit(e: &Engine, i: usize, mark: &str) -> bool {
 #[test]
 fn scheme_2_and_layouts_2_3_are_accepted_and_out_of_range_is_not() {
     let mut e = Engine::with_lexicon(lex(), Layout::Standard);
-    for bad in [3u32, 4, u32::MAX] {
+    for bad in [4u32, 5, u32::MAX] {
         assert!(e.set_key_scheme(bad).unwrap().is_none());
     }
     for bad in [4u32, u32::MAX] {

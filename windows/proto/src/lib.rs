@@ -76,11 +76,15 @@ include!(concat!(env!("OUT_DIR"), "/version.rs"));
 /// `LOADED_PACKS_MAX_MASK` to `0x1FF` (9 packs); every later field moves by 3 (`app_chat_state` 33, `update_avail` 34..40,
 /// `candidate_size` 40, `ctrl_punct` 41, `space_behavior` 42, `simplified_output` 43; 26 fields / 44 body bytes).
 /// A PROTO 16 host answers a PROTO 17 `Hello` with `Refuse { 1 }`, and vice versa.
-pub const PROTO: u16 = 17;
+/// 18 (key scheme 3, docs/spec/mobile-scheme.md): `ClientConfig.key_scheme` may be 3, and `ui_state: u8` follows
+/// `unfinished_span_utf16_len` in `Out` (fixed header 56 -> 57 bytes). A PROTO 17 host answers a PROTO 18 `Hello` with `Refuse { 1 }`, and vice versa.
+pub const PROTO: u16 = 18;
 
 /// Whether this product checks for updates at all. Off: the feed, its key and the download page in `windows/settings/src/updater.rs` are the
 /// upstream project's, so a check could offer its installer. The host's schedule, `--check-update` and the settings backend all read this.
 pub const UPDATES_ENABLED: bool = false;
+/// The largest `Out::ui_state`.
+pub const UI_STATE_MAX: u8 = 4;
 /// The most candidates one `Out` may carry (expanded grid up to 5 x 9 = 45; fits well inside `MAX_LEN`).
 pub const CAND_MAX: usize = 45;
 /// The longest candidate text of an `Out`, in UTF-16 units.
@@ -228,7 +232,7 @@ pub fn pipe_name(user_sid: &str, session: u32) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ClientConfig {
     pub config_gen: u64,
-    /// 0 Mac / 1 Microsoft Zhuyin.
+    /// 0 Mac / 1 Microsoft Zhuyin / 3 phone style (2 is Linux-only Chewing).
     pub key_scheme: u8,
     /// 0 Standard / 1 ETen / 2 Flypy / 3 Pinyin.
     pub layout: u8,
@@ -275,7 +279,7 @@ pub struct ClientConfig {
 impl ClientConfig {
     /// Whether in-composition ASCII mode (`set_ascii(1)`) and Shift-letter English runs are supported for this config.
     pub const fn ascii_on(&self) -> bool {
-        (self.layout == 0 && !self.abbreviation) || self.layout == 2
+        self.key_scheme != 3 && ((self.layout == 0 && !self.abbreviation) || self.layout == 2)
     }
 }
 
@@ -347,6 +351,8 @@ pub struct Out {
     pub active_span_utf16_len: u32,
     pub unfinished_span_utf16_start: u32,
     pub unfinished_span_utf16_len: u32,
+    /// Key scheme 3's state (docs/spec/mobile-scheme.md §2): 0 idle, 1 composing (item 0 is preselected), 2 selecting, 3 expanded, 4 next words. 0 under the others.
+    pub ui_state: u8,
     pub candidates: Vec<Vec<u16>>,
 }
 
@@ -542,6 +548,7 @@ fn enc_out(e: &mut Enc, o: &Out) {
     e.u32(o.active_span_utf16_len);
     e.u32(o.unfinished_span_utf16_start);
     e.u32(o.unfinished_span_utf16_len);
+    e.u8(o.ui_state);
     e.text(&o.commit);
     e.text(&o.preedit);
     e.u32(o.candidates.len() as u32);
@@ -653,7 +660,7 @@ impl<'a> Dec<'a> {
     }
     fn config(&mut self) -> Option<ClientConfig> {
         let config_gen = self.u64()?;
-        let key_scheme = self.u8().filter(|&v| v <= 1)?;
+        let key_scheme = self.u8().filter(|&v| matches!(v, 0 | 1 | 3))?;
         let layout = self.u8().filter(|&v| v <= 3)?;
         let punct_layout = self.u8().filter(|&v| matches!(v, 0 | 1 | 3))?;
         let half_punct_mask = self.u32().filter(|&v| v <= settings::HALF_PUNCT_ALL_MASK)?;
@@ -728,6 +735,7 @@ impl<'a> Dec<'a> {
             active_span_utf16_len: self.u32()?,
             unfinished_span_utf16_start: self.u32()?,
             unfinished_span_utf16_len: self.u32()?,
+            ui_state: self.u8().filter(|&v| v <= UI_STATE_MAX)?,
             commit: self.text()?,
             preedit: self.text()?,
             candidates: self.texts(CAND_MAX)?,
@@ -1053,6 +1061,7 @@ mod tests {
             active_span_utf16_len: 0,
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
+            ui_state: 0,
             candidates: vec![],
         }
     }
@@ -1203,16 +1212,16 @@ mod tests {
     }
 
     #[test]
-    fn proto_17_version_and_refuse_and_pushed() {
-        assert!(PROTO == 17);
+    fn proto_18_version_and_refuse_and_pushed() {
+        assert!(PROTO == 18);
         // Frozen Refuse layout: header + u32.
         let f = encode_server(7, &ServerMsg::Refuse { reason: REFUSE_PROTO }).unwrap();
-        let mut want = vec![20, 0, 0, 0, 17, 0, 0x82, 0];
+        let mut want = vec![20, 0, 0, 0, 18, 0, 0x82, 0];
         want.extend_from_slice(&7u64.to_le_bytes());
         want.extend_from_slice(&1u32.to_le_bytes());
         assert!(f == want);
-        // Earlier (4..=16) and later (18) PROTO Hello gets VersionMismatch (Refuse { 1 }), and a PROTO 17 client reads their Refuse { 1 }.
-        for old_proto in (4u16..=16u16).chain([18u16]) {
+        // Earlier (4..=17) and later (19) PROTO Hello gets VersionMismatch (Refuse { 1 }), and a PROTO 18 client reads their Refuse { 1 }.
+        for old_proto in (4u16..=17u16).chain([19u16]) {
             let mut hello = encode_client(9, &ClientMsg::Hello { build_hash: 1, pid: 2, tid: 3, app_id: vec![] }).unwrap();
             set_proto(&mut hello, old_proto);
             assert!(matches!(HostSession::default().accept(&hello), Accept::VersionMismatch(9)));
@@ -1548,8 +1557,8 @@ mod tests {
     }
 
     #[test]
-    fn proto_17_accepts_all_9_pack_bits_and_refuses_proto_16_hello() {
-        assert_eq!(PROTO, 17);
+    fn proto_18_accepts_all_9_pack_bits_and_refuses_proto_17_hello() {
+        assert_eq!(PROTO, 18);
         assert_eq!(LOADED_PACKS_MAX_MASK, 0x1FF);
         for mask in [0x100u32, 0x1FF] {
             let mut cfg = cfg();
@@ -1557,7 +1566,7 @@ mod tests {
             let wire = encode_server(9, &ServerMsg::Config(cfg)).unwrap();
             assert!(decode_server(&wire) == Some((9, ServerMsg::Config(cfg))));
         }
-        for p in [16u16, 18] {
+        for p in [17u16, 19] {
             let mut hello = encode_client(1, &ClientMsg::Hello { build_hash: BUILD_HASH, pid: 1, tid: 2, app_id: w("a.exe") }).unwrap();
             hello[4..6].copy_from_slice(&p.to_le_bytes());
             assert!(matches!(HostSession::default().accept(&hello), Accept::VersionMismatch(1)), "PROTO {p} Hello is refused");
@@ -1699,5 +1708,26 @@ mod tests {
             }
             decode_all(&f);
         }
+    }
+
+    /// PROTO 18: `ui_state` is the byte after the fixed `u32`s of `Out` and takes 0 to 4; key scheme 3 goes over the wire, 2 does not.
+    #[test]
+    fn proto_18_carries_the_ui_state_and_key_scheme_3() {
+        for state in 0..=UI_STATE_MAX {
+            let o = Out { ui_state: state, ..out() };
+            let mut f = encode_server(1, &ServerMsg::Out(o.clone())).unwrap();
+            assert!(decode_server(&f) == Some((1, ServerMsg::Out(o))));
+            // config_gen 8, six flags, four u32, two u8, six u32.
+            let at = HEADER_LEN + 8 + 6 + 16 + 2 + 24;
+            assert_eq!(f[at], state);
+            f[at] = UI_STATE_MAX + 1;
+            assert!(decode_server(&f).is_none());
+        }
+        let mut c = cfg();
+        c.key_scheme = 3;
+        let mut f = encode_server(1, &ServerMsg::Config(c)).unwrap();
+        assert!(decode_server(&f) == Some((1, ServerMsg::Config(c))));
+        f[HEADER_LEN + 8] = 2;
+        assert!(decode_server(&f).is_none());
     }
 }

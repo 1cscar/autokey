@@ -209,7 +209,7 @@ pub fn write_dword_under(root: HKEY, subkey_path: &str, name: &str, value: u32) 
 pub fn read_settings() -> Settings {
     match open_hkcu(KEY_READ) {
         Ok(hkcu) => read_settings_under(hkcu.0, IDS.settings_key),
-        Err(_) => Settings::default(),
+        Err(_) => Settings::product(),
     }
 }
 

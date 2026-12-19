@@ -202,6 +202,8 @@ pub fn may_eat(cfg: &ClientConfig, composing: bool, window: bool, k: Key) -> boo
         return false;
     };
     let ms = cfg.key_scheme == 1;
+    // Key scheme 3 reads neither `half_punct_mask` nor `ctrl_punct` (core/src/engine/mobile_scheme.rs); on Flypy and Pinyin it is scheme 0.
+    let mobile = cfg.key_scheme == 3 && cfg.layout <= 1;
     let eten = cfg.layout == 1;
     let flypy_or_pinyin = matches!(cfg.layout, 2 | 3);
     let shift_en_run_on = cfg.english && cfg.ascii_on();
@@ -228,7 +230,7 @@ pub fn may_eat(cfg: &ClientConfig, composing: bool, window: bool, k: Key) -> boo
                 return false;
             }
             if let Some(&(_, bit)) = HALF_PUNCT_SHIFT.iter().find(|(c, _)| *c == ch) {
-                if (cfg.half_punct_mask >> u32::from(bit)) & 1 == 1
+                if (!mobile && (cfg.half_punct_mask >> u32::from(bit)) & 1 == 1)
                     || (flypy_or_pinyin && cfg.punct_layout == 3)
                 {
                     return true;
@@ -237,13 +239,15 @@ pub fn may_eat(cfg: &ClientConfig, composing: bool, window: bool, k: Key) -> boo
             SHIFT_PUNCT.contains(&ch) || (cfg.punct_layout == 1 && ('2'..='8').contains(&ch))
         }
         MOD_CONTROL => {
-            if ms {
+            if mobile {
+                false
+            } else if ms {
                 MS_CTRL_PUNCT.contains(&ch)
             } else {
                 ch == '\\' || (cfg.ctrl_punct && MS_CTRL_PUNCT.contains(&ch))
             }
         }
-        m if m == (MOD_CONTROL | MOD_SHIFT) => (ms || cfg.ctrl_punct) && MS_CTRL_SHIFT_PUNCT.contains(&ch),
+        m if m == (MOD_CONTROL | MOD_SHIFT) => !mobile && (ms || cfg.ctrl_punct) && MS_CTRL_SHIFT_PUNCT.contains(&ch),
         _ => false,
     }
 }
@@ -277,6 +281,12 @@ const fn max_eat_cfg(key_scheme: u8) -> ClientConfig {
         space_behavior: 0,
         simplified_output: false,
     }
+}
+
+/// Key scheme 3 (docs/spec/mobile-scheme.md §4): whether this key-down is a repeat of the Space that confirmed a composition (`held`). It is
+/// swallowed, or a long press would type spaces into the app after the text.
+pub const fn is_held_space(vk: u32, repeat: bool, held: bool) -> bool {
+    vk == 0x20 && repeat && held
 }
 
 /// `may_eat` with an empty composition for a thread that has no connection yet, so no `Welcome` and no config: only a key that NO valid
@@ -782,6 +792,7 @@ mod tests {
             active_span_utf16_len: 0,
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
+            ui_state: 0,
             candidates: vec![vec![0x597D], vec![0x5011]],
         };
         // Passive vertical/horizontal prediction rows: page_keys_open is false.
@@ -1179,5 +1190,11 @@ mod tests {
             let routed = route_caps(vk, m, Some(0), false, true);
             assert!(!may_eat(&c0, false, false, key(vk, routed)), "vk {vk:#x}");
         }
+    }
+
+    #[test]
+    fn only_a_repeat_of_a_confirming_space_is_swallowed() {
+        assert!(is_held_space(0x20, true, true));
+        assert!(!is_held_space(0x20, false, true) && !is_held_space(0x20, true, false) && !is_held_space(0x09, true, true));
     }
 }

@@ -203,6 +203,7 @@ pub(crate) fn empty_out() -> Out {
         active_span_utf16_len: 0,
         unfinished_span_utf16_start: 0,
         unfinished_span_utf16_len: 0,
+        ui_state: 0,
         candidates: Vec::new(),
     }
 }
@@ -1060,6 +1061,8 @@ pub struct TextService {
     /// Monotonic ms timestamp of the last handled `Ctrl+Alt+G` key-down while the chord remains held
     /// (suppresses `OnPreservedKey` autorepeat and any duplicate `OnKeyDown` delivery).
     simplified_hotkey_held: Cell<Option<u64>>,
+    /// Key scheme 3: the Space held now went down on a composition (`keys::is_held_space`).
+    space_held: Cell<bool>,
     mgr_cookie: Cell<Option<u32>>,
     focus_cookie: Cell<Option<u32>>,
     /// `ITfSource` of `GUID_COMPARTMENT_KEYBOARD_OPENCLOSE` and its advise cookie (broken in `unadvise()`).
@@ -1409,6 +1412,7 @@ impl TextService {
             simplified_key_preserved: Cell::new(false),
             simplified_key_up_preserved: Cell::new(false),
             simplified_hotkey_held: Cell::new(None),
+            space_held: Cell::new(false),
             mgr_cookie: Cell::new(None),
             focus_cookie: Cell::new(None),
             openclose_source: RefCell::new(None),
@@ -3849,6 +3853,9 @@ impl TextService_Impl {
         if clears_simplified_hotkey_held_on_down(vk, mods, shift_tap::is_repeat_lparam(lparam.0)) {
             self.simplified_hotkey_held.set(None);
         }
+        if keys::is_held_space(vk, shift_tap::is_repeat_lparam(lparam.0), self.space_held.get()) {
+            return Ok(true);
+        }
         let has_pending = client::has_pending_key();
         if !has_pending && keys::is_simplified_hotkey(vk, mods) {
             if self.is_simplified_hotkey_eligible(ctx) {
@@ -4033,6 +4040,11 @@ impl TextService_Impl {
             timing::diag(if open { timing::EV_KD_CONTEXT } else { timing::EV_KD_CLOSED });
             return Ok(false);
         }
+        if keys::is_held_space(vk, shift_tap::is_repeat_lparam(lparam.0), self.space_held.get()) {
+            return Ok(true);
+        }
+        let composing = self.comp.borrow().is_some() || client::has_pending_key();
+        self.space_held.set(vk == 0x20 && composing && last_key_scheme() == Some(3));
         if !client::has_pending_key() && keys::is_simplified_hotkey(vk, mods) {
             return self.handle_simplified_hotkey_down(&ctx, shift_tap::is_repeat_lparam(lparam.0));
         }
@@ -5538,6 +5550,7 @@ mod tests {
             active_span_utf16_len: 0,
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
+            ui_state: 0,
             candidates: Vec::new(),
         }
     }
@@ -5817,6 +5830,7 @@ mod tests {
             active_span_utf16_len: 0,
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
+            ui_state: 0,
             candidates,
         }
     }
@@ -7179,6 +7193,7 @@ mod tests {
                 active_span_utf16_len: 0,
                 unfinished_span_utf16_start: 0,
                 unfinished_span_utf16_len: 0,
+                ui_state: 0,
                 candidates: Vec::new(),
             }
         }

@@ -538,6 +538,45 @@ fn window_keys_match_the_core() {
     }
 }
 
+/// docs/spec/mobile-scheme.md §4: key scheme 3, both Zhuyin layouts, in S0 to S3: a key the core takes is one `OnTestKeyDown` claims, and on an empty
+/// composition a key it claims is one the core takes (an IMM32 host would lose it).
+#[test]
+fn may_eat_matches_the_core_under_key_scheme_3() {
+    use crate::keys::{map_key, may_eat, may_eat_either, Mods};
+    use shanjie_win_proto::settings::{Settings, HALF_PUNCT_ALL_MASK};
+    let vks = all_vks();
+    for layout in [0u8, 1] {
+        for (english, abbreviation, half, ctrl_punct) in [(true, true, false, false), (true, false, true, true), (false, true, true, false)] {
+            let s = Settings { key_scheme: 3, layout, english, abbreviation, half_punct: half, half_punct_mask: HALF_PUNCT_ALL_MASK, ctrl_punct, candidate_vertical: false, ..Settings::default() };
+            let core = Direct::with_settings(&s);
+            let cfg = s.to_client_config(1, 0, shanjie_win_proto::LEARNING_STATUS_UNAVAILABLE);
+            let (tab, sym) = (13, if layout == 1 { 'm' } else { 'a' });
+            for (name, after) in [("S0", &[][..]), ("S1", &[chr(sym)][..]), ("S2", &[chr(sym), kind(tab)][..]), ("S3", &[chr(sym), kind(DOWN)][..])] {
+                for &vk in &vks {
+                    for bits in 0..8u32 {
+                        let mods = Mods { shift: bits & 1 != 0, ctrl: bits & 2 != 0, caps: bits & 4 != 0, ..Mods::default() };
+                        let Some(k) = map_key(vk, mods, false) else { continue };
+                        core.reset();
+                        for &p in after {
+                            check(core.key(p).handled, &format!("{name}: the keys that lead there are taken"));
+                        }
+                        let snap = core.key(k);
+                        let takes = snap.handled || !snap.commit.is_empty();
+                        let composing = !after.is_empty();
+                        let eat = may_eat(&cfg, composing, false, k);
+                        let what = format!("layout {layout} en={english} abbr={abbreviation} {name} vk {vk:#x} mods {bits}");
+                        check(!takes || eat, &format!("{what}: the core takes the key, OnTestKeyDown must say TRUE"));
+                        if !composing {
+                            check(!eat || takes, &format!("{what}: OnTestKeyDown says TRUE, the core passes the key on"));
+                            check(may_eat_either(k) || !eat, &format!("{what}: may_eat_either"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// docs/spec/windows-tip.md §3.6, WIN-W3, WIN-W7 §1.2 / §3.1: `may_eat(&cfg, composing, window, key)` against the real core across:
 /// 1) the W7 matrix `(scheme ∈ {0, 1}) × (layout ∈ {0, 1, 2, 3}) × (punct_layout ∈ {0, 1, 3}) × (half_punct_mask ∈ {0, 0x006099FF, 0x07FFFFFF})`, and
 /// 2) the W3 matrix `(scheme ∈ {0, 1}) × (layout ∈ {0, 1, 2, 3}) × (english ∈ {false, true}) × (abbreviation ∈ {false, true})`.
@@ -941,6 +980,7 @@ fn out_of(s: &Snap) -> Out {
         active_span_utf16_len: s.active_span_len,
         unfinished_span_utf16_start: 0,
         unfinished_span_utf16_len: 0,
+        ui_state: 0,
         candidates: if open { s.candidates.clone() } else { Vec::new() },
     }
 }
@@ -2070,7 +2110,7 @@ fn prediction_row_tab_digit_esc_and_t_pick_over_pipe() {
     // 5. `T_PICK` while `RR` is in flight (`GATE` held): returns immediately without `catch_up` (`ENTER_WAITS` unchanged).
     {
         let _rr_gate = probe::GATE.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut last = Out { ran: true, core_error: false, handled: true, took_over: false, config_gen: 0, pending: false, pred_pending: false, commit: Vec::new(), preedit: Vec::new(), cursor_utf16: 0, candidate_selected: -1, candidate_first: 0, candidate_total: 0, candidate_vertical: 0, candidate_columns: 0, english_run_utf16_start: 0, english_run_utf16_len: 0, active_span_utf16_start: 0, active_span_utf16_len: 0, unfinished_span_utf16_start: 0, unfinished_span_utf16_len: 0, candidates: Vec::new() };
+        let mut last = Out { ran: true, core_error: false, handled: true, took_over: false, config_gen: 0, pending: false, pred_pending: false, commit: Vec::new(), preedit: Vec::new(), cursor_utf16: 0, candidate_selected: -1, candidate_first: 0, candidate_total: 0, candidate_vertical: 0, candidate_columns: 0, english_run_utf16_start: 0, english_run_utf16_len: 0, active_span_utf16_start: 0, active_span_utf16_len: 0, unfinished_span_utf16_start: 0, unfinished_span_utf16_len: 0, ui_state: 0, candidates: Vec::new() };
         for k in parse_keys("j i 3 2 / 3 u space v u 8 4 y 9 4 e j i 4 f m 4") {
             last = a.keyk(ctx, k);
         }

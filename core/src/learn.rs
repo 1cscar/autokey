@@ -345,7 +345,8 @@ fn push_ctx_idx(sentence_end: &mut Vec<usize>, by_last_han: &mut std::collection
 /// In-memory learning model (docs/spec/learning.md §1). `index` maps a reading (exact syllable sequence, preserving
 /// syllable boundaries) to its record positions so decoding can ask "does this reading have any record" in one hash lookup.
 /// `by_first` groups the reading keys in `index` by each syllable's first Bopomofo symbol so pattern decoding (`Layout::Pinyin`)
-/// finds learned readings matching a pattern span in O(1) per key.
+/// finds learned readings matching a pattern span in O(1) per key. The readings `reading_firsts` has no key for (a neutral tone's leading `˙`,
+/// too many syllables) are under the empty key, so the index holds every reading once.
 /// `by_last_han` and `sentence_end` index records by context bucket for O(bucket) Flypy completion recall.
 ///
 /// R2: holds context strings and candidate words/readings, so never derives `Debug`.
@@ -389,9 +390,7 @@ impl Learner {
             let rk = r.reading.clone();
             let bucket = self.index.entry(rk.clone()).or_default();
             if bucket.is_empty() {
-                if let Some(firsts) = reading_firsts(&r.reading) {
-                    self.by_first.entry(firsts).or_default().push(rk);
-                }
+                self.by_first.entry(reading_firsts(&r.reading).unwrap_or_default()).or_default().push(rk);
             }
             bucket.push(i);
             push_ctx_idx(&mut self.sentence_end, &mut self.by_last_han, &r.context, i);
@@ -419,6 +418,20 @@ impl Learner {
             }
         }
         out
+    }
+    /// docs/spec/prediction.md §3.3 step 2, for two or more unfinished units and nothing else (`Mode::PA`): whether a record outside the new-word and
+    /// English contexts has a reading the units match. Such a reading has one syllable per unit, each starting with the unit's first symbol, so only
+    /// the readings under that key and the ones without a key are tested. The same answer as testing every record.
+    pub(crate) fn matches_abbreviation(&self, units: &[crate::predict::Unit]) -> bool {
+        let key: Vec<char> = units.iter().filter_map(|u| u.chars.first().copied()).collect();
+        let keyed = self.by_first.get(key.as_slice()).into_iter().flatten();
+        let unkeyed = self.by_first.get(&[] as &[char]).into_iter().flatten();
+        keyed.chain(unkeyed).any(|rd| {
+            crate::predict::reading_matches_in(units, rd, crate::predict::Mode::PA)
+                && self.index.get(rd.as_slice()).is_some_and(|ix| {
+                    ix.iter().any(|&i| self.records[i].context != NEWWORD && !self.records[i].context.starts_with(EN_PREFIX))
+                })
+        })
     }
     fn remove_ctx_index(&mut self, i: usize, last: usize) {
         match ctx_bucket(&self.records[i].context) {
@@ -610,9 +623,7 @@ impl Learner {
                 let rk = reading.to_vec();
                 let bucket = self.index.entry(rk.clone()).or_default();
                 if bucket.is_empty() {
-                    if let Some(firsts) = reading_firsts(reading) {
-                        self.by_first.entry(firsts).or_default().push(rk);
-                    }
+                    self.by_first.entry(reading_firsts(reading).unwrap_or_default()).or_default().push(rk);
                 }
                 bucket.push(idx);
                 push_ctx_idx(&mut self.sentence_end, &mut self.by_last_han, context, idx);
@@ -745,12 +756,11 @@ impl Learner {
             bucket.retain(|&j| j != i);
             if bucket.is_empty() {
                 self.index.remove(key.as_slice());
-                if let Some(firsts) = reading_firsts(&key) {
-                    if let Some(rkeys) = self.by_first.get_mut(&firsts) {
-                        rkeys.retain(|rk| rk != &key);
-                        if rkeys.is_empty() {
-                            self.by_first.remove(&firsts);
-                        }
+                let firsts = reading_firsts(&key).unwrap_or_default();
+                if let Some(rkeys) = self.by_first.get_mut(&firsts) {
+                    rkeys.retain(|rk| rk != &key);
+                    if rkeys.is_empty() {
+                        self.by_first.remove(&firsts);
                     }
                 }
             }
@@ -1113,5 +1123,35 @@ mod tests {
         check(&l);
         assert_eq!(l.context_records("^>$").count(), 0);
         assert_eq!(l.context_records("那個").count(), 0);
+    }
+
+    /// `matches_abbreviation` against the pass over every record it replaces, on a store that also loses records.
+    #[test]
+    fn the_abbreviation_gate_answers_as_the_scan_did() {
+        use crate::predict::{reading_matches_in, Mode, Unit};
+        let syl = ["ㄇㄧㄥˊ", "ㄊㄧㄢ", "˙ㄇㄜ", "ㄅㄨˋ", "ㄧˋ", "ㄊㄚ", "ㄇㄟˇ"];
+        let mut l = Learner::default();
+        let mut x = 88_172_645_463_325_252u64;
+        let mut next = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 11) as usize % n
+        };
+        for i in 0..600 {
+            let reading: Vec<String> = (0..1 + next(4)).map(|_| syl[next(syl.len())].to_string()).collect();
+            let context = match next(4) {
+                0 => NEWWORD.to_string(),
+                1 => format!("{EN_PREFIX}x"),
+                _ => "我們".to_string(),
+            };
+            l.bump(&context, &reading, &format!("w{}", next(40)), 1, 1.0);
+            if i % 5 == 0 {
+                l.remove_at(vec![next(l.records.len())]);
+            }
+            let units: Vec<Unit> = (0..2 + next(3)).map(|_| Unit { chars: ["ㄇ", "ㄊ", "ㄅ", "ㄧ", "ㄇㄧ", "ㄊㄧㄢ", "ㄇㄜ"][next(7)].chars().collect(), done: false, tone: None }).collect();
+            let scan = l.records.iter().any(|r| r.context != NEWWORD && !r.context.starts_with(EN_PREFIX) && reading_matches_in(&units, &r.reading, Mode::PA));
+            assert_eq!(l.matches_abbreviation(&units), scan);
+        }
     }
 }

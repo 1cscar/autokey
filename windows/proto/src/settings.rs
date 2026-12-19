@@ -385,13 +385,24 @@ impl Settings {
             || (self.shuangpin_scheme == 2 && other.shuangpin_scheme == 2 && self.shuangpin_custom_gen != other.shuangpin_custom_gen)
     }
 
+    /// What this product starts with when the registry has no value (docs/spec/mobile-scheme.md): key scheme 3, unfinished syllables, the
+    /// horizontal row. `default()` stays upstream's, which the tests of schemes 0 and 1 are written against. Linux keeps its own defaults.
+    pub fn product() -> Self {
+        let def = Self::default();
+        if cfg!(windows) {
+            Self { key_scheme: 3, abbreviation: true, candidate_vertical: false, ..def }
+        } else {
+            def
+        }
+    }
+
     /// Parses and clamps all settings from a key-value lookup (missing / wrong-type values are `None`)
     /// and an iterator of raw `(value_name, dword)` pairs from `AppProfiles`.
     pub fn from_lookup<I>(get: impl Fn(&str) -> Option<u32>, raw_profiles: I) -> Self
     where
         I: IntoIterator<Item = (String, u32)>,
     {
-        let def = Self::default();
+        let def = Self::product();
         let mut app_profiles = BTreeMap::new();
         for (name, val) in raw_profiles {
             if val > 1 {
@@ -404,7 +415,10 @@ impl Settings {
             app_profiles.insert(clean, val as u8);
         }
         Self {
-            key_scheme: clamp_enum(get(VAL_KEY_SCHEME), 1, def.key_scheme),
+            key_scheme: match get(VAL_KEY_SCHEME) {
+                Some(v @ (0 | 1 | 3)) => v as u8,
+                _ => def.key_scheme,
+            },
             layout: clamp_enum(get(VAL_LAYOUT), 3, def.layout),
             punct_layout: clamp_win_punct_layout(get(VAL_PUNCT_LAYOUT), def.punct_layout),
             ctrl_punct: clamp_bool(get(VAL_CTRL_PUNCT), def.ctrl_punct),
@@ -494,7 +508,7 @@ impl Settings {
     pub fn to_client_config(&self, config_gen: u64, rerank_levels_mask: u8, learning_status_flags: u8) -> ClientConfig {
         ClientConfig {
             config_gen,
-            key_scheme: self.key_scheme.min(1),
+            key_scheme: if self.key_scheme == 3 { 3 } else { self.key_scheme.min(1) },
             layout: self.layout.min(3),
             punct_layout: match self.punct_layout {
                 0 | 1 | 3 => self.punct_layout,
@@ -612,11 +626,12 @@ mod tests {
         m.insert(VAL_KEY_SCHEME, 2u32);
         m.insert(VAL_PUNCT_LAYOUT, 2u32);
         let s = Settings::from_lookup(|k| m.get(k).copied(), std::iter::empty());
-        assert_eq!((s.key_scheme, s.punct_layout), (1, 0));
+        let scheme = Settings::product().key_scheme;
+        assert_eq!((s.key_scheme, s.punct_layout), (scheme, 0));
         let c = s.to_client_config(1, 0, 0);
-        assert_eq!((c.key_scheme, c.punct_layout), (1, 0));
+        assert_eq!((c.key_scheme, c.punct_layout), (scheme, 0));
         // 0, 1, and 3 still load as written and project to ClientConfig.
-        for (ks, pl) in [(0u32, 1u32), (0, 3), (1, 3)] {
+        for (ks, pl) in [(0u32, 1u32), (0, 3), (1, 3), (3, 0), (3, 1)] {
             m.insert(VAL_KEY_SCHEME, ks);
             m.insert(VAL_PUNCT_LAYOUT, pl);
             let s = Settings::from_lookup(|k| m.get(k).copied(), std::iter::empty());
@@ -657,7 +672,7 @@ mod tests {
         m.insert(VAL_DIAG_LOG, 7);
 
         let s = Settings::from_lookup(|k| m.get(k).copied(), std::iter::empty());
-        let def = Settings::default();
+        let def = Settings::product();
         assert_eq!(s.key_scheme, def.key_scheme);
         assert_eq!(s.layout, def.layout);
         assert_eq!(s.punct_layout, def.punct_layout);
@@ -736,7 +751,7 @@ mod tests {
 
     #[test]
     fn shift_toggle_and_side_parse_clamp_project_and_affect_client_config() {
-        let def = Settings::default();
+        let def = Settings::product();
         assert!(def.shift_toggle);
         assert_eq!(def.shift_side, 0);
 
@@ -787,17 +802,17 @@ mod tests {
         }
 
         // Changing only shift_side affects ClientConfig, and out-of-range shift_side clamps in to_client_config too.
-        let mut s1 = Settings::default();
+        let mut s1 = Settings::product();
         s1.shift_side = 1;
         assert!(s1.affects_client_config(&def));
-        let mut s_oob = Settings::default();
+        let mut s_oob = Settings::product();
         s_oob.shift_side = 9;
         assert_eq!(s_oob.to_client_config(1, 0, 0).shift_side, 2);
     }
 
     #[test]
     fn candidate_forward_parses_clamps_and_does_not_affect_client_config() {
-        let def = Settings::default();
+        let def = Settings::product();
         assert!(!def.candidate_forward);
 
         // None -> false
@@ -816,7 +831,7 @@ mod tests {
 
     #[test]
     fn english_raw_preedit_parses_clamps_and_does_not_affect_client_config() {
-        let def = Settings::default();
+        let def = Settings::product();
         assert!(!def.english_raw_preedit);
         let s_none = Settings::from_lookup(|_| None, std::iter::empty());
         assert!(!s_none.english_raw_preedit);
@@ -833,7 +848,7 @@ mod tests {
 
     #[test]
     fn candidate_size_parses_clamps_projects_and_affects_client_config() {
-        let def = Settings::default();
+        let def = Settings::product();
         assert_eq!(def.candidate_size, 0);
         assert_eq!(def.to_client_config(1, 0, 0).candidate_size, 0);
 
@@ -854,7 +869,7 @@ mod tests {
             let s = Settings::from_lookup(|k| m.get(k).copied(), std::iter::empty());
             assert_eq!(s.candidate_size, 0, "bad={bad} falls back to 0");
         }
-        let mut oob = Settings::default();
+        let mut oob = Settings::product();
         oob.candidate_size = 9;
         assert_eq!(oob.to_client_config(1, 0, 0).candidate_size, CANDIDATE_SIZE_MAX);
     }
@@ -969,7 +984,7 @@ mod tests {
 
     #[test]
     fn shuangpin_scheme_and_gen_parse_clamp_and_stay_out_of_client_config() {
-        let def = Settings::default();
+        let def = Settings::product();
         assert_eq!((def.shuangpin_scheme, def.shuangpin_custom_gen), (0, 0));
         for (raw, want) in [(0u32, 0u8), (1, 1), (2, 2), (3, 0), (u32::MAX, 0)] {
             let mut m = HashMap::new();
@@ -982,8 +997,8 @@ mod tests {
             // Fail-closed built-in: only `1` selects GB; custom and anything else fall back to Microsoft.
             assert_eq!(s.shuangpin_builtin(), u32::from(want == 1));
         }
-        let mut a = Settings::default();
-        let mut b = Settings::default();
+        let mut a = Settings::product();
+        let mut b = Settings::product();
         assert!(!a.affects_shuangpin(&b));
         b.shuangpin_custom_gen = 5;
         assert!(!a.affects_shuangpin(&b), "a generation change outside the custom scheme reloads nothing");
@@ -1024,7 +1039,7 @@ mod tests {
 
     #[test]
     fn ctrl_punct_and_space_behavior_parse_clamp_and_project_to_client_config() {
-        let def = Settings::default();
+        let def = Settings::product();
         assert!(!def.ctrl_punct);
         assert_eq!(def.space_behavior, 0);
         assert!(!def.to_client_config(1, 0, 0).ctrl_punct);
@@ -1055,14 +1070,14 @@ mod tests {
             assert_eq!(s.space_behavior, 0, "bad space_behavior={bad} falls back to 0");
         }
 
-        let mut oob = Settings::default();
+        let mut oob = Settings::product();
         oob.space_behavior = 9;
         assert_eq!(oob.to_client_config(1, 0, 0).space_behavior, SPACE_BEHAVIOR_MAX);
     }
 
     #[test]
     fn simplified_output_parses_clamps_projects_and_affects_client_config() {
-        let def = Settings::default();
+        let def = Settings::product();
         assert!(!def.simplified_output);
         assert!(!def.to_client_config(1, 0, 0).simplified_output);
 
@@ -1081,7 +1096,7 @@ mod tests {
 
     #[test]
     fn shift_enter_commit_only_parses_clamps_and_stays_out_of_client_config() {
-        let def = Settings::default();
+        let def = Settings::product();
         assert!(!def.shift_enter_commit_only);
 
         let s_none = Settings::from_lookup(|_| None, std::iter::empty());

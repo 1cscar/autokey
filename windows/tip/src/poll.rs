@@ -576,6 +576,7 @@ mod tests {
             active_span_utf16_len: 0,
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
+            ui_state: 0,
             candidates: vec![],
         }
     }
@@ -1188,6 +1189,7 @@ mod tests {
             candidate_vertical: 2,
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 2,
+            ui_state: 0,
             ..out("su", false)
         };
         assert!(hides_first_syllable_row(&cfg, &raw_first, true));
@@ -1197,6 +1199,7 @@ mod tests {
             candidate_vertical: 2,
             unfinished_span_utf16_start: 1,
             unfinished_span_utf16_len: 2,
+            ui_state: 0,
             ..out("你su", false)
         };
         assert!(!hides_first_syllable_row(&cfg, &raw_second, true));

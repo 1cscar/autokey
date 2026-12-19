@@ -5,7 +5,7 @@
 //!   layer whose `SymbolicLinkValue` has type `REG_LINK`.
 //! - Never creates the settings key when absent: instead watches `HKCU\Software` non-recursively (`bWatchSubtree = false`)
 //!   with `REG_NOTIFY_CHANGE_NAME`.
-//! - Handles `ERROR_KEY_DELETED` by closing the key handle, falling back to `Settings::default()`, and switching back to
+//! - Handles `ERROR_KEY_DELETED` by closing the key handle, falling back to `Settings::product()`, and switching back to
 //!   watching `HKCU\Software`. Unexpected errors sleep 500 ms and never busy-spin.
 //! - Coalesces burst writes with a 200 ms debounce, diffs against active `Settings` (ignoring unrelated subkeys like `Update\*`),
 //!   and enforces a 500 ms minimum cooldown between `ShanjieShared` background rebuilds.
@@ -371,13 +371,13 @@ pub struct InitialSettings {
 }
 
 /// Reads and clamps all settings under `root\subkey_path` without following `REG_LINK`s.
-/// Missing keys, symlinks or read errors fall back safely to `Settings::default()`.
+/// Missing keys, symlinks or read errors fall back safely to `Settings::product()`.
 pub fn read_settings_from_key(root: HKEY, subkey_path: &str) -> InitialSettings {
     let key = match open_path_nolink(root, subkey_path, KEY_READ) {
         Ok(k) => k,
         Err(rc) => {
             let src = if rc == ERROR_FILE_NOT_FOUND.0 || rc == ERROR_PATH_NOT_FOUND.0 { 0 } else { 2 };
-            return InitialSettings { settings: Settings::default(), key_scheme_source: src, rerank_source: src };
+            return InitialSettings { settings: Settings::product(), key_scheme_source: src, rerank_source: src };
         }
     };
     let (ks_rc, ks_data) = query_dword(key.0, settings::VAL_KEY_SCHEME);
@@ -400,7 +400,7 @@ pub fn read_settings_from_key(root: HKEY, subkey_path: &str) -> InitialSettings 
 pub fn read_initial_settings() -> InitialSettings {
     match open_hkcu(KEY_READ) {
         Ok(hkcu) => read_settings_from_key(hkcu.0, startup::settings_subkey()),
-        Err(_) => InitialSettings { settings: Settings::default(), key_scheme_source: 2, rerank_source: 2 },
+        Err(_) => InitialSettings { settings: Settings::product(), key_scheme_source: 2, rerank_source: 2 },
     }
 }
 
@@ -548,7 +548,7 @@ fn watch_subkey_debounced(
                     let rc = unsafe { RegNotifyChangeKeyValue(key.0, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(ev.0), true) };
                     if rc == ERROR_KEY_DELETED {
                         // Key was deleted: close handle (by breaking), fall back to defaults, return to watching HKCU\Software.
-                        on_settings(Settings::default(), (0, 0, 0));
+                        on_settings(Settings::product(), (0, 0, 0));
                         break;
                     }
                     if rc != ERROR_SUCCESS {
@@ -567,7 +567,7 @@ fn watch_subkey_debounced(
                     );
                     on_settings(fresh, update_avail);
                     if open_path_nolink(hkcu.0, subkey, KEY_QUERY_VALUE).is_err() {
-                        on_settings(Settings::default(), (0, 0, 0));
+                        on_settings(Settings::product(), (0, 0, 0));
                         break;
                     }
                     if let Some(cb) = on_armed.as_deref_mut() {
@@ -597,7 +597,7 @@ fn watch_subkey_debounced(
             }
             Err(rc) if rc == ERROR_FILE_NOT_FOUND.0 || rc == ERROR_PATH_NOT_FOUND.0 => {
                 // Key does not exist: NEVER create it; watch HKCU\Software non-recursively for subkey creation.
-                on_settings(Settings::default(), (0, 0, 0));
+                on_settings(Settings::product(), (0, 0, 0));
                 let Ok(sw) = open_layer_nolink(hkcu.0, "Software", KEY_READ | KEY_NOTIFY) else {
                     std::thread::sleep(ERROR_BACKOFF);
                     continue;
@@ -637,7 +637,7 @@ fn watch_subkey_debounced(
             }
             Err(_) => {
                 // Symlink (`ERROR_ACCESS_DENIED`) or unexpected failure: fall back to defaults and back off.
-                on_settings(Settings::default(), (0, 0, 0));
+                on_settings(Settings::product(), (0, 0, 0));
                 std::thread::sleep(ERROR_BACKOFF);
             }
         }

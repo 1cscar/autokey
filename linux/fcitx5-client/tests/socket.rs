@@ -71,6 +71,7 @@ fn out_with(preedit: &str) -> Out {
         active_span_utf16_len: 0,
         unfinished_span_utf16_start: 0,
         unfinished_span_utf16_len: 0,
+        ui_state: 0,
         candidates: vec![],
     }
 }

@@ -1111,7 +1111,7 @@ pub(crate) fn asset_mode_of(s: &Settings) -> u32 {
 /// or punctuation layout 3 on Zhuyin layouts where it falls back to layout 2), so no Windows punctuation table goes in;
 /// with any other combination the Windows table brings `—` and `…` (LINUX-C8 review F2 and F-A).
 pub(crate) fn chewing_lists(s: &Settings) -> bool {
-    s.key_scheme >= 2
+    s.key_scheme == 2
         && (s.punct_layout == 2
             || (s.punct_layout >= 3 && !matches!(s.layout.min(3), 2 | 3)))
 }
@@ -1169,7 +1169,7 @@ unsafe fn reset_ascii_raw(e: *mut ShanjieEngine) {
 /// `e` is a live engine handle, used exclusively on the calling thread or under `SHARED`.
 unsafe fn apply_active_setters_raw(e: *mut ShanjieEngine, s: &Settings) -> bool {
     // LINUX-C8: the core accepts key scheme 2 and punctuation layouts 2 and 3 (docs/spec/linux.md).
-    let scheme = u32::from(s.key_scheme.min(2));
+    let scheme = u32::from(s.key_scheme.min(3));
     let forward = u32::from(s.candidate_forward);
     let demote = u32::from(s.demote_sensitive);
     let rerank = u32::from(s.rerank);
@@ -1324,8 +1324,8 @@ unsafe fn apply_changed_setters_raw(e: *mut ShanjieEngine, old: &Settings, new: 
         if old.demote_sensitive != new.demote_sensitive {
             let _ = snap(|o| core_ffi::shanjie_engine_set_demote(e, u32::from(new.demote_sensitive), o));
         }
-        if old.key_scheme.min(2) != new.key_scheme.min(2) {
-            let _ = snap(|o| core_ffi::shanjie_engine_set_key_scheme(e, u32::from(new.key_scheme.min(2)), o));
+        if old.key_scheme.min(3) != new.key_scheme.min(3) {
+            let _ = snap(|o| core_ffi::shanjie_engine_set_key_scheme(e, u32::from(new.key_scheme.min(3)), o));
         }
         if old.candidate_forward != new.candidate_forward {
             let _ = snap(|o| core_ffi::shanjie_engine_set_candidate_forward(e, u32::from(new.candidate_forward), o));
@@ -1952,6 +1952,7 @@ struct CoreOut {
     active_span_utf16_len: u32,
     unfinished_span_utf16_start: u32,
     unfinished_span_utf16_len: u32,
+    ui_state: u8,
     candidates: Vec<String>,
 }
 
@@ -1990,6 +1991,10 @@ unsafe fn copy_out(e: *mut ShanjieEngine, o: *mut ShanjieOutput) -> Option<CoreO
             } else {
                 (0, 0)
             };
+        let mut ui_state = 0u32;
+        if e.is_null() || core_ffi::shanjie_engine_mobile_state(e, &mut ui_state) != 0 || ui_state > u32::from(shanjie_win_proto::UI_STATE_MAX) {
+            ui_state = 0;
+        }
         CoreOut {
             handled: r.handled != 0,
             commit: s(r.commit),
@@ -2006,6 +2011,7 @@ unsafe fn copy_out(e: *mut ShanjieEngine, o: *mut ShanjieOutput) -> Option<CoreO
             active_span_utf16_len: r.active_span_utf16_len,
             unfinished_span_utf16_start,
             unfinished_span_utf16_len,
+            ui_state: ui_state as u8,
             candidates,
         }
     };
@@ -2062,6 +2068,7 @@ pub fn empty_out(handled: bool) -> Out {
         active_span_utf16_len: 0,
         unfinished_span_utf16_start: 0,
         unfinished_span_utf16_len: 0,
+        ui_state: 0,
         candidates: Vec::new(),
     }
 }
@@ -2103,6 +2110,7 @@ fn wire_with(config_gen: u64, took_over: bool, out: Option<CoreOut>, pending: bo
             active_span_utf16_len: o.active_span_utf16_len,
             unfinished_span_utf16_start: o.unfinished_span_utf16_start,
             unfinished_span_utf16_len: o.unfinished_span_utf16_len,
+            ui_state: o.ui_state,
             candidates: o.candidates.iter().map(|c| c.encode_utf16().collect()).collect(),
         },
         None => Out {
@@ -2127,6 +2135,7 @@ fn wire_with(config_gen: u64, took_over: bool, out: Option<CoreOut>, pending: bo
             active_span_utf16_len: 0,
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
+            ui_state: 0,
             candidates: Vec::new(),
         },
     }
@@ -3891,6 +3900,7 @@ mod tests {
             active_span_utf16_len: 4,
             unfinished_span_utf16_start: 2,
             unfinished_span_utf16_len: 2,
+            ui_state: 0,
             candidates: vec!["回覆".to_owned(), "回復".to_owned()],
         };
 
@@ -3975,6 +3985,7 @@ mod tests {
             active_span_utf16_len: 0,
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
+            ui_state: 0,
             candidates: Vec::new(),
         };
 

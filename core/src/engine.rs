@@ -20,6 +20,8 @@ pub use auto_english::AutoEvent;
 use crate::english_auto::{AutoTable, Params as AutoParams};
 mod digit_layer;
 mod pinyin_mode;
+mod mobile_scheme;
+pub use mobile_scheme::MobileState;
 mod space_behavior;
 use space_behavior::is_pref_space_unit;
 pub use pinyin_mode::{PINYIN_K, PINYIN_MAX_LETTERS, PINYIN_SENTENCES, PINYIN_WORDS};
@@ -2109,6 +2111,8 @@ pub struct Engine {
     space_english: bool,
     /// Key scheme (`set_key_scheme`): 0 the rules of docs/spec/keys-and-composition.md §4.1 (default), 1 the `m` rows. A candidate window keeps the one it opened with (`Cands::ms`).
     key_scheme: u8,
+    /// Key scheme 3 (docs/spec/mobile-scheme.md): the row is expanded (S3).
+    mob_expanded: bool,
     /// Vertical 3-column expand (`set_vertical_expand`, default false): latched at window open (`Cands::win_expand`).
     vertical_expand: bool,
     /// Punctuation layout (`set_punct_layout`): 0 Apple Zhuyin's (default), 1 McBopomofo's, 2 libchewing's (used only under key scheme 2),
@@ -3544,6 +3548,7 @@ impl Engine {
             space_hold: false,
             space_english: false,
             key_scheme: 0,
+            mob_expanded: false,
             vertical_expand: false,
             punct_layout: 0,
             sym_menu: None,
@@ -4803,10 +4808,11 @@ impl Engine {
     /// and gives `Ok(None)` (the C ABI's 2). Changing `key_scheme` clears an active `PunctPopup::Leader` (and scheme-1 `backtick_leader` / `pend_tone` when switching away from 1),
     /// while any open candidate window (including `PunctPopup::Window`) stays latched to the scheme it opened with.
     pub fn set_key_scheme(&mut self, scheme: u32) -> Result<Option<Output>, EngineError> {
-        if scheme > 2 {
+        if scheme > 3 {
             return Ok(None);
         }
         self.setting_changed();
+        let crosses_mobile = (self.key_scheme == 3) != (scheme == 3);
         // The leader and the tone-key hold exist under scheme 1 only (`dispatch_key` asserts it): both go with any switch away from it.
         if scheme != 1 {
             self.pend_tone = None;
@@ -4816,6 +4822,12 @@ impl Engine {
             self.punct_popup = None;
         }
         self.key_scheme = scheme as u8;
+        if crosses_mobile {
+            // The rows differ (docs/spec/mobile-scheme.md §3), and an open window belongs to the other rules.
+            self.mob_expanded = false;
+            self.cands = None;
+            self.recompute_pred();
+        }
         self.handled().map(Some)
     }
 
@@ -5333,12 +5345,18 @@ impl Engine {
     /// docs/spec/english-mixed.md §1.2: where the Zhuyin shadow and revert rules run: English mixing on,
     /// standard layout, and the abbreviation composer off.
     fn shadow_on(&self) -> bool {
+        if self.mobile_on() {
+            return false;
+        }
         self.english && !self.abbr && self.layout == Layout::Standard
     }
 
     /// docs/spec/keys-and-composition.md §9.3: where the ASCII state is available (`set_ascii(1)` keeps the composition and the ASCII branch of
     /// `dispatch_key`/`dispatch_flypy` applies): the standard layout with the abbreviation composer off, or Flypy (`layout = 2`).
     fn ascii_on(&self) -> bool {
+        if self.mobile_on() {
+            return false;
+        }
         (!self.abbr && self.layout == Layout::Standard) || self.layout == Layout::Flypy
     }
 
@@ -6942,12 +6960,13 @@ impl Engine {
             let r = job.run();
             self.finish_pred(r);
         }
+        self.mobile_row();
     }
 
     /// The call sites that may leave the row to a background thread (docs/spec/prediction.md §12.5: `key`, `pick`, `apply_rerank`): with `set_pred_async`
     /// the row is planned now and owed until `apply_pred_job`, else it is computed now, as `recompute_pred` does.
     fn refresh_pred(&mut self) {
-        if !self.pred_async {
+        if !self.pred_async || self.mobile_on() {
             return self.recompute_pred();
         }
         if let Some(job) = self.plan_pred(true) {
@@ -7303,6 +7322,9 @@ impl Engine {
     fn pred_gate(&self, learned: bool, key: &str, units: &[Unit], mode: Mode, today: i64, need: bool) -> (bool, Option<Vec<(Vec<String>, String, f64)>>) {
         let matches = |r: &crate::learn::Record| r.context != NEWWORD && !r.context.starts_with(EN_PREFIX) && reading_matches_in(units, &r.reading, mode);
         if !need {
+            if learned && self.scan_gate && mode == Mode::PA && units.len() > 1 && units.iter().all(|u| !u.done) {
+                return (self.learner.matches_abbreviation(units), None);
+            }
             return (learned && (!self.scan_gate || self.learner.records().iter().any(matches)), None);
         }
         if !learned {
@@ -7450,6 +7472,7 @@ impl Engine {
     /// the prediction row) voids the job the refresh before it made.
     fn clear_all(&mut self) {
         self.invalidate();
+        self.mob_expanded = false;
         self.clear_left();
         self.syls.clear();
         self.cursor = 0;
@@ -10714,6 +10737,9 @@ impl Engine {
     }
 
     fn dispatch_key(&mut self, k: Key) -> Result<Output, EngineError> {
+        if self.mobile_on() {
+            return self.mobile_key(k);
+        }
         let m = k.modifiers;
         let is_char = k.kind == KeyKind::Char;
         let is_keypad = k.kind == KeyKind::Keypad;
@@ -11782,7 +11808,7 @@ impl Engine {
             self.last_short = None;
             self.last_auto = None;
             self.pred_dirty = false;
-            let mut r = self.choose_pred(index).and_then(|mut o| self.cap_after(&mut o).map(|()| o));
+            let mut r = if self.mobile_on() { self.mobile_choose(index, true) } else { self.choose_pred(index) }.and_then(|mut o| self.cap_after(&mut o).map(|()| o));
             self.mixed_sweep();
             if r.is_err() {
                 self.clear_all();
