@@ -222,6 +222,100 @@ pub fn scale(px: i32, dpi: u32) -> i32 {
     ((i64::from(px) * i64::from(dpi) + 48) / 96) as i32
 }
 
+/// The four sizes of key scheme 3, smallest first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum SizeClass {
+    Small = 0,
+    Standard = 1,
+    Large = 2,
+    Huge = 3,
+}
+
+struct MobileSize {
+    row: i32,
+    block_h: i32,
+    cell_min_w: i32,
+    grid_col_min_w: i32,
+    font: i32,
+    number_font: i32,
+    cell_pad_x: i32,
+    cell_gap: i32,
+    padding: i32,
+    window_radius: i32,
+    block_radius: i32,
+    footer_h: i32,
+    vertical_min_w: i32,
+    /// The widest horizontal window: nine two-character words with their numbers and the expand button fit.
+    max_w: i32,
+}
+
+/// docs/spec/mobile-scheme.md §8, in px at 100%.
+const MOBILE_SIZES: [MobileSize; 4] = [
+    MobileSize { row: 32, block_h: 28, cell_min_w: 44, grid_col_min_w: 52, font: 14, number_font: 11, cell_pad_x: 8, cell_gap: 4, padding: 4, window_radius: 8, block_radius: 4, footer_h: 28, vertical_min_w: 226, max_w: 640 },
+    MobileSize { row: 36, block_h: 32, cell_min_w: 48, grid_col_min_w: 56, font: 16, number_font: 12, cell_pad_x: 8, cell_gap: 4, padding: 4, window_radius: 8, block_radius: 4, footer_h: 28, vertical_min_w: 256, max_w: 680 },
+    MobileSize { row: 42, block_h: 38, cell_min_w: 60, grid_col_min_w: 68, font: 20, number_font: 14, cell_pad_x: 10, cell_gap: 4, padding: 4, window_radius: 8, block_radius: 6, footer_h: 32, vertical_min_w: 304, max_w: 820 },
+    MobileSize { row: 52, block_h: 48, cell_min_w: 76, grid_col_min_w: 84, font: 26, number_font: 16, cell_pad_x: 12, cell_gap: 6, padding: 6, window_radius: 10, block_radius: 6, footer_h: 36, vertical_min_w: 368, max_w: 1000 },
+];
+const MOBILE_EDGE_GAP: i32 = 24;
+const MOBILE_TEXT_MAX_W: i32 = 240;
+/// The gap between the line being typed and the window, at 100%.
+const MOBILE_LINE_GAP: i32 = 4;
+
+/// The size for a line of text `line_h` physical px high. `setting` (`CandidateSize`): 0 by the line, 1 large, 2 huge, 3 small, 4 standard.
+pub fn size_class(line_h: i32, dpi: u32, setting: u8) -> SizeClass {
+    match setting {
+        1 => return SizeClass::Large,
+        2 => return SizeClass::Huge,
+        3 => return SizeClass::Small,
+        4 => return SizeClass::Standard,
+        _ => {}
+    }
+    match i64::from(line_h) * 96 / i64::from(sane_dpi(dpi)) {
+        ..=0 | 18..=29 => SizeClass::Standard,
+        1..=17 => SizeClass::Small,
+        30..=43 => SizeClass::Large,
+        _ => SizeClass::Huge,
+    }
+}
+
+/// What stays the same for one composition under key scheme 3: the size, the left edge and the side of the line the window is on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Anchor {
+    pub size: SizeClass,
+    left: i32,
+    above: bool,
+    line_top: i32,
+    work: Rect,
+}
+
+/// The size to draw with: the one this composition started with, else by the line.
+pub fn anchored_size(prev: Option<Anchor>, line: Rect, dpi: u32, setting: u8) -> SizeClass {
+    prev.map_or_else(|| size_class(line.bottom.saturating_sub(line.top), dpi, setting), |a| a.size)
+}
+
+/// Key scheme 3's place: the first candidate's text above or below where the symbols begin, 4 px off the line. The side is chosen for `tallest`, the
+/// grid's height, so opening the grid never moves the window across the line. Left edge and side hold until the composition goes to another
+/// line or monitor.
+pub fn place_anchored(prev: Option<Anchor>, size: SizeClass, m: &Metrics, line: Rect, w: i32, h: i32, work: Rect) -> ((i32, i32), Anchor) {
+    let gap = m.line_gap;
+    let half = line.bottom.saturating_sub(line.top).max(2) / 2;
+    let held = prev.filter(|a| a.work == work && a.line_top.saturating_sub(line.top).abs() < half);
+    let tallest = m.height_with_footer(5).max(h);
+    let (left, above) = held.map_or_else(
+        || {
+            let below = work.bottom.saturating_sub(line.bottom).saturating_sub(gap);
+            let over = line.top.saturating_sub(work.top).saturating_sub(gap);
+            (line.left.saturating_sub(m.first_text_x()), below < tallest && over > below)
+        },
+        |a| (a.left, a.above),
+    );
+    let y = if above { line.top.saturating_sub(gap).saturating_sub(h) } else { line.bottom.saturating_add(gap) };
+    let y = y.min(work.bottom.saturating_sub(h)).max(work.top);
+    let x = left.min(work.right.saturating_sub(w)).max(work.left);
+    ((x, y), Anchor { size, left, above, line_top: line.top, work })
+}
+
 /// Clamps frame dimensions to `[1..=min(work, MAX_FRAME_DIM)]` (W8-07).
 pub fn clamp_frame_dim(dim: i32, work_dim: i32) -> i32 {
     let cap = work_dim.max(1).min(MAX_FRAME_DIM);
@@ -264,6 +358,15 @@ pub struct Metrics {
     pub horiz_num_gap: i32,
     pub horiz_cell_gap: i32,
     pub horiz_grid_min_col_w: i32,
+    /// Key scheme 3 (docs/spec/mobile-scheme.md §8): item 0 of a row nobody entered is the preselected one, and `⇥` stands on item 1.
+    pub mobile: bool,
+    /// Key scheme 3's narrowest cell and widest text (0 and `i32::MAX` under the others).
+    pub horiz_min_cell_w: i32,
+    pub horiz_max_text_w: i32,
+    /// Key scheme 3: the widest window, what it leaves of the work area's width, and the gap between the line and the window.
+    horiz_max_w: i32,
+    edge_gap: i32,
+    line_gap: i32,
 }
 
 impl Metrics {
@@ -310,7 +413,53 @@ impl Metrics {
             horiz_num_gap: scale(HORIZ_NUM_GAP, dpi),
             horiz_cell_gap: scale(HORIZ_CELL_GAP, dpi),
             horiz_grid_min_col_w: scale(HORIZ_GRID_MIN_COL_W, dpi),
+            mobile: false,
+            horiz_min_cell_w: 0,
+            horiz_max_text_w: i32::MAX,
+            horiz_max_w: i32::MAX,
+            edge_gap: 0,
+            line_gap: 0,
         }
+    }
+
+    /// The sizes of key scheme 3 (docs/spec/mobile-scheme.md §8) at the monitor's `dpi`.
+    pub fn for_mobile(dpi: u32, size: SizeClass) -> Self {
+        let dpi = sane_dpi(dpi);
+        let z = &MOBILE_SIZES[size as usize];
+        let px = |v: i32| scale(v, dpi);
+        Self {
+            row: px(z.row),
+            block_h: px(z.block_h),
+            font_px: px(z.font),
+            number_font_px: px(z.number_font),
+            padding: px(z.padding),
+            window_radius: px(z.window_radius),
+            block_radius: px(z.block_radius),
+            footer_h: px(z.footer_h),
+            min_width: px(z.vertical_min_w),
+            horiz_cell_pad_x: px(z.cell_pad_x),
+            horiz_cell_gap: px(z.cell_gap),
+            horiz_num_w: px(z.number_font),
+            horiz_grid_min_col_w: px(z.grid_col_min_w),
+            mobile: true,
+            horiz_min_cell_w: px(z.cell_min_w),
+            horiz_max_text_w: px(MOBILE_TEXT_MAX_W),
+            horiz_max_w: px(z.max_w),
+            edge_gap: px(MOBILE_EDGE_GAP),
+            line_gap: px(MOBILE_LINE_GAP),
+            ..Self::new(dpi)
+        }
+    }
+
+    /// Where the text of the first cell of a horizontal window begins: that is what lines up with the symbols being typed.
+    pub fn first_text_x(&self) -> i32 {
+        self.inset().saturating_add(self.horiz_cell_pad_x).saturating_add(self.horiz_num_w).saturating_add(self.horiz_num_gap)
+    }
+
+    /// The widest a horizontal window may be on a work area `work_w` wide.
+    fn horiz_cap(&self, work_w: i32) -> i32 {
+        let cap = if self.mobile { self.horiz_max_w.min(work_w.saturating_sub(self.edge_gap)) } else { (i64::from(work_w.max(1)) * 3 / 4) as i32 };
+        cap.clamp(1, MAX_FRAME_DIM)
     }
 
     /// Height without footer (prediction bars: 294 for 9 rows at 100%, 442 at 150%).
@@ -357,7 +506,7 @@ impl Metrics {
 
     /// The height of a horizontal single-row bar: symmetric inset on top and bottom around `block_h`.
     pub fn horiz_height(&self) -> i32 {
-        self.inset().saturating_mul(2).saturating_add(self.block_h)
+        self.inset().saturating_mul(2).saturating_add(if self.mobile { self.row } else { self.block_h })
     }
 
     /// Compact single-line hint bar size (`"空白：英文斷開"`) at this DPI, bounded to half the work area width and `MAX_FRAME_DIM`.
@@ -589,10 +738,12 @@ pub fn layout_horizontal_cand(m: &Metrics, text_widths: &[i32], footer: FooterSp
     let count = text_widths.len().min(9);
     let height = clamp_frame_dim(m.horiz_height(), work_h);
     let inset = m.inset();
-    let max_win_w = (i64::from(work_w.max(1)) * 3 / 4).max(1).min(i64::from(MAX_FRAME_DIM)) as i32;
+    let max_win_w = m.horiz_cap(work_w);
 
     // Count right-side inline control buttons: prev + next (when multi_page), expand (when can_expand), settings (when show_settings).
-    let show_nav = footer.multi_page;
+    // Key scheme 3's row has the expand button alone (docs/spec/mobile-scheme.md §8): Tab pages it, and the grid has the rest.
+    let show_nav = footer.multi_page && !m.mobile;
+    let footer = FooterSpec { show_settings: footer.show_settings && !m.mobile, ..footer };
     let btn_count: i32 = (if show_nav { 2 } else { 0 }) + i32::from(footer.can_expand) + i32::from(footer.show_settings);
     let controls_w = if btn_count > 0 {
         m.horiz_cell_gap
@@ -667,9 +818,9 @@ pub fn layout_horizontal_expand(m: &Metrics, text_widths: &[i32], selected: Opti
     let cols = 9usize;
     let rows = count.div_ceil(cols).clamp(1, 5);
     let rail = if footer.multi_page { m.scroll_rail_w } else { 0 };
-    let max_win_w = (i64::from(work_w.max(1)) * 3 / 4).max(1).min(i64::from(MAX_FRAME_DIM)) as i32;
+    let max_win_w = m.horiz_cap(work_w);
 
-    let widest = text_widths.iter().take(count).copied().map(|w| w.max(0)).max().unwrap_or(0);
+    let widest = text_widths.iter().take(count).copied().map(|w| w.max(0).min(m.horiz_max_text_w)).max().unwrap_or(0);
     let label_room = m.horiz_num_w.saturating_add(m.horiz_num_gap);
     let overhead = m.horiz_cell_pad_x.saturating_mul(2).saturating_add(label_room);
     let natural_col_w = overhead.saturating_add(widest).max(m.horiz_grid_min_col_w);
@@ -722,7 +873,7 @@ pub fn layout_vertical(m: &Metrics, count: usize, widest_text_w: i32, work_w: i3
 /// Passive mode (`entered == false`) reserves label room ONLY on cell 0 (`⇥`); entered mode (`entered == true`)
 /// reserves label room (`1`–`9`) on every cell. Total width is bounded by `min(max(1, work_w * 3 / 4), MAX_FRAME_DIM)`.
 pub fn layout_horizontal(m: &Metrics, text_widths: &[i32], entered: bool, work_w: i32) -> (i32, i32, Vec<HorizCell>) {
-    let max_win_w = (i64::from(work_w.max(1)) * 3 / 4).max(1).min(i64::from(MAX_FRAME_DIM)) as i32;
+    let max_win_w = m.horiz_cap(work_w);
     layout_horizontal_bounded(m, text_widths, entered, max_win_w)
 }
 
@@ -739,7 +890,7 @@ fn layout_horizontal_bounded(m: &Metrics, text_widths: &[i32], entered: bool, ma
     let label_room = m.horiz_num_w.saturating_add(m.horiz_num_gap);
     let cell_overhead = |i: usize| -> i32 {
         let base = m.horiz_cell_pad_x.saturating_mul(2);
-        if i == 0 || entered {
+        if entered || i == usize::from(m.mobile) {
             base.saturating_add(label_room)
         } else {
             base
@@ -747,7 +898,7 @@ fn layout_horizontal_bounded(m: &Metrics, text_widths: &[i32], entered: bool, ma
     };
     let total_overhead: i64 = (0..count).map(|i| i64::from(cell_overhead(i))).sum();
     let text_budget = i64::from(avail_cells).saturating_sub(total_overhead).max(0);
-    let clamped_tw: Vec<i32> = text_widths.iter().map(|&w| w.max(0)).collect();
+    let clamped_tw: Vec<i32> = text_widths.iter().map(|&w| w.max(0).min(m.horiz_max_text_w)).collect();
     let total_tw: i64 = clamped_tw.iter().map(|&w| i64::from(w)).sum();
 
     // Water-filling cap when total text exceeds budget so short candidates stay untruncated.
@@ -770,13 +921,13 @@ fn layout_horizontal_bounded(m: &Metrics, text_widths: &[i32], entered: bool, ma
 
     let mut cells = Vec::with_capacity(count);
     let mut x = inset;
-    let top = inset;
-    let bottom = inset.saturating_add(m.block_h);
+    let top = if m.mobile { inset.saturating_add((m.row - m.block_h) / 2) } else { inset };
+    let bottom = top.saturating_add(m.block_h);
     for (i, &raw_tw) in clamped_tw.iter().enumerate() {
-        let has_label = i == 0 || entered;
+        let has_label = entered || i == usize::from(m.mobile);
         let text_w = raw_tw.min(cap);
         let overhead = cell_overhead(i);
-        let cell_w = overhead.saturating_add(text_w);
+        let cell_w = overhead.saturating_add(text_w).max(if total_tw <= text_budget { m.horiz_min_cell_w } else { 0 });
         let label_x = has_label.then(|| x.saturating_add(m.horiz_cell_pad_x));
         let text_x = x.saturating_add(m.horiz_cell_pad_x).saturating_add(if has_label { label_room } else { 0 });
         cells.push(HorizCell {
@@ -1547,6 +1698,74 @@ mod tests {
             let (_hw, _hh, hp_cells) = layout_horizontal(&m, &[60; 5], false, 1920);
             let hp_rects: Vec<Rect> = hp_cells.iter().map(|c| c.block).collect();
             assert_eq!(hit_test(&hp_rects, hp_rects[0].left + 1, hp_rects[0].top + 1), Some(0));
+        }
+    }
+
+    #[test]
+    fn key_scheme_3_has_the_sizes_of_its_table_and_leaves_the_others_alone() {
+        use SizeClass::*;
+        for (size, row_h, grid_h, list_h) in [(Small, 42, 195, 323), (Standard, 46, 215, 359), (Large, 52, 249, 417), (Huge, 66, 305, 513)] {
+            let m = Metrics::for_mobile(96, size);
+            assert_eq!((m.horiz_height(), m.height_with_footer(5), m.height_with_footer(9)), (row_h, grid_h, list_h), "{size:?}");
+            assert_eq!(Metrics::for_mobile(192, size).horiz_height(), 2 * row_h);
+        }
+        assert!(!Metrics::for_size(96, 0).mobile && Metrics::for_size(96, 0).horiz_height() == 38);
+        for (line, want) in [(0, Standard), (17, Small), (18, Standard), (29, Standard), (30, Large), (43, Large), (44, Huge)] {
+            assert_eq!(size_class(line, 96, 0), want, "{line}");
+            assert_eq!(size_class(line * 2, 192, 0), want, "{line} at 200%");
+        }
+        assert_eq!([1, 2, 3, 4].map(|s| size_class(20, 96, s)), [Large, Huge, Small, Standard]);
+    }
+
+    #[test]
+    fn the_tab_mark_is_on_item_1_and_the_window_keeps_to_its_widest() {
+        let m = Metrics::for_mobile(96, SizeClass::Standard);
+        let (w, h, cells) = layout_horizontal(&m, &[32, 32, 32], false, 1920);
+        assert_eq!(cells.iter().map(|c| c.label_x.is_some()).collect::<Vec<_>>(), [false, true, false]);
+        assert!(h == 46 && w < 680 && cells.iter().all(|c| c.block.right - c.block.left >= 48));
+        let (w, _, cells) = layout_horizontal(&m, &[500; 9], true, 1920);
+        assert!(w <= 680 && cells.len() == 9);
+        assert!(layout_horizontal(&m, &[500; 9], true, 400).0 <= 376);
+    }
+
+    #[test]
+    fn a_composition_keeps_its_left_edge_side_and_size() {
+        let work = r(0, 0, 1920, 1040);
+        let m = Metrics::for_mobile(96, SizeClass::Standard);
+        let (w, row, grid) = (300, m.horiz_height(), m.height_with_footer(5));
+        let line = r(400, 500, 460, 520);
+        let ((x, y), a) = place_anchored(None, SizeClass::Standard, &m, line, w, row, work);
+        assert_eq!((x + m.first_text_x(), y), (400, 524));
+        // The symbols went on and the app reports another start: the edge holds; the grid opens on the same side.
+        assert_eq!(place_anchored(Some(a), a.size, &m, r(430, 500, 520, 520), w, grid, work).0, (x, 524));
+        assert_eq!(anchored_size(Some(a), r(0, 0, 10, 60), 96, 0), SizeClass::Standard);
+        // Too near the bottom for the grid: the row is above already.
+        let low = r(400, 900, 460, 920);
+        let ((_, y), b) = place_anchored(None, SizeClass::Standard, &m, low, w, row, work);
+        assert_eq!(y + row, 896);
+        assert_eq!(place_anchored(Some(b), b.size, &m, low, w, grid, work).0 .1 + grid, 896);
+        // Another line starts over; the right edge of the screen pushes it in.
+        assert_eq!(place_anchored(Some(a), a.size, &m, r(40, 540, 80, 560), w, row, work).0 .1, 564);
+        assert_eq!(place_anchored(None, SizeClass::Standard, &m, r(1900, 500, 1910, 520), w, row, work).0 .0, 1620);
+    }
+
+    /// Nine two-character words, the common case, are never cut: not in the row, not while choosing, not in the grid, at any size.
+    #[test]
+    fn nine_two_character_words_fit_at_every_size() {
+        for dpi in [96, 144, 192] {
+            for size in [SizeClass::Small, SizeClass::Standard, SizeClass::Large, SizeClass::Huge] {
+                let m = Metrics::for_mobile(dpi, size);
+                let tw = [2 * m.font_px + 1; 45];
+                let work = scale(1920, dpi);
+                let footer = FooterSpec::from_parts(Mode::HorizontalCand, 0, 45, 3, true);
+                let row = layout_horizontal(&m, &tw[..9], false, work);
+                let choose = layout_horizontal_cand(&m, &tw[..9], footer, work, work);
+                let grid = layout_horizontal_expand(&m, &tw, Some(0), FooterSpec::from_parts(Mode::HorizontalCandExpand, 0, 45, 3, true), work, work);
+                assert!(row.2.iter().all(|c| c.text_w >= tw[0]), "{size:?} {dpi}: row");
+                assert!(choose.cells.iter().all(|c| c.text_w >= tw[0]), "{size:?} {dpi}: choosing");
+                assert!(grid.cells.iter().all(|c| c.text_w >= tw[0]), "{size:?} {dpi}: grid");
+                assert!(choose.controls.prev.is_none() && choose.controls.settings.is_none() && choose.controls.expand.is_some());
+            }
         }
     }
 }

@@ -518,10 +518,12 @@ void MainWindow::UpdateDynamicControls() {
                 L"Ctrl 加 , . ; ' [ ] 打出「，。；、【】」，Ctrl+Shift 加 1 / ; [ ] 打出「！？：｛｝」（同微軟注音習慣）。開啟後中文狀態下這些組合鍵不再交給 App。");
         } else {
             m_ctrls.ctrlPunctSubtitle.Text(
-                L"微軟注音按鍵習慣已內建這 11 組 Ctrl 全形標點（切回 Mac 習慣時套用此設定）。");
+                s.key_scheme == 3 ? L"手機式把 Ctrl 組合鍵都交給 App（切回 Mac 習慣時套用此設定）。"
+                                  : L"微軟注音按鍵習慣已內建這 11 組 Ctrl 全形標點（切回 Mac 習慣時套用此設定）。");
         }
     }
-    const bool spaceBehEnabled = (s.layout == 0 || s.layout == 1);
+    const bool mobileScheme = (s.key_scheme == 3 && (s.layout == 0 || s.layout == 1));
+    const bool spaceBehEnabled = (s.layout == 0 || s.layout == 1) && !mobileScheme;
     if (m_ctrls.spaceBehaviorCombo) {
         m_ctrls.spaceBehaviorCombo.IsEnabled(spaceBehEnabled);
     }
@@ -531,7 +533,8 @@ void MainWindow::UpdateDynamicControls() {
                 L"「句尾送出並加空格」在句尾把整句送出再加空格，句中則插入空格；「插入空格」留在組字區可再編輯（兩者皆改用 ↓ 選字，注音一聲與候選窗照舊）。");
         } else {
             m_ctrls.spaceBehaviorSubtitle.Text(
-                L"雙拼與漢語拼音以空白鍵選字，不適用此設定（已保留設定值）。");
+                mobileScheme ? L"手機式的空白鍵固定送出候選，不適用此設定（已保留設定值）。"
+                             : L"雙拼與漢語拼音以空白鍵選字，不適用此設定（已保留設定值）。");
         }
     }
     if (m_ctrls.shiftEnterCommitOnlySubtitle) {
@@ -581,12 +584,14 @@ void MainWindow::UpdateDynamicControls() {
 
     // Page 1
     const bool zhuyinLayout = (s.layout == 0 || s.layout == 1);
-    const bool candFwdEnabled = !msScheme && zhuyinLayout;
+    const bool candFwdEnabled = s.key_scheme == 0 && zhuyinLayout;
     setToggleEnabled(m_ctrls.candidateForwardToggle, candFwdEnabled);
     if (m_ctrls.candidateForwardSubtitle) {
         if (!zhuyinLayout) {
             m_ctrls.candidateForwardSubtitle.Text(
                 L"雙拼與漢語拼音不使用此設定；鍵盤排列切回注音（標準／倚天）且按鍵習慣為 Mac 時生效。");
+        } else if (mobileScheme) {
+            m_ctrls.candidateForwardSubtitle.Text(L"手機式固定列出整段的候選，不使用此設定。");
         } else if (msScheme) {
             m_ctrls.candidateForwardSubtitle.Text(
                 L"微軟注音按鍵習慣的 ↓ 已固定從游標右側選字；按鍵習慣切回 Mac 可調整此項。");
@@ -923,9 +928,9 @@ mux::UIElement MainWindow::BuildPage0General() {
     root.Children().Append(MakeSectionHeader(L"鍵盤"));
     root.Children().Append(MakeSettingCard(
         L"按鍵習慣",
-        L"選擇注音與功能鍵的操作方式",
-        MakeCombo(201, L"按鍵習慣", {L"Mac", L"微軟注音"}, s.key_scheme, [&s](int idx) {
-            s.key_scheme = static_cast<uint8_t>(std::clamp(idx, 0, 1));
+        L"手機式：打部分注音就出候選，空白鍵送出第一個，Tab 換下一個；一聲用 '（倚天用 5）。雙拼與漢語拼音不適用",
+        MakeCombo(201, L"按鍵習慣", {L"手機式", L"微軟注音", L"Mac"}, s.key_scheme == 3 ? 0 : (s.key_scheme == 1 ? 1 : 2), [&s](int idx) {
+            s.key_scheme = static_cast<uint8_t>(idx == 0 ? 3 : (idx == 1 ? 1 : 0));
             sj_settings_write_dword("KeyScheme", s.key_scheme);
         })));
     root.Children().Append(MakeSettingCard(
@@ -1958,9 +1963,12 @@ mux::UIElement MainWindow::BuildPage2Appearance() {
 
     root.Children().Append(MakeSettingCard(
         L"候選窗字體大小",
-        L"調整候選字詞列表與預測列的文字及版面大小",
-        MakeCombo(402, L"候選窗字體大小", {L"標準", L"偏大", L"特大"}, s.candidate_size <= 2 ? static_cast<int>(s.candidate_size) : 0, [&s](int idx) {
-            s.candidate_size = static_cast<uint8_t>(std::clamp(idx, 0, 2));
+        L"「自動」在手機式依輸入行的高度選擇，其他按鍵習慣等於標準；「小」只用於手機式",
+        // CandidateSize: 0 automatic, 3 small, 4 standard, 1 large, 2 extra large (docs/spec/mobile-scheme.md section 8).
+        MakeCombo(402, L"候選窗字體大小", {L"自動", L"小", L"標準", L"大", L"特大"},
+                  s.candidate_size == 0 ? 0 : (s.candidate_size >= 3 ? s.candidate_size - 2 : s.candidate_size + 2), [&s](int idx) {
+            static constexpr uint8_t kSizes[] = {0, 3, 4, 1, 2};
+            s.candidate_size = kSizes[std::clamp(idx, 0, 4)];
             sj_settings_write_dword("CandidateSize", s.candidate_size);
         })));
 

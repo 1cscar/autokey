@@ -23,7 +23,7 @@ struct ModelRow {
 };
 
 struct SettingsData {
-    uint8_t key_scheme = 1;
+    uint8_t key_scheme = 3; // 0 Mac, 1 Microsoft, 3 phone style (docs/spec/mobile-scheme.md)
     uint8_t layout = 0;
     uint8_t punct_layout = 0;
     bool ctrl_punct = false;
@@ -179,7 +179,10 @@ inline AppState LoadInitialState() {
 
     if (auto* s = root.Get("settings"); s && s->IsObject()) {
         auto& dst = out.settings;
-        if (auto* p = s->Get("key_scheme")) dst.key_scheme = static_cast<uint8_t>(std::min<uint32_t>(p->AsUInt32(1), 1));
+        if (auto* p = s->Get("key_scheme")) {
+            const uint32_t v = p->AsUInt32(3);
+            dst.key_scheme = static_cast<uint8_t>((v == 0u || v == 1u) ? v : 3u);
+        }
         if (auto* p = s->Get("layout")) dst.layout = static_cast<uint8_t>(std::min<uint32_t>(p->AsUInt32(0), 3));
         if (auto* p = s->Get("punct_layout")) {
             const uint32_t v = p->AsUInt32(0);
@@ -230,7 +233,7 @@ inline AppState LoadInitialState() {
         if (auto* p = s->Get("fuzzy_flags")) dst.fuzzy_flags = p->AsUInt32(0);
         if (auto* p = s->Get("tone3_sandhi")) dst.tone3_sandhi = p->AsBool(true);
         if (auto* p = s->Get("candidate_vertical")) dst.candidate_vertical = p->AsBool(true);
-        if (auto* p = s->Get("candidate_size")) dst.candidate_size = static_cast<uint8_t>(std::min<uint32_t>(p->AsUInt32(0), 2));
+        if (auto* p = s->Get("candidate_size")) dst.candidate_size = static_cast<uint8_t>(std::min<uint32_t>(p->AsUInt32(0), 4));
         if (auto* p = s->Get("diag_log")) dst.diag_log = p->AsBool(true);
         if (auto* p = s->Get("shuangpin_scheme")) dst.shuangpin_scheme = static_cast<uint8_t>(std::min<uint32_t>(p->AsUInt32(0), 2));
         if (auto* p = s->Get("shuangpin_custom_installed")) dst.shuangpin_custom_installed = p->AsBool(false);

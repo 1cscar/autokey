@@ -71,7 +71,7 @@ pub const VAL_TONE3_SANDHI: &str = "Tone3Sandhi";
 pub const VAL_CANDIDATE_VERTICAL: &str = "CandidateVertical";
 pub const VAL_CANDIDATE_SIZE: &str = "CandidateSize";
 /// Highest valid `CandidateSize` preset (`0` standard / `1` large / `2` extra-large).
-pub const CANDIDATE_SIZE_MAX: u8 = 2;
+pub const CANDIDATE_SIZE_MAX: u8 = 4;
 
 // Diagnostics page
 pub const VAL_DIAG_LOG: &str = "DiagLog";
@@ -668,7 +668,7 @@ mod tests {
         m.insert(VAL_FUZZY_FLAGS, 64);
         m.insert(VAL_TONE3_SANDHI, 2);
         m.insert(VAL_CANDIDATE_VERTICAL, 2);
-        m.insert(VAL_CANDIDATE_SIZE, 3);
+        m.insert(VAL_CANDIDATE_SIZE, 9);
         m.insert(VAL_DIAG_LOG, 7);
 
         let s = Settings::from_lookup(|k| m.get(k).copied(), std::iter::empty());
@@ -852,7 +852,7 @@ mod tests {
         assert_eq!(def.candidate_size, 0);
         assert_eq!(def.to_client_config(1, 0, 0).candidate_size, 0);
 
-        for raw in 0u32..=2 {
+        for raw in 0u32..=4 {
             let mut m = HashMap::new();
             m.insert(VAL_CANDIDATE_SIZE, raw);
             let s = Settings::from_lookup(|k| m.get(k).copied(), std::iter::empty());
@@ -863,7 +863,7 @@ mod tests {
             assert!(!s.affects_w1_engine_setter(&def));
             assert!(!s.affects_w1_packs(&def));
         }
-        for bad in [3u32, 99, u32::MAX] {
+        for bad in [5u32, 99, u32::MAX] {
             let mut m = HashMap::new();
             m.insert(VAL_CANDIDATE_SIZE, bad);
             let s = Settings::from_lookup(|k| m.get(k).copied(), std::iter::empty());

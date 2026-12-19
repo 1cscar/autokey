@@ -132,6 +132,9 @@ struct Theme {
     window: u32,
     border: u32,
     selected: u32,
+    /// Key scheme 3: the block of the item Space would send while nothing is highlighted, and the text on the highlighted one.
+    preselected: u32,
+    selected_text: u32,
     hover: u32,
     bar: u32,
     text: u32,
@@ -148,6 +151,8 @@ const LIGHT: Theme = Theme {
     window: 0xF9F9F9,
     border: 0xEAEAEA,
     selected: 0xF0F0F0,
+    preselected: 0xF0F0F0,
+    selected_text: 0x1A1A1A,
     hover: 0xF3F3F3,
     bar: 0x0067C0,
     text: 0x1A1A1A,
@@ -164,6 +169,8 @@ const DARK: Theme = Theme {
     window: 0x2C2C2C,
     border: 0x1F1F1F,
     selected: 0x383838,
+    preselected: 0x383838,
+    selected_text: 0xFFFFFF,
     hover: 0x333333,
     bar: 0x4CC2FF,
     text: 0xFFFFFF,
@@ -174,6 +181,12 @@ const DARK: Theme = Theme {
     icon_disabled: 0x626262,
     dot_inactive: 0x606060,
 };
+
+/// docs/spec/mobile-scheme.md §8: the highlighted item is filled, so that it is told from the preselected one at a glance.
+#[cfg(windows)]
+const MOBILE_LIGHT: Theme = Theme { selected: 0x0067C0, selected_text: 0xFFFFFF, number_selected: 0xFFFFFF, ..LIGHT };
+#[cfg(windows)]
+const MOBILE_DARK: Theme = Theme { selected: 0x4CC2FF, selected_text: 0x1A1A1A, number_selected: 0x1A1A1A, ..DARK };
 
 #[cfg(windows)]
 fn color(rgb: u32) -> D2D1_COLOR_F {
@@ -347,6 +360,12 @@ fn gui_thread_caret() -> GuiCaret {
     }
 }
 
+#[cfg(windows)]
+thread_local! {
+    /// Key scheme 3: the composition the window belongs to and what it keeps for it (`candlayout::place_anchored`).
+    static ANCHOR: std::cell::Cell<(Option<usize>, Option<candlayout::Anchor>)> = const { std::cell::Cell::new((None, None)) };
+}
+
 /// Read inside an edit session: applies the shared `BrowserFirstSyllable`, 5-scope password/PIN, and Win32
 /// Edit/RichEdit `ES_PASSWORD` gates (WIN-W4 F8 / W8-04; `PRIVATE_ONLY` codes `4/5/6/60/61` still show the window),
 /// captures `doc_mgr` and `GetTextExt` with fallback to `CompAnchorCache` and same-thread `GetGUIThreadInfo`.
@@ -383,6 +402,7 @@ pub fn capture(
         let doc_mgr = ctx.GetDocumentMgr().ok();
         let anchor_span = candlayout::anchor_span(out);
         let comp_key = crate::tip::com_identity_key(composition);
+        ANCHOR.with(|a| if a.get().0 != Some(comp_key) { a.set((Some(comp_key), None)) });
         let ctx_key = crate::tip::com_identity_key(ctx);
 
         let mut primary: Option<(RECT, HWND)> = None;
@@ -1420,7 +1440,7 @@ fn draw_cand_layout(
                 }
             }
             if let Some(l) = layouts.get(i) {
-                brush.SetColor(&color(theme.text));
+                brush.SetColor(&color(if on { theme.selected_text } else { theme.text }));
                 rt.DrawTextLayout(origin(cell.text_x as f32, cell.text_top as f32), l, &brush, opts);
             }
         }
@@ -1445,7 +1465,12 @@ fn draw_mode(
     work_w: i32,
     work_h: i32,
 ) -> Option<(Frame, Vec<HitRegion>)> {
-    let theme = if light { &LIGHT } else { &DARK };
+    let theme = match (m.mobile, light) {
+        (false, true) => &LIGHT,
+        (false, false) => &DARK,
+        (true, true) => &MOBILE_LIGHT,
+        (true, false) => &MOBILE_DARK,
+    };
     let (text_format, number_format) = formats(dw, m)?;
     let props = D2D1_RENDER_TARGET_PROPERTIES {
         r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
@@ -1593,10 +1618,11 @@ fn draw_mode(
                 let passive = selected.is_none();
                 for (i, l) in layouts.iter().enumerate() {
                     let block = cells[i];
-                    let on = selected == Some(i);
+                    let pre = m.mobile && selected.is_none() && i == 0;
+                    let on = pre || selected == Some(i);
                     let hovered = !on && hover == Some(HitTarget::Item(i));
                     if on {
-                        brush.SetColor(&color(theme.selected));
+                        brush.SetColor(&color(if pre { theme.preselected } else { theme.selected }));
                         rt.FillRoundedRectangle(&rounded(block, m.block_radius), &brush);
                         let mid = (block.top + block.bottom) / 2;
                         let bar = Rect { left: block.left, top: mid - m.bar_h / 2, right: block.left + m.bar_w, bottom: mid - m.bar_h / 2 + m.bar_h };
@@ -1608,7 +1634,7 @@ fn draw_mode(
                     }
                     let top = m.row_top(i) as f32;
                     let label: Option<[u16; 1]> = if passive {
-                        (i == 0).then_some(TAB_GLYPH)
+                        (i == usize::from(m.mobile)).then_some(TAB_GLYPH)
                     } else {
                         candidate_digit_label(i)
                     };
@@ -1618,7 +1644,7 @@ fn draw_mode(
                             rt.DrawTextLayout(origin((block.left + m.number_x) as f32, top), &n, &brush, opts);
                         }
                     }
-                    brush.SetColor(&color(theme.text));
+                    brush.SetColor(&color(if on && !pre { theme.selected_text } else { theme.text }));
                     rt.DrawTextLayout(origin((block.left + m.text_x) as f32, top), l, &brush, opts);
                 }
                 rt.EndDraw(None, None).ok()?;
@@ -1671,10 +1697,11 @@ fn draw_mode(
                 let inner = Rect { left: m.border, top: m.border, right: width - m.border, bottom: height - m.border };
                 rt.FillRoundedRectangle(&rounded(inner, (m.window_radius - m.border).max(0)), &brush);
                 for (i, hc) in hcells.iter().enumerate() {
-                    let on = selected == Some(i);
+                    let pre = m.mobile && selected.is_none() && i == 0;
+                    let on = pre || selected == Some(i);
                     let hovered = !on && hover == Some(HitTarget::Item(i));
                     if on {
-                        brush.SetColor(&color(theme.selected));
+                        brush.SetColor(&color(if pre { theme.preselected } else { theme.selected }));
                         rt.FillRoundedRectangle(&rounded(hc.block, m.block_radius), &brush);
                         let mid = (hc.block.top + hc.block.bottom) / 2;
                         let bar = Rect { left: hc.block.left, top: mid - m.bar_h / 2, right: hc.block.left + m.bar_w, bottom: mid - m.bar_h / 2 + m.bar_h };
@@ -1694,7 +1721,7 @@ fn draw_mode(
                             }
                         }
                     }
-                    brush.SetColor(&color(theme.text));
+                    brush.SetColor(&color(if on && !pre { theme.selected_text } else { theme.text }));
                     rt.DrawTextLayout(origin(hc.text_x as f32, top), &layouts[i], &brush, opts);
                 }
                 rt.EndDraw(None, None).ok()?;
@@ -1900,14 +1927,22 @@ fn show_inner(v: &Show, on_action: Option<ActionCb>) -> bool {
     let work = Rect { left: work.left, top: work.top, right: work.right, bottom: work.bottom };
     let work_w = work.right.saturating_sub(work.left);
     let work_h = work.bottom.saturating_sub(work.top);
-    let m = Metrics::for_size(dpi, v.candidate_size);
+    let comp = Rect { left: v_rect.left, top: v_rect.top, right: v_rect.right, bottom: v_rect.bottom };
+    let (session, anchor) = ANCHOR.with(std::cell::Cell::get);
+    let size = candlayout::anchored_size(anchor, comp, dpi, v.candidate_size);
+    let m = if v.key_scheme == 3 { Metrics::for_mobile(dpi, size) } else { Metrics::for_size(dpi, v.candidate_size) };
     let light = light_theme();
     let footer = FooterSpec::from_parts(v.mode, v.candidate_first, v.candidate_total, v.key_scheme, v.show_settings);
     let Some((frame, regions)) = draw_mode(&d2d, &dw, &m, v.mode, &v.items, v.selected, None, footer, light, work_w, work_h) else {
         return false;
     };
-    let comp = Rect { left: v_rect.left, top: v_rect.top, right: v_rect.right, bottom: v_rect.bottom };
-    let (x, y) = candlayout::place(comp, frame.w, frame.h, work);
+    let (x, y) = if m.mobile {
+        let (at, a) = candlayout::place_anchored(anchor, size, &m, comp, frame.w, frame.h, work);
+        ANCHOR.with(|c| c.set((session, Some(a))));
+        at
+    } else {
+        candlayout::place(comp, frame.w, frame.h, work)
+    };
     if !present(hwnd, &frame, x, y) {
         return false;
     }
@@ -2424,5 +2459,58 @@ mod tests {
             assert!(log.borrow().is_empty(), "hidden window must ignore clicks and wheel");
         }
         destroy();
+    }
+
+    /// docs/spec/mobile-scheme.md §8, by eye: draws key scheme 3's windows off screen into one picture (`SHANJIE_SHEET`, a .bmp path). Fixed words only.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "run by hand: writes a picture of the candidate windows"]
+    fn print_mobile_sheet() {
+        use candlayout::SizeClass;
+        use windows::Win32::Graphics::Gdi::{BitBlt, GetDIBits, SRCCOPY};
+        let path = std::env::var("SHANJIE_SHEET").expect("SHANJIE_SHEET names the picture");
+        let (d2d, dw) = factories().expect("Direct2D and DirectWrite");
+        let words = ["明天", "每天", "名堂", "模特", "馬桶", "饅頭", "眉頭", "埋頭", "美態", "冒", "木頭", "媒體"];
+        let item = |i: usize| words[i % words.len()].encode_utf16().collect::<Vec<u16>>();
+        let (w, h) = (2060, 1900);
+        let sheet = Frame::new(w, h).expect("a sheet");
+        let mut y = 10;
+        for (light, dpi) in [(true, 96), (false, 96), (true, 144)] {
+            for size in [SizeClass::Small, SizeClass::Standard, SizeClass::Large, SizeClass::Huge] {
+                if dpi == 144 && size != SizeClass::Standard {
+                    continue;
+                }
+                let m = Metrics::for_mobile(dpi, size);
+                let (mut x, mut tallest) = (10, 0);
+                for (mode, n, sel) in [(Mode::HorizontalPred, 9, None), (Mode::HorizontalCand, 9, Some(1)), (Mode::HorizontalCandExpand, 24, Some(10))] {
+                    let items: Vec<Vec<u16>> = (0..n).map(item).collect();
+                    let footer = FooterSpec::from_parts(mode, 0, if mode == Mode::HorizontalPred { 9 } else { 24 }, 3, true);
+                    let (f, _) = draw_mode(&d2d, &dw, &m, mode, &items, sel, None, footer, light, 1920, 1040).expect("a frame");
+                    if x + f.w > w {
+                        (x, y) = (10, y + tallest + 8);
+                        tallest = 0;
+                    }
+                    // SAFETY: two live memory DCs of this thread; the copy is clipped to the sheet.
+                    unsafe { BitBlt(sheet.dc, x, y, f.w, f.h, Some(f.dc), 0, 0, SRCCOPY).unwrap() };
+                    (x, tallest) = (x + f.w + 10, tallest.max(f.h));
+                }
+                y += tallest + 12;
+            }
+        }
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+            ..Default::default()
+        };
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        // SAFETY: `px` holds `h` rows of `w` 32-bit pixels, as `info` says.
+        let rows = unsafe { GetDIBits(sheet.dc, sheet.bitmap, 0, h as u32, Some(px.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS) };
+        assert_eq!(rows, h);
+        let mut out = b"BM".to_vec();
+        for v in [54 + px.len() as u32, 0, 54, 40, w as u32, h as u32, 1 | 32 << 16, 0, px.len() as u32, 0, 0, 0, 0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&px);
+        std::fs::write(path, out).unwrap();
+        println!("used {y} of {h} rows");
     }
 }

@@ -266,7 +266,8 @@ pub struct ClientConfig {
     pub app_chat_state: u8,
     /// Validated newer version `(major, minor, patch)` from `Update` subkey, or `(0, 0, 0)` when none.
     pub update_avail: (u16, u16, u16),
-    /// Candidate window / prediction bar / hint bar size preset (`0` standard 100%, `1` large 115%, `2` extra-large 130%).
+    /// Candidate window / prediction bar / hint bar size preset (`0` standard 100%, `1` large 115%, `2` extra-large 130%). Key scheme 3: `0` by the
+    /// height of the line, `1` large, `2` huge, `3` small, `4` standard; the others draw `3` and `4` at 100%.
     pub candidate_size: u8,
     /// Whether Mac `KeyScheme == 0` enables the 11 MS Zhuyin Ctrl full-width punctuation shortcuts.
     pub ctrl_punct: bool,
@@ -1358,7 +1359,7 @@ mod tests {
             |c| c.learning_status_flags = 0x80,
             |c| c.app_chat_state = 3,
             |c| c.app_chat_state = 0xFF,
-            |c| c.candidate_size = 3,
+            |c| c.candidate_size = 5,
             |c| c.candidate_size = 0xFF,
             |c| c.space_behavior = 3,
             |c| c.space_behavior = 0xFF,
