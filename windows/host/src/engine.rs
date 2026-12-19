@@ -2485,6 +2485,12 @@ fn key_inner(me: Owner, k: Key, policy: ClientPolicy, left_context: &[u16], auth
         own(&mut g, Some(me));
     }
     let composing_before = !took_over && g.composing;
+    // The tests of this module must not read the files of the user who runs them.
+    #[cfg(all(windows, not(test)))]
+    if !composing_before {
+        // SAFETY: `e` is the live `g.eng` under `SHARED`; no composition is open.
+        unsafe { crate::user_words::sync(e) };
+    }
     let preedit_len_before = if took_over { 0 } else { g.preedit_len };
     let shift_enter_commit_only = g.settings.as_ref().is_some_and(|s| s.shift_enter_commit_only);
     let (core_key, commit_only, pinyin_fallback) = shift_enter_prepare(k, composing_before, g.live_layout, shift_enter_commit_only);

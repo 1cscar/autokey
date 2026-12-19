@@ -9,7 +9,8 @@ use crate::predict::{predict_capped, FIRST_TONE};
 
 /// The `key` of the row item that stands for the composition as decoded: choosing it changes nothing, so nothing is learned from it.
 pub(super) const DECODED: &str = "\u{1}decoded";
-/// The `key` of a sentence put together from several words: it goes in, but it is no word to learn.
+/// The `key` of a sentence put together from several words begins with this; the syllables of each word follow, with commas. It goes in word by word
+/// (the decoder drops a fixed word the lexicon lacks), and it is nothing to learn.
 const SENTENCE: &str = "\u{1}sentence";
 /// docs/spec/mobile-scheme.md §3: the most items of an expanded list, and the weight Space gives the preselected item of an abbreviation.
 const LIST_MAX: usize = PAGE_SIZE * GRID_ROWS;
@@ -18,6 +19,7 @@ const PRESELECTED_WEIGHT: f64 = 0.3;
 pub(super) const CUTS: usize = 4;
 /// How many finished syllables before the unfinished units a word may start in.
 const MIXED_BACK: usize = 2;
+const USER_WORDS_MAX: usize = 2000;
 
 /// docs/spec/mobile-scheme.md §2. `Assoc` (S4) is not entered yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,7 +73,8 @@ impl Engine {
             return;
         }
         if self.mobile_unfinished() {
-            return self.mobile_unfinished_row();
+            self.mobile_unfinished_row();
+            return self.mobile_user_words(0);
         }
         if self.syls.is_empty() {
             return;
@@ -79,6 +82,7 @@ impl Engine {
         let word = self.display.clone();
         self.pred.retain(|p| !(p.start == 0 && p.word == word));
         self.pred.insert(0, Pred { word, reading: self.syls.clone(), start: 0, key: DECODED.to_string(), weight: 0.0, from_next: false });
+        self.mobile_user_words(1);
     }
 
     /// Puts item `i` into the composition; with `send`, the whole composition then goes to the app.
@@ -93,13 +97,18 @@ impl Engine {
         let tones: Vec<Option<char>> = self.mob_tones.iter().skip(p.reading.len()).copied().collect();
         if p.key == DECODED {
             self.clear_pred();
-        } else if soft || p.key == SENTENCE {
+        } else if let Some(parts) = p.key.strip_prefix(SENTENCE) {
+            let learning = std::mem::replace(&mut self.learning, false);
+            let r = self.mobile_sentence(&p, parts);
+            self.learning = learning;
+            commit = r?;
+        } else if soft {
             let (key, reading, word) = (p.key.clone(), p.reading.clone(), p.word.clone());
             let learning = std::mem::replace(&mut self.learning, false);
             let r = self.apply_pred(p, false);
             self.learning = learning;
             commit = r?.commit;
-            if learning && !self.paused && key != SENTENCE {
+            if learning && !self.paused {
                 let touched: Vec<Record> = self.learner.teach_soft(&record_key(key, None), &reading, &word, self.today(), PRESELECTED_WEIGHT).into_iter().collect();
                 if !touched.is_empty() {
                     self.persist(&touched);
@@ -121,6 +130,18 @@ impl Engine {
             self.pred_dirty = true;
         }
         Ok(self.view(true, commit))
+    }
+
+    /// Puts a sentence in as the words it was made of. One character is one syllable in every word of the lattice's spans.
+    fn mobile_sentence(&mut self, p: &Pred, parts: &str) -> Result<String, EngineError> {
+        let (mut commit, mut at) = (String::new(), 0);
+        let chars: Vec<char> = p.word.chars().collect();
+        for n in parts.split(',').filter_map(|n| n.parse::<usize>().ok()) {
+            let word = Pred { word: chars[at..at + n].iter().collect(), reading: p.reading[at..at + n].to_vec(), start: self.syls.len(), key: String::new(), weight: 0.0, from_next: false };
+            commit.push_str(&self.apply_pred(word, false)?.commit);
+            at += n;
+        }
+        Ok(commit)
     }
 
     /// What Space and a punctuation key send: the highlighted item, else item 0. `None`: something is unfinished and nothing matches it.
@@ -478,7 +499,10 @@ impl Engine {
             abbr_lattice::search(st.capped.predict_index(&st.lm), &st.lm, st.lm.scoring(self.profile), st.lm.word_id(&v), &units, &mut spans);
         self.mob_spans = spans;
         let item = |s: abbr_lattice::Sentence, key: &str| Pred { word: s.word, reading: s.reading, start: n, key: key.to_string(), weight: 0.0, from_next: false };
-        self.mobile_push(sentences.into_iter().map(|s| item(s, SENTENCE)));
+        self.mobile_push(sentences.into_iter().map(|s| {
+            let parts: Vec<String> = s.parts.iter().map(usize::to_string).collect();
+            item(s, &format!("{SENTENCE}{}", parts.join(",")))
+        }));
         self.mobile_push(prefixes.into_iter().map(|s| item(s, &key)));
     }
 
@@ -513,5 +537,56 @@ impl Engine {
         let (first, n, _) = self.mobile_window();
         let p = self.pred[first..first + n].get(i)?;
         Some(p.reading.iter().map(|y| y.strip_prefix(PUNCT_PREFIX).unwrap_or(y)).collect::<Vec<_>>().join(" "))
+    }
+
+    /// docs/spec/mobile-scheme.md §9: replaces the user's words. One per line: the word, a tab, its reading with the syllables apart, and anything after
+    /// another tab. Lines that are empty, begin with `#`, or do not have one Zhuyin syllable per character are passed over. Returns how many were taken.
+    pub fn set_user_words(&mut self, text: &str) -> usize {
+        self.user_words = text
+            .trim_start_matches('\u{feff}')
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                let (word, reading) = (f.next()?.trim(), f.next()?);
+                let reading: Vec<String> = reading.split_whitespace().map(str::to_string).collect();
+                let ok = word.chars().count() == reading.len() && (1..=ABBR_MAX_UNITS).contains(&reading.len()) && word.chars().all(is_han);
+                (ok && reading.iter().all(|y| self.lex.has_syllable(y))).then(|| (word.to_string(), reading))
+            })
+            .take(USER_WORDS_MAX)
+            .collect();
+        self.user_words.len()
+    }
+
+    /// Puts the user's words that match what is typed at `at`: the longest first, each over everything from where it starts.
+    fn mobile_user_words(&mut self, at: usize) {
+        let n = self.syls.len();
+        let Some(st) = self.lm.clone().filter(|_| !self.user_words.is_empty() && self.predict_on && self.cursor == n) else { return };
+        let units = self.mobile_units();
+        let mut found: Vec<Pred> = Vec::new();
+        for s in n.saturating_sub(ABBR_MAX_UNITS)..=n {
+            let mut all: Vec<Unit> = self.syls[s..].iter().filter_map(|y| unit_of_syllable(y)).collect();
+            if all.len() != n - s || (s..n).any(|i| self.is_punct(i)) {
+                continue;
+            }
+            all.extend_from_slice(&units);
+            if all.is_empty() {
+                continue;
+            }
+            let hits: Vec<(String, Vec<String>)> = self.user_words.iter().filter(|(_, r)| crate::predict::reading_matches_in(&all, r, Mode::MX)).cloned().collect();
+            if !hits.is_empty() {
+                let (key, _) = self.mobile_context(s, &st);
+                found.extend(hits.into_iter().map(|(word, reading)| Pred { word, reading, start: s, key: key.clone(), weight: 0.0, from_next: false }));
+            }
+        }
+        for p in found.into_iter().rev() {
+            // The decoded composition stays item 0; the same word from another source goes.
+            if at > 0 && self.pred.first().is_some_and(|d| d.word == p.word) {
+                continue;
+            }
+            self.pred.retain(|o| o.key == DECODED || o.word != p.word);
+            self.pred.insert(at.min(self.pred.len()), p);
+        }
+        self.pred.truncate(LIST_MAX);
     }
 }

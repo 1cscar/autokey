@@ -1070,6 +1070,29 @@ pub unsafe extern "C" fn shanjie_engine_mobile_reading(engine: *const ShanjieEng
     })
 }
 
+/// docs/spec/mobile-scheme.md §9: replaces the user's words of key scheme 3 with the lines of `text` (NUL-terminated UTF-8; NULL: none). Call it between
+/// compositions. `count`, when not NULL, gets how many lines were taken.
+///
+/// # Safety
+/// `engine` is NULL or a live handle; `text` is NULL or NUL-terminated; `count` is NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn shanjie_engine_set_user_words(engine: *mut ShanjieEngine, text: *const c_char, count: *mut u32) -> i32 {
+    guard(|| {
+        if engine.is_null() {
+            return SHANJIE_ERR_NULL;
+        }
+        // SAFETY: NULL or NUL-terminated per the caller contract.
+        let text = if text.is_null() { "" } else { match unsafe { CStr::from_ptr(text) }.to_str() { Ok(t) => t, Err(_) => return SHANJIE_ERR_INVALID } };
+        // SAFETY: live handle, single-threaded use (docs/spec/c-abi.md §1).
+        let n = unsafe { &mut (*engine).0 }.set_user_words(text);
+        if !count.is_null() {
+            // SAFETY: writable per the caller contract.
+            unsafe { *count = n as u32 };
+        }
+        0
+    })
+}
+
 /// docs/spec/mobile-scheme.md §2: key scheme 3's state (0 idle, 1 composing, 2 selecting, 3 expanded, 4 next words) after the last call; 0 under every
 /// other scheme and layout. Reads only.
 ///

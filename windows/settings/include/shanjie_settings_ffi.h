@@ -124,6 +124,10 @@ char* sj_settings_check_update_now_json(void);
 // Returns 1 on success, 0 on failure.
 int32_t sj_settings_open_download_page(intptr_t hwnd, uint32_t major, uint32_t minor, uint32_t patch);
 
+// Opens the user's own words (user-words.tsv) in Notepad, making a first file when there is none.
+// Returns 1 on success, 0 when the resident host has not made its folder yet or on failure.
+int32_t sj_settings_open_user_words(intptr_t hwnd);
+
 // Opens https://bopomola.dev/ in the default browser. Returns 1 on success, 0 on failure.
 int32_t sj_settings_open_website(intptr_t hwnd);
 

@@ -844,6 +844,32 @@ mod win {
         }
     }
 
+    /// Opens the user's words (docs/spec/mobile-scheme.md §9) in Notepad, with a first file that says how to write them. The folder is the resident
+    /// host's: it makes it with its own permissions, so without it nothing is made here.
+    pub(crate) fn open_user_words(hwnd: Option<HWND>) -> bool {
+        const FIRST: &str = "\u{feff}# 自訂詞：一行一個，格式是「詞、Tab、注音、Tab、備註」，注音的每個字用空格隔開。\r\n# 行首加 # 就停用那一行。存檔後，下一次開始打字就生效。\r\n# 例：\r\n# 簡拼\tㄐㄧㄢˇ ㄆㄧㄣ\t輸入法\r\n";
+        let (Some(local), Some(root)) = (std::env::var_os("LOCALAPPDATA"), std::env::var_os("SystemRoot")) else { return false };
+        let dir = std::path::Path::new(&local).join(IDS.timing_dir);
+        if !dir.is_dir() {
+            return false;
+        }
+        let file = dir.join("user-words.tsv");
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(&file) {
+            if std::io::Write::write_all(&mut f, FIRST.as_bytes()).is_err() {
+                return false;
+            }
+        }
+        let wide = |s: &std::ffi::OsStr| -> Vec<u16> { std::os::windows::ffi::OsStrExt::encode_wide(s).chain([0]).collect() };
+        let exe = wide(std::path::Path::new(&root).join("System32").join("notepad.exe").as_os_str());
+        let mut arg = std::ffi::OsString::from("\"");
+        arg.push(&file);
+        arg.push("\"");
+        let arg = wide(&arg);
+        // SAFETY: NUL-terminated strings that outlive the call; Notepad of the system folder with one quoted path.
+        let h = unsafe { ShellExecuteW(hwnd, w!("open"), PCWSTR(exe.as_ptr()), PCWSTR(arg.as_ptr()), PCWSTR::null(), SW_SHOWNORMAL) };
+        (h.0 as isize) > 32
+    }
+
     pub(crate) fn open_website(hwnd: Option<HWND>) -> bool {
         // SAFETY: hardcoded official HTTPS URL.
         let h = unsafe { ShellExecuteW(hwnd, w!("open"), w!("https://bopomola.dev/"), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
@@ -853,7 +879,7 @@ mod win {
 
 #[cfg(windows)]
 pub(crate) use win::{
-    activate_existing_gui_window, enumerate_same_user_running_apps, load_shared_app_icon, open_website, read_acg_data_date, run_clear_learning_dialog, self_check, set_immersive_dark_mode,
+    activate_existing_gui_window, enumerate_same_user_running_apps, load_shared_app_icon, open_user_words, open_website, read_acg_data_date, run_clear_learning_dialog, self_check, set_immersive_dark_mode,
 };
 
 #[cfg(test)]

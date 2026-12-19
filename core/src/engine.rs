@@ -2116,6 +2116,8 @@ pub struct Engine {
     /// Key scheme 3: the tone each unfinished unit (`pend_prev`, then `pend`) was closed with though it is no whole syllable.
     mob_tones: Vec<Option<char>>,
     mob_spans: crate::abbr_lattice::SpanCache,
+    /// docs/spec/mobile-scheme.md §9: the user's own words with their readings.
+    user_words: Vec<(String, Vec<String>)>,
     /// Vertical 3-column expand (`set_vertical_expand`, default false): latched at window open (`Cands::win_expand`).
     vertical_expand: bool,
     /// Punctuation layout (`set_punct_layout`): 0 Apple Zhuyin's (default), 1 McBopomofo's, 2 libchewing's (used only under key scheme 2),
@@ -3554,6 +3556,7 @@ impl Engine {
             mob_expanded: false,
             mob_tones: Vec::new(),
             mob_spans: Default::default(),
+            user_words: Vec::new(),
             vertical_expand: false,
             punct_layout: 0,
             sym_menu: None,
@@ -7852,12 +7855,13 @@ impl Engine {
         // docs/spec/learning.md §8.4: a fixed word the lexicon lacks is a new word picked in the window; once its record is
         // gone (forgotten, cleared, or hidden by `set_learning_read(false)`) the span is unfixed and decoded again, never an error.
         if self.fixed.iter().any(|f| f.end - f.start >= NEWWORD_MIN) {
-            let (syls, learner, lex, colloq) = (&self.syls, self.learning_read.then_some(&self.learner), &self.lex, self.tone3);
+            let (syls, learner, lex, colloq, user) = (&self.syls, self.learning_read.then_some(&self.learner), &self.lex, self.tone3, &self.user_words);
             self.fixed.retain(|f| {
                 let r = &syls[f.start..f.end];
                 syls[f.start].starts_with(PUNCT_PREFIX)
                     || learner.is_some_and(|l| l.new_word_day(r, &f.word).is_some())
                     || lex.has_with(r, &f.word, colloq)
+                    || user.iter().any(|(w, rd)| *w == f.word && rd == r)
             });
         }
         let mut lp_fixed = Vec::with_capacity(self.fixed.len());
@@ -7871,7 +7875,9 @@ impl Engine {
                 x
             } else {
                 // A fixed new word scores S(w) of its record, below ACTIVE too (docs/spec/learning.md §8.4).
-                let w = self.read_learner().and_then(|l| l.new_word_weight(r, &f.word, today)).ok_or(EngineError::Internal)?;
+                // One of the user's own words (docs/spec/mobile-scheme.md §9) scores as a new word learned once.
+                let own = || self.user_words.iter().any(|(w, rd)| *w == f.word && rd == r).then_some(1.0);
+                let w = self.read_learner().and_then(|l| l.new_word_weight(r, &f.word, today)).or_else(own).ok_or(EngineError::Internal)?;
                 (newword_score(w), 0.0)
             };
             lp_fixed.push(lp);

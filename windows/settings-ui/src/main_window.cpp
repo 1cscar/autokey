@@ -2002,6 +2002,25 @@ mux::UIElement MainWindow::BuildPage3Memory() {
 
     root.Children().Append(MakePageTitle(L"選字記憶"));
 
+    // Card: 自訂詞 (docs/spec/mobile-scheme.md section 9)
+    {
+        muxc::Button wordsBtn;
+        muxa::AutomationProperties::SetAutomationId(wordsBtn, L"509");
+        wordsBtn.Content(winrt::box_value(L"編輯自訂詞"));
+        wordsBtn.FontFamily(FontText());
+        std::weak_ptr<MainWindow> weak = weak_from_this();
+        wordsBtn.Click([weak](auto&& sender, auto&&) {
+            auto self = weak.lock();
+            if (self && !sj_settings_open_user_words(reinterpret_cast<intptr_t>(self->m_hwnd))) {
+                sender.template as<muxc::Button>().Content(winrt::box_value(L"請先用一次輸入法再開啟"));
+            }
+        });
+        root.Children().Append(MakeSettingCard(
+            L"自訂詞",
+            L"用記事本編輯，存檔後下一次開始打字就生效；備份或搬到別台電腦時複製這個檔案即可。只用於手機式",
+            wordsBtn));
+    }
+
     // Card: 目前狀態
     {
         muxc::StackPanel cardStack;

@@ -313,6 +313,8 @@ int32_t shanjie_engine_set_key_scheme(ShanjieEngine *engine, uint32_t scheme, Sh
 /* docs/spec/mobile-scheme.md section 2: key scheme 3's state after the last call (0 idle, 1 composing, 2 selecting,
  * 3 expanded, 4 next words); 0 under every other scheme. Returns 0, or 1 for a NULL pointer. */
 int32_t shanjie_engine_mobile_state(const ShanjieEngine *engine, uint32_t *state);
+/* docs/spec/mobile-scheme.md section 9: the user's own words, one "word<TAB>reading" per line; NULL clears them; between compositions. */
+int32_t shanjie_engine_set_user_words(ShanjieEngine *engine, const char *text, uint32_t *count);
 /* The reading of candidate index of the last output (key scheme 3, vertical list only): UTF-8, no NUL; *len 0 when there is none or it does not fit. */
 int32_t shanjie_engine_mobile_reading(const ShanjieEngine *engine, uint32_t index, uint8_t *buf, uint32_t cap, uint32_t *len);
 // 0 to 3 (3: docs/spec/mobile-scheme.md); returns a snapshot

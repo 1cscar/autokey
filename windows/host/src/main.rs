@@ -53,6 +53,8 @@ mod timing;
 mod token;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod update_sched;
+#[cfg(windows)]
+mod user_words;
 
 // The text service's key predicate, built into the test binary only: `may_eat_flypy_matches_core_without_lm`, `may_eat_pinyin_matches_core` (all platforms), and `window_keys_match_the_core` (Windows) check it against the real core.
 #[cfg(test)]

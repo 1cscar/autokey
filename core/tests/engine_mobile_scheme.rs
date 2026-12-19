@@ -266,3 +266,57 @@ fn the_space_setting_marks_the_first_tone_or_keeps_the_choice() {
     assert!(key(&mut e, Space).commit.is_empty());
     assert_eq!(key(&mut e, Space).commit, format!("{first}{second}"));
 }
+
+#[test]
+fn the_users_words_come_first_and_follow_the_decoded_text() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Standard);
+    let text = "\u{feff}# 說明\n冥添\tㄇㄧㄥˊ ㄊㄧㄢ\t備註\r\n#埋恬\tㄇㄞˊ ㄊㄧㄢˊ\n少一個\tㄕㄠˇ\nabc\tㄅ ㄆ ㄇ\n\n";
+    assert_eq!(e.set_user_words(text), 1);
+    assert_eq!(ty(&mut e, "aw").candidates[0], "冥添");
+    assert_eq!(key(&mut e, Space).commit, "冥添");
+    let o = ty(&mut e, "au/6wu0'");
+    assert_eq!((o.candidates[0].as_str(), o.candidates[1].as_str()), ("明天", "冥添"));
+    clear(&mut e);
+    assert_eq!(ty(&mut e, "a3w").candidates.iter().filter(|w| *w == "冥添").count(), 0);
+    clear(&mut e);
+    assert_eq!(e.set_user_words(""), 0);
+    assert!(!ty(&mut e, "aw").candidates.iter().any(|w| w == "冥添"));
+}
+
+/// What is shown is what is sent: every item of every list, sentences and the user's words too. An item over the first units only stays in.
+#[test]
+fn every_item_is_sent_as_it_is_shown() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Standard);
+    assert_eq!(e.set_user_words("冥添\tㄇㄧㄥˊ ㄊㄧㄢ\n我門\tㄨㄛˇ ㄇㄣˊ"), 2);
+    let mut sentences = 0;
+    for keys in ["a", "aw", "jaaw", "aw5j/", "wuaw", "a6wf", "gjawx", "jaawfx", "2k", "y9u."] {
+        let total = {
+            ty(&mut e, keys);
+            let t = key(&mut e, Tab).total as usize;
+            clear(&mut e);
+            t
+        };
+        for i in 0..total {
+            let units = {
+                ty(&mut e, keys);
+                e.pending_units().len()
+            };
+            let mut o = key(&mut e, Tab);
+            while o.first as usize + o.selected.unwrap() != i.min(total - 1) {
+                o = key(&mut e, Tab);
+            }
+            let shown = o.candidates[o.selected.unwrap()].clone();
+            let o = key(&mut e, Space);
+            if o.commit.is_empty() {
+                assert!(o.preedit.starts_with(&shown) && shown.chars().count() < units, "{keys} item {i}: {shown} left {}", o.preedit);
+                clear(&mut e);
+            } else {
+                assert_eq!(o.commit, shown, "{keys} item {i}");
+                sentences += usize::from(units > 2);
+            }
+        }
+    }
+    assert!(sentences > 10);
+}

@@ -50,6 +50,11 @@ fn open(path: &Path, access: u32, share: FILE_SHARE_MODE, dir: bool) -> Option<O
 
 /// Parameterized read under `local_app_data\<timing_dir_name>\shuangpin-custom.dat` (testable on temporary directories).
 pub(crate) fn read_custom_scheme_in(local_app_data: &Path, timing_dir_name: &str) -> Option<Vec<u8>> {
+    read_user_file_in(local_app_data, timing_dir_name, CUSTOM_FILE_NAME)
+}
+
+/// One file of the user's folder, read as the custom scheme is: every check above, at most 64 KiB.
+pub(crate) fn read_user_file_in(local_app_data: &Path, timing_dir_name: &str, file_name: &str) -> Option<Vec<u8>> {
     if timing_dir_name.is_empty() || timing_dir_name.contains(['\\', '/', ':']) || timing_dir_name == "." || timing_dir_name == ".." {
         return None;
     }
@@ -65,7 +70,7 @@ pub(crate) fn read_custom_scheme_in(local_app_data: &Path, timing_dir_name: &str
         return None;
     }
     let fh = open(
-        &timing.join(CUSTOM_FILE_NAME),
+        &timing.join(file_name),
         GENERIC_READ.0 | READ_CONTROL.0,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         false,

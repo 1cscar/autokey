@@ -778,6 +778,26 @@ pub extern "C" fn sj_settings_open_website(hwnd: isize) -> i32 {
     })
 }
 
+/// docs/spec/mobile-scheme.md §9: opens the user's words in Notepad. 1 on success, 0 when the resident host has not made its folder yet or on failure.
+#[no_mangle]
+pub extern "C" fn sj_settings_open_user_words(hwnd: isize) -> i32 {
+    guard::run(0, || {
+        #[cfg(windows)]
+        {
+            use std::ffi::c_void;
+            use windows::Win32::Foundation::HWND;
+
+            let owner = if hwnd != 0 { Some(HWND(hwnd as *mut c_void)) } else { None };
+            i32::from(helpers::open_user_words(owner))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = hwnd;
+            0
+        }
+    })
+}
+
 /// SHUANGPIN-SCHEME-2: imports a custom Double Pinyin file (`path_utf16` NUL-terminated, `1..32768` units). Out-pointers are cleared
 /// before anything else. Returns 1 and sets `*out_name_utf8` to the sanitized basename (or an empty string), or 0 and sets
 /// `*out_err_utf8` to a fixed zh-TW text that never contains the path or file content.

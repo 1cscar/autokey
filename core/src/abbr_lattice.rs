@@ -25,6 +25,8 @@ pub(crate) struct Sentence {
     pub(crate) word: String,
     /// One syllable per unit covered: every unit for a sentence, fewer for a prefix.
     pub(crate) reading: Vec<String>,
+    /// The syllables of each word, in order.
+    pub(crate) parts: Vec<usize>,
 }
 
 /// The spans looked up so far, by the units' text. A symbol more only adds the spans that end at the last unit; Backspace finds the old ones here.
@@ -87,13 +89,14 @@ pub(crate) fn search(idx: &Index, lm: &Lm, cfg: Scoring, v: Option<u32>, units: 
                     w
                 }
             };
-            for w in words.iter() {
+            // A word of another length than its reading could not be taken apart again (`Engine::mobile_sentence`).
+            for w in words.iter().filter(|w| w.word.chars().count() == w.reading.len()) {
                 let cost = if j == i + 1 && !units[i].done { SINGLE_COST } else { 0.0 };
                 let item = Arc::new((w.word.clone(), w.reading.clone()));
                 for p in &from {
                     let score = p.score + lm.word3_in(&mut memo, cfg, p.u, p.v, w.wid, w.lp) - cost;
                     if i == 0 && j < n {
-                        prefixes.push((j, score, Sentence { word: w.word.clone(), reading: w.reading.clone() }));
+                        prefixes.push((j, score, Sentence { word: w.word.clone(), reading: w.reading.clone(), parts: vec![w.reading.len()] }));
                     }
                     let mut path = p.words.clone();
                     path.push(item.clone());
@@ -108,7 +111,7 @@ pub(crate) fn search(idx: &Index, lm: &Lm, cfg: Scoring, v: Option<u32>, units: 
     for p in whole.iter().filter(|p| p.words.len() > 1) {
         let word: String = p.words.iter().map(|w| w.0.as_str()).collect();
         if sentences.iter().all(|s| s.word != word) {
-            sentences.push(Sentence { word, reading: p.words.iter().flat_map(|w| w.1.iter().cloned()).collect() });
+            sentences.push(Sentence { word, reading: p.words.iter().flat_map(|w| w.1.iter().cloned()).collect(), parts: p.words.iter().map(|w| w.1.len()).collect() });
             if sentences.len() == SENTENCES {
                 break;
             }
