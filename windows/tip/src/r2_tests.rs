@@ -142,6 +142,7 @@ fn child_candidate_window() {
             candidate_size: 0,
             show_settings: false,
             t_out: 0,
+            readings: Vec::new(),
             needs_layout_retry: false,
             anchor_span: None,
         });
@@ -184,6 +185,7 @@ fn child_candidate_window() {
         candidate_size: 0,
         show_settings: false,
         t_out: 0,
+        readings: Vec::new(),
         needs_layout_retry: false,
         anchor_span: None,
     };
@@ -370,6 +372,7 @@ fn child_modehint_and_cjk_spacing_and_break_hint() {
             candidate_size: 0,
             show_settings: false,
             t_out: 0,
+            readings: Vec::new(),
             needs_layout_retry: false,
             anchor_span: None,
         },
@@ -443,6 +446,7 @@ fn child_present_ui_retry_zeroing() {
         candidate_size: 0,
         show_settings: false,
         t_out: 0,
+        readings: Vec::new(),
         needs_layout_retry: true,
         anchor_span: Some((0, 1)),
     };

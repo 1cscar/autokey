@@ -577,6 +577,7 @@ mod tests {
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
             ui_state: 0,
+            readings: Vec::new(),
             candidates: vec![],
         }
     }
@@ -1190,6 +1191,7 @@ mod tests {
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 2,
             ui_state: 0,
+            readings: Vec::new(),
             ..out("su", false)
         };
         assert!(hides_first_syllable_row(&cfg, &raw_first, true));
@@ -1200,6 +1202,7 @@ mod tests {
             unfinished_span_utf16_start: 1,
             unfinished_span_utf16_len: 2,
             ui_state: 0,
+            readings: Vec::new(),
             ..out("你su", false)
         };
         assert!(!hides_first_syllable_row(&cfg, &raw_second, true));

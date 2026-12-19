@@ -391,6 +391,7 @@ mod tests {
                 unfinished_span_utf16_start: 0,
                 unfinished_span_utf16_len: 0,
                 ui_state: 0,
+                readings: Vec::new(),
                 candidates: vec![],
             };
             assert!(proto::out_ok(&out), "phrase entry passes out_ok as commit");
@@ -423,6 +424,7 @@ mod tests {
                 unfinished_span_utf16_start: 0,
                 unfinished_span_utf16_len: 0,
                 ui_state: 0,
+                readings: Vec::new(),
                 candidates: vec![],
             };
             assert!(proto::out_ok(&out), "character entry passes out_ok as commit");

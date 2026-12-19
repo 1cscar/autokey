@@ -1954,6 +1954,7 @@ struct CoreOut {
     unfinished_span_utf16_len: u32,
     ui_state: u8,
     candidates: Vec<String>,
+    readings: Vec<String>,
 }
 
 /// Copies and frees one output of the core; `None` for NULL.
@@ -1995,6 +1996,15 @@ unsafe fn copy_out(e: *mut ShanjieEngine, o: *mut ShanjieOutput) -> Option<CoreO
         if e.is_null() || core_ffi::shanjie_engine_mobile_state(e, &mut ui_state) != 0 || ui_state > u32::from(shanjie_win_proto::UI_STATE_MAX) {
             ui_state = 0;
         }
+        let mut readings = Vec::new();
+        if ui_state != 0 && vertical == 2 {
+            let (mut buf, mut len) = ([0u8; 256], 0u32);
+            for i in 0..r.candidate_count {
+                let rc = core_ffi::shanjie_engine_mobile_reading(e, i, buf.as_mut_ptr(), buf.len() as u32, &mut len);
+                let s = std::str::from_utf8(&buf[..if rc == 0 { len as usize } else { 0 }]).unwrap_or("");
+                readings.push(if s.encode_utf16().count() <= shanjie_win_proto::CAND_MAX_UTF16 { s.to_owned() } else { String::new() });
+            }
+        }
         CoreOut {
             handled: r.handled != 0,
             commit: s(r.commit),
@@ -2013,6 +2023,7 @@ unsafe fn copy_out(e: *mut ShanjieEngine, o: *mut ShanjieOutput) -> Option<CoreO
             unfinished_span_utf16_len,
             ui_state: ui_state as u8,
             candidates,
+            readings,
         }
     };
     // SAFETY: freed once, right after the copy.
@@ -2069,6 +2080,7 @@ pub fn empty_out(handled: bool) -> Out {
         unfinished_span_utf16_start: 0,
         unfinished_span_utf16_len: 0,
         ui_state: 0,
+        readings: Vec::new(),
         candidates: Vec::new(),
     }
 }
@@ -2112,6 +2124,7 @@ fn wire_with(config_gen: u64, took_over: bool, out: Option<CoreOut>, pending: bo
             unfinished_span_utf16_len: o.unfinished_span_utf16_len,
             ui_state: o.ui_state,
             candidates: o.candidates.iter().map(|c| c.encode_utf16().collect()).collect(),
+            readings: o.readings.iter().map(|c| c.encode_utf16().collect()).collect(),
         },
         None => Out {
             config_gen,
@@ -2136,6 +2149,7 @@ fn wire_with(config_gen: u64, took_over: bool, out: Option<CoreOut>, pending: bo
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
             ui_state: 0,
+            readings: Vec::new(),
             candidates: Vec::new(),
         },
     }
@@ -3901,6 +3915,7 @@ mod tests {
             unfinished_span_utf16_start: 2,
             unfinished_span_utf16_len: 2,
             ui_state: 0,
+            readings: Vec::new(),
             candidates: vec!["回覆".to_owned(), "回復".to_owned()],
         };
 
@@ -3986,6 +4001,7 @@ mod tests {
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
             ui_state: 0,
+            readings: Vec::new(),
             candidates: Vec::new(),
         };
 

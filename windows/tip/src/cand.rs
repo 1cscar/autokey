@@ -281,6 +281,8 @@ pub struct Show {
     /// Document manager for `ITfCandidateListUIElement::GetDocumentMgr`.
     pub doc_mgr: Option<ITfDocumentMgr>,
     pub items: Vec<Vec<u16>>,
+    /// Key scheme 3's vertical list: each item's reading, else empty.
+    pub readings: Vec<Vec<u16>>,
     /// `None` for passive prediction row (never opens UIElement); `Some(i)` for candidate window or entered prediction row.
     pub selected: Option<usize>,
     pub mode: Mode,
@@ -303,7 +305,7 @@ pub struct Show {
 #[cfg(windows)]
 impl Drop for Show {
     fn drop(&mut self) {
-        for item in &mut self.items {
+        for item in self.items.iter_mut().chain(&mut self.readings) {
             uielem::zero_u16_slice(item.as_mut_slice());
         }
         self.needs_layout_retry = false;
@@ -465,6 +467,7 @@ pub fn capture(
             owner,
             doc_mgr,
             items: out.candidates.clone(),
+            readings: out.readings.clone(),
             selected,
             mode,
             columns: out.candidate_columns,
@@ -542,6 +545,7 @@ pub type ActionCb = Rc<dyn Fn(CandAction)>;
 #[cfg(windows)]
 struct HoverSnap {
     items: Vec<Vec<u16>>,
+    readings: Vec<Vec<u16>>,
     mode: Mode,
     selected: Option<usize>,
     footer: FooterSpec,
@@ -556,11 +560,12 @@ struct HoverSnap {
 #[cfg(windows)]
 impl HoverSnap {
     fn clear_and_zero(&mut self) {
-        for item in &mut self.items {
+        for item in self.items.iter_mut().chain(&mut self.readings) {
             uielem::zero_u16_slice(item.as_mut_slice());
             item.clear();
             item.shrink_to_fit();
         }
+        self.readings.clear();
         self.items.clear();
         self.items.shrink_to_fit();
     }
@@ -839,7 +844,7 @@ fn redraw_hover() {
         let snap = st.hover_snap.as_ref()?;
         Some((
             st.hwnd,
-            snap.items.clone(),
+            snap.items.clone(), snap.readings.clone(),
             snap.mode,
             snap.selected,
             snap.footer,
@@ -852,16 +857,16 @@ fn redraw_hover() {
             st.hover,
         ))
     });
-    let Some((hwnd, mut items, mode, selected, footer, m, light, work_w, work_h, x, y, hover)) = snap_data else {
+    let Some((hwnd, mut items, mut readings, mode, selected, footer, m, light, work_w, work_h, x, y, hover)) = snap_data else {
         return;
     };
     let _dpi = DpiScope::enter();
     if let Some((d2d, dw)) = factories() {
-        if let Some((frame, _)) = draw_mode(&d2d, &dw, &m, mode, &items, selected, hover, footer, light, work_w, work_h) {
+        if let Some((frame, _)) = draw_mode(&d2d, &dw, &m, mode, &items, &readings, selected, hover, footer, light, work_w, work_h) {
             let _ = present(hwnd, &frame, x, y);
         }
     }
-    for item in &mut items {
+    for item in items.iter_mut().chain(&mut readings) {
         uielem::zero_u16_slice(item.as_mut_slice());
     }
 }
@@ -1458,6 +1463,7 @@ fn draw_mode(
     m: &Metrics,
     mode: Mode,
     items: &[Vec<u16>],
+    readings: &[Vec<u16>],
     selected: Option<usize>,
     hover: Option<HitTarget>,
     footer: FooterSpec,
@@ -1600,7 +1606,20 @@ fn draw_mode(
             for l in &layouts {
                 widest = widest.max(measure_width(l)?);
             }
-            let (width, height, cells) = candlayout::layout_vertical(m, visible.len(), widest, work_w);
+            // Key scheme 3: the readings stand in a column of their own, right of the longest word (docs/spec/mobile-scheme.md §8).
+            let small = if readings.len() >= visible.len() { format(dw, m.number_font_px) } else { None };
+            let mut reads: Vec<IDWriteTextLayout> = Vec::new();
+            let mut read_w = 0i32;
+            if let Some(f) = &small {
+                for r in &readings[..visible.len()] {
+                    let l = layout(dw, r, f, cap, m.row)?;
+                    read_w = read_w.max(measure_width(&l)?);
+                    reads.push(l);
+                }
+            }
+            let read_x = m.text_x + widest + m.text_pad_right;
+            let content = if read_w > 0 { widest + m.text_pad_right + read_w } else { widest };
+            let (width, height, cells) = candlayout::layout_vertical(m, visible.len(), content, work_w);
             let frame = Frame::new(width, height)?;
             // SAFETY: software DC render target bound to `frame.dc` for this function.
             unsafe {
@@ -1646,6 +1665,10 @@ fn draw_mode(
                     }
                     brush.SetColor(&color(if on && !pre { theme.selected_text } else { theme.text }));
                     rt.DrawTextLayout(origin((block.left + m.text_x) as f32, top), l, &brush, opts);
+                    if let Some(r) = reads.get(i) {
+                        brush.SetColor(&color(if on && !pre { theme.number_selected } else { theme.number }));
+                        rt.DrawTextLayout(origin((block.left + read_x) as f32, top), r, &brush, opts);
+                    }
                 }
                 rt.EndDraw(None, None).ok()?;
             }
@@ -1933,7 +1956,7 @@ fn show_inner(v: &Show, on_action: Option<ActionCb>) -> bool {
     let m = if v.key_scheme == 3 { Metrics::for_mobile(dpi, size) } else { Metrics::for_size(dpi, v.candidate_size) };
     let light = light_theme();
     let footer = FooterSpec::from_parts(v.mode, v.candidate_first, v.candidate_total, v.key_scheme, v.show_settings);
-    let Some((frame, regions)) = draw_mode(&d2d, &dw, &m, v.mode, &v.items, v.selected, None, footer, light, work_w, work_h) else {
+    let Some((frame, regions)) = draw_mode(&d2d, &dw, &m, v.mode, &v.items, &v.readings, v.selected, None, footer, light, work_w, work_h) else {
         return false;
     };
     let (x, y) = if m.mobile {
@@ -1950,6 +1973,7 @@ fn show_inner(v: &Show, on_action: Option<ActionCb>) -> bool {
     let multi_page = v.mode.is_candidate_window() && footer.multi_page;
     let hover_snap = HoverSnap {
         items: v.items.clone(),
+        readings: v.readings.clone(),
         mode: v.mode,
         selected: v.selected,
         footer,
@@ -2227,6 +2251,7 @@ mod tests {
     fn sample_show(mode: Mode, count: usize, total: u32) -> Show {
         let items: Vec<Vec<u16>> = (0..count).map(|i| format!("字{i}").encode_utf16().collect()).collect();
         Show {
+            readings: Vec::new(),
             rect: Some(RECT { left: 100, top: 100, right: 160, bottom: 124 }),
             owner: HWND::default(),
             doc_mgr: None,
@@ -2472,7 +2497,7 @@ mod tests {
         let (d2d, dw) = factories().expect("Direct2D and DirectWrite");
         let words = ["明天", "每天", "名堂", "模特", "馬桶", "饅頭", "眉頭", "埋頭", "美態", "冒", "木頭", "媒體"];
         let item = |i: usize| words[i % words.len()].encode_utf16().collect::<Vec<u16>>();
-        let (w, h) = (2060, 1900);
+        let (w, h) = (2060, 4400);
         let sheet = Frame::new(w, h).expect("a sheet");
         let mut y = 10;
         for (light, dpi) in [(true, 96), (false, 96), (true, 144)] {
@@ -2482,10 +2507,11 @@ mod tests {
                 }
                 let m = Metrics::for_mobile(dpi, size);
                 let (mut x, mut tallest) = (10, 0);
-                for (mode, n, sel) in [(Mode::HorizontalPred, 9, None), (Mode::HorizontalCand, 9, Some(1)), (Mode::HorizontalCandExpand, 24, Some(10))] {
+                for (mode, n, sel) in [(Mode::HorizontalPred, 9, None), (Mode::HorizontalCand, 9, Some(1)), (Mode::HorizontalCandExpand, 24, Some(10)), (Mode::VerticalPred, 9, None), (Mode::VerticalPred, 9, Some(1))] {
                     let items: Vec<Vec<u16>> = (0..n).map(item).collect();
+                    let readings: Vec<Vec<u16>> = if mode == Mode::VerticalPred { (0..n).map(|_| "ㄇㄧㄥˊ ㄊㄧㄢ".encode_utf16().collect()).collect() } else { Vec::new() };
                     let footer = FooterSpec::from_parts(mode, 0, if mode == Mode::HorizontalPred { 9 } else { 24 }, 3, true);
-                    let (f, _) = draw_mode(&d2d, &dw, &m, mode, &items, sel, None, footer, light, 1920, 1040).expect("a frame");
+                    let (f, _) = draw_mode(&d2d, &dw, &m, mode, &items, &readings, sel, None, footer, light, 1920, 1040).expect("a frame");
                     if x + f.w > w {
                         (x, y) = (10, y + tallest + 8);
                         tallest = 0;

@@ -355,6 +355,8 @@ pub struct Out {
     /// Key scheme 3's state (docs/spec/mobile-scheme.md §2): 0 idle, 1 composing (item 0 is preselected), 2 selecting, 3 expanded, 4 next words. 0 under the others.
     pub ui_state: u8,
     pub candidates: Vec<Vec<u16>>,
+    /// Key scheme 3's vertical list: the reading of each candidate (empty text: none). Empty in every other window.
+    pub readings: Vec<Vec<u16>>,
 }
 
 #[derive(PartialEq)]
@@ -556,6 +558,10 @@ fn enc_out(e: &mut Enc, o: &Out) {
     for c in &o.candidates {
         e.text(c);
     }
+    e.u32(o.readings.len() as u32);
+    for r in &o.readings {
+        e.text(r);
+    }
 }
 
 pub fn encode_server(seq: u64, m: &ServerMsg) -> Option<Vec<u8>> {
@@ -740,6 +746,7 @@ impl<'a> Dec<'a> {
             commit: self.text()?,
             preedit: self.text()?,
             candidates: self.texts(CAND_MAX)?,
+            readings: self.texts(CAND_MAX)?,
         })
     }
     /// No bytes may be left over.
@@ -947,6 +954,9 @@ pub fn out_ok(o: &Out) -> bool {
     if n > CAND_MAX {
         return false;
     }
+    if !(o.readings.is_empty() || o.readings.len() == n) || o.readings.iter().any(|r| r.len() > CAND_MAX_UTF16 || !text_ok(r)) {
+        return false;
+    }
     if o.candidates.is_empty() {
         return o.candidate_selected == -1 && o.candidate_first == 0 && o.candidate_total == 0 && o.candidate_columns == 0;
     }
@@ -1063,6 +1073,7 @@ mod tests {
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
             ui_state: 0,
+            readings: Vec::new(),
             candidates: vec![],
         }
     }

@@ -4918,6 +4918,9 @@ impl Engine {
         if self.layout == Layout::Pinyin {
             return Ok(Some(self.pinyin_page(delta)));
         }
+        if self.mobile_on() {
+            return Ok(Some(self.mobile_page(delta)));
+        }
         let Some(c) = &mut self.cands else {
             return Ok(Some(self.view(false, String::new())));
         };

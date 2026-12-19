@@ -202,6 +202,9 @@ impl Engine {
             KeyKind::Tab => Some((sel + 1) % len),
             KeyKind::Right => Some((sel + 1).min(len - 1)),
             KeyKind::Left => Some(sel.saturating_sub(1)),
+            // The vertical list (docs/spec/mobile-scheme.md §4) has no grid: the arrows go item by item.
+            KeyKind::Down if self.cand_vertical => Some((sel + 1).min(len - 1)),
+            KeyKind::Up if self.cand_vertical => Some(sel.saturating_sub(1)),
             KeyKind::Down if !self.mob_expanded => {
                 self.mobile_extend();
                 self.mob_expanded = true;
@@ -266,7 +269,7 @@ impl Engine {
             KeyKind::Down if !self.pred.is_empty() => {
                 self.mobile_extend();
                 self.pred_sel = Some(0);
-                self.mob_expanded = true;
+                self.mob_expanded = !self.cand_vertical;
                 self.handled()
             }
             KeyKind::Enter => {
@@ -473,5 +476,24 @@ impl Engine {
             self.mobile_query(&st, n, &units, Mode::MX, LIST_MAX)
         };
         self.mobile_push(items);
+    }
+
+    /// The wheel and the page buttons: a page on or back, the selection on its first item; nothing while no item is highlighted.
+    pub(super) fn mobile_page(&mut self, delta: i32) -> Output {
+        let Some(sel) = self.pred_sel else { return self.view(false, String::new()) };
+        let size = if self.mob_expanded { LIST_MAX } else { PAGE_SIZE };
+        let (page, pages) = (sel / size, self.pred.len().div_ceil(size));
+        self.pred_sel = Some((page + if delta > 0 { 1 } else { pages - 1 }) % pages * size);
+        self.view(true, String::new())
+    }
+
+    /// The reading of item `i` of the last output's candidates, its syllables apart; only for the vertical list, which shows it.
+    pub fn mobile_reading(&self, i: usize) -> Option<String> {
+        if !self.mobile_on() || !self.cand_vertical {
+            return None;
+        }
+        let (first, n, _) = self.mobile_window();
+        let p = self.pred[first..first + n].get(i)?;
+        Some(p.reading.iter().map(|y| y.strip_prefix(PUNCT_PREFIX).unwrap_or(y)).collect::<Vec<_>>().join(" "))
     }
 }

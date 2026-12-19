@@ -220,3 +220,26 @@ fn the_span_cache_changes_no_row() {
         clear(&mut warm);
     }
 }
+
+#[test]
+fn the_vertical_list_moves_by_item_and_has_readings_and_the_wheel_turns_pages() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Standard);
+    ty(&mut e, "aw");
+    assert!(!e.page(1).unwrap().unwrap().handled && e.mobile_reading(0).is_none());
+    let total = key(&mut e, Tab).total as usize;
+    let o = e.page(1).unwrap().unwrap();
+    assert_eq!((o.handled, o.first, o.selected), (true, 9, Some(0)));
+    let o = e.page(-1).unwrap().unwrap();
+    assert_eq!(e.page(-1).unwrap().unwrap().first as usize, (total - 1) / 9 * 9);
+    assert_eq!((o.first, o.selected), (0, Some(0)));
+    clear(&mut e);
+    e.set_candidate_vertical(true).unwrap();
+    let o = ty(&mut e, "aw");
+    assert_eq!(o.vertical, 2);
+    let i = o.candidates.iter().position(|w| w == "明天").unwrap();
+    assert_eq!(e.mobile_reading(i).as_deref(), Some("ㄇㄧㄥˊ ㄊㄧㄢ"));
+    assert_eq!((key(&mut e, Down).selected, e.mobile_state()), (Some(0), MobileState::Selecting));
+    assert_eq!((key(&mut e, Down).selected, key(&mut e, Down).selected, key(&mut e, Up).selected), (Some(1), Some(2), Some(1)));
+    assert_eq!(key(&mut e, Space).commit, o.candidates[1]);
+}

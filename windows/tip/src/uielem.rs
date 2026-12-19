@@ -929,6 +929,7 @@ mod tests {
                 candidate_size: 0,
                 show_settings: false,
                 t_out: 0,
+                readings: Vec::new(),
                 needs_layout_retry: false,
                 anchor_span: None,
             },

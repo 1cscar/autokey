@@ -72,6 +72,7 @@ fn out_with(preedit: &str) -> Out {
         unfinished_span_utf16_start: 0,
         unfinished_span_utf16_len: 0,
         ui_state: 0,
+        readings: Vec::new(),
         candidates: vec![],
     }
 }

@@ -1047,6 +1047,29 @@ pub unsafe extern "C" fn shanjie_engine_set_key_scheme(
     rc
 }
 
+/// docs/spec/mobile-scheme.md §3: the reading of candidate `index` of the last output, for the vertical list of key scheme 3: UTF-8 without a NUL into
+/// `buf` (`cap` bytes), its length into `len`. A length of 0: no reading, or it does not fit. Reads only.
+///
+/// # Safety
+/// `engine` is NULL or a live handle; `buf` is NULL or has `cap` writable bytes; `len` is NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn shanjie_engine_mobile_reading(engine: *const ShanjieEngine, index: u32, buf: *mut u8, cap: u32, len: *mut u32) -> i32 {
+    guard(|| {
+        if engine.is_null() || buf.is_null() || len.is_null() {
+            return SHANJIE_ERR_NULL;
+        }
+        // SAFETY: live handle, single-threaded use (docs/spec/c-abi.md §1); `len` checked non-NULL; the copy is within `cap`.
+        unsafe {
+            *len = 0;
+            if let Some(s) = (*engine).0.mobile_reading(index as usize).filter(|s| s.len() <= cap as usize) {
+                ptr::copy_nonoverlapping(s.as_ptr(), buf, s.len());
+                *len = s.len() as u32;
+            }
+        }
+        0
+    })
+}
+
 /// docs/spec/mobile-scheme.md §2: key scheme 3's state (0 idle, 1 composing, 2 selecting, 3 expanded, 4 next words) after the last call; 0 under every
 /// other scheme and layout. Reads only.
 ///

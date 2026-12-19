@@ -204,6 +204,7 @@ pub(crate) fn empty_out() -> Out {
         unfinished_span_utf16_start: 0,
         unfinished_span_utf16_len: 0,
         ui_state: 0,
+        readings: Vec::new(),
         candidates: Vec::new(),
     }
 }
@@ -5551,6 +5552,7 @@ mod tests {
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
             ui_state: 0,
+            readings: Vec::new(),
             candidates: Vec::new(),
         }
     }
@@ -5831,6 +5833,7 @@ mod tests {
             unfinished_span_utf16_start: 0,
             unfinished_span_utf16_len: 0,
             ui_state: 0,
+            readings: Vec::new(),
             candidates,
         }
     }
@@ -7194,6 +7197,7 @@ mod tests {
                 unfinished_span_utf16_start: 0,
                 unfinished_span_utf16_len: 0,
                 ui_state: 0,
+                readings: Vec::new(),
                 candidates: Vec::new(),
             }
         }
