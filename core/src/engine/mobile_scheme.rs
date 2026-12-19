@@ -251,6 +251,19 @@ impl Engine {
                 return self.mobile_tone(t);
             }
         }
+        if k.kind == KeyKind::Space && plain {
+            // docs/spec/mobile-scheme.md §4, the Space setting (`set_space_behavior`): 1 the first Space is the first tone, 2 a choice stays in.
+            if self.space_behavior == 1 && self.pred_sel.is_none() && unfinished && self.pend_prev.is_empty() && self.mob_tones.is_empty() {
+                let syl: String = self.pend.iter().flatten().collect();
+                if self.mobile_syllable(&syl) {
+                    return self.mobile_tone(0);
+                }
+            }
+            if self.space_behavior == 2 && (self.pred_sel.is_some() || unfinished) {
+                let i = self.pred_sel.unwrap_or(0);
+                return if i < self.pred.len() { self.mobile_choose(i, false) } else { self.mobile_noop() };
+            }
+        }
         if k.kind == KeyKind::Space || self.mobile_punct(k).is_some() {
             let mark = self.mobile_punct(k);
             return match self.mobile_confirm()? {
@@ -348,7 +361,7 @@ impl Engine {
         let at = self.pend_prev.len();
         if at == 0 && self.mob_tones.is_empty() {
             let syl = format!("{}{}", self.pend.iter().flatten().collect::<String>(), TONE_MARKS[t]);
-            if !self.lex.entries(std::slice::from_ref(&syl)).is_empty() {
+            if self.mobile_syllable(&syl) {
                 let old = std::mem::take(&mut self.pred);
                 return self.finish_syllable(t, old, false);
             }
@@ -357,6 +370,11 @@ impl Engine {
         self.mob_tones[at] = Some(TONE_MARKS[t].chars().next().unwrap_or(FIRST_TONE));
         self.pred_dirty = true;
         self.handled()
+    }
+
+    /// Whether some Han character is read `syl` (the lexicon also lists each symbol under itself: `ㄇ` is no syllable).
+    fn mobile_syllable(&self, syl: &String) -> bool {
+        self.lex.entries(std::slice::from_ref(syl)).iter().any(|(w, _)| w.chars().all(is_han))
     }
 
     /// The unfinished symbols with the tones they were closed with.

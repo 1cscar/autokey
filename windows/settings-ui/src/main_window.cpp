@@ -523,18 +523,31 @@ void MainWindow::UpdateDynamicControls() {
         }
     }
     const bool mobileScheme = (s.key_scheme == 3 && (s.layout == 0 || s.layout == 1));
-    const bool spaceBehEnabled = (s.layout == 0 || s.layout == 1) && !mobileScheme;
+    const bool spaceBehEnabled = (s.layout == 0 || s.layout == 1);
     if (m_ctrls.spaceBehaviorCombo) {
+        const int wantMode = mobileScheme ? 1 : 0;
+        if (m_ctrls.spaceBehaviorComboMode != wantMode) {
+            SyncGuard guard(m_syncing);
+            m_ctrls.spaceBehaviorCombo.Items().Clear();
+            for (auto name : mobileScheme ? std::initializer_list<const wchar_t*>{L"確定並送出", L"先標一聲，再按一次送出", L"確定後留在組字區"}
+                                          : std::initializer_list<const wchar_t*>{L"選字（原有規則）", L"句尾送出並加空格", L"插入空格"}) {
+                m_ctrls.spaceBehaviorCombo.Items().Append(winrt::box_value(name));
+            }
+            m_ctrls.spaceBehaviorCombo.SelectedIndex(s.space_behavior <= 2 ? s.space_behavior : 0);
+            m_ctrls.spaceBehaviorComboMode = wantMode;
+        }
         m_ctrls.spaceBehaviorCombo.IsEnabled(spaceBehEnabled);
     }
     if (m_ctrls.spaceBehaviorSubtitle) {
-        if (spaceBehEnabled) {
+        if (mobileScheme) {
+            m_ctrls.spaceBehaviorSubtitle.Text(
+                L"「先標一聲」給習慣用空白鍵打一聲的人；「留在組字區」可連續選幾個詞，再按一次空白整段送出。");
+        } else if (spaceBehEnabled) {
             m_ctrls.spaceBehaviorSubtitle.Text(
                 L"「句尾送出並加空格」在句尾把整句送出再加空格，句中則插入空格；「插入空格」留在組字區可再編輯（兩者皆改用 ↓ 選字，注音一聲與候選窗照舊）。");
         } else {
             m_ctrls.spaceBehaviorSubtitle.Text(
-                mobileScheme ? L"手機式的空白鍵固定送出候選，不適用此設定（已保留設定值）。"
-                             : L"雙拼與漢語拼音以空白鍵選字，不適用此設定（已保留設定值）。");
+                L"雙拼與漢語拼音以空白鍵選字，不適用此設定（已保留設定值）。");
         }
     }
     if (m_ctrls.shiftEnterCommitOnlySubtitle) {

@@ -188,6 +188,24 @@ const MOBILE_LIGHT: Theme = Theme { selected: 0x0067C0, selected_text: 0xFFFFFF,
 #[cfg(windows)]
 const MOBILE_DARK: Theme = Theme { selected: 0x4CC2FF, selected_text: 0x1A1A1A, number_selected: 0x1A1A1A, ..DARK };
 
+/// The system's colours while a Windows contrast theme is on (docs/spec/mobile-scheme.md §8).
+#[cfg(windows)]
+fn high_contrast() -> Option<Theme> {
+    use windows::Win32::Graphics::Gdi::{GetSysColor, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, SYS_COLOR_INDEX};
+    use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
+    let mut hc = HIGHCONTRASTW { cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+    // SAFETY: `hc` is a HIGHCONTRASTW of the size it names; the call only writes it.
+    let ok = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, hc.cbSize, Some((&raw mut hc).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    if ok.is_err() || (hc.dwFlags & HCF_HIGHCONTRASTON).0 == 0 {
+        return None;
+    }
+    // SAFETY: plain query; a COLORREF is 0x00BBGGRR.
+    let sys = |i: SYS_COLOR_INDEX| unsafe { GetSysColor(i) }.swap_bytes() >> 8;
+    let (window, text, sel, sel_text, gray) = (sys(COLOR_WINDOW), sys(COLOR_WINDOWTEXT), sys(COLOR_HIGHLIGHT), sys(COLOR_HIGHLIGHTTEXT), sys(COLOR_GRAYTEXT));
+    Some(Theme { window, border: text, selected: sel, preselected: window, selected_text: sel_text, hover: window, bar: sel, text, number: text, number_selected: sel_text, divider: text, icon: text, icon_disabled: gray, dot_inactive: gray })
+}
+
 #[cfg(windows)]
 fn color(rgb: u32) -> D2D1_COLOR_F {
     let c = |shift: u32| ((rgb >> shift) & 0xFF) as f32 / 255.0;
@@ -1471,12 +1489,13 @@ fn draw_mode(
     work_w: i32,
     work_h: i32,
 ) -> Option<(Frame, Vec<HitRegion>)> {
-    let theme = match (m.mobile, light) {
+    let contrast = if m.mobile { high_contrast() } else { None };
+    let theme = contrast.as_ref().unwrap_or(match (m.mobile, light) {
         (false, true) => &LIGHT,
         (false, false) => &DARK,
         (true, true) => &MOBILE_LIGHT,
         (true, false) => &MOBILE_DARK,
-    };
+    });
     let (text_format, number_format) = formats(dw, m)?;
     let props = D2D1_RENDER_TARGET_PROPERTIES {
         r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,

@@ -243,3 +243,26 @@ fn the_vertical_list_moves_by_item_and_has_readings_and_the_wheel_turns_pages() 
     assert_eq!((key(&mut e, Down).selected, key(&mut e, Down).selected, key(&mut e, Up).selected), (Some(1), Some(2), Some(1)));
     assert_eq!(key(&mut e, Space).commit, o.candidates[1]);
 }
+
+#[test]
+fn the_space_setting_marks_the_first_tone_or_keeps_the_choice() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Standard);
+    // A23: the first Space is the first tone, the second one sends.
+    e.set_space_behavior(1).unwrap().unwrap();
+    let o = ty(&mut e, "a8 ");
+    assert!(o.commit.is_empty() && o.preedit.chars().count() == 1);
+    assert_eq!(key(&mut e, Space).commit, o.preedit);
+    // A toned syllable, several units, or an initial that is no syllable: the first Space sends.
+    for keys in ["au/6", "aw", "a"] {
+        ty(&mut e, keys);
+        assert!(!key(&mut e, Space).commit.is_empty(), "{keys}");
+    }
+    e.set_space_behavior(2).unwrap().unwrap();
+    let first = ty(&mut e, "aw").candidates[0].clone();
+    let o = key(&mut e, Space);
+    assert_eq!((o.commit.as_str(), &o.preedit), ("", &first));
+    let second = ty(&mut e, "aw\t").candidates[1].clone();
+    assert!(key(&mut e, Space).commit.is_empty());
+    assert_eq!(key(&mut e, Space).commit, format!("{first}{second}"));
+}

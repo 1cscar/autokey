@@ -131,6 +131,7 @@ private:
         // Page 0
         winrt::Microsoft::UI::Xaml::Controls::ComboBox punctLayoutCombo{nullptr};
         int punctLayoutComboMode = -1;
+        int spaceBehaviorComboMode = 0;
         winrt::Microsoft::UI::Xaml::Controls::TextBlock punctSubtitle{nullptr};
         ToggleBinding ctrlPunctToggle{};
         winrt::Microsoft::UI::Xaml::Controls::TextBlock ctrlPunctSubtitle{nullptr};
