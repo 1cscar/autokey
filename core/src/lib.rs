@@ -38,6 +38,7 @@ pub mod pattern;
 #[cfg(feature = "phase-timing")]
 pub mod phase;
 pub mod pinyin;
+mod abbr_lattice;
 pub mod predict;
 pub mod predidx;
 pub mod reading;

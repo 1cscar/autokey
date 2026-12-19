@@ -689,6 +689,14 @@ impl Learner {
         }
         touched
     }
+    /// docs/spec/mobile-scheme.md §6: `weight` for a word that was sent because it came first, not because it was picked. Nothing is halved and nothing
+    /// globalizes; the records a single character may not have are refused as in `teach`.
+    pub fn teach_soft(&mut self, context: &str, reading: &[String], word: &str, today: i64, weight: f64) -> Option<Record> {
+        if context == SENTINEL || (is_single(word) && !single_key_ok(context)) {
+            return None;
+        }
+        Some(self.bump(context, reading, word, today, weight))
+    }
     /// docs/spec/learning.md §4.4: one pick from the row of an open English run, at the commit: weight + 1 under the `EN_PREFIX` key `context`.
     /// Nothing is halved and nothing globalizes. Returns the record as it now is.
     pub fn teach_en(&mut self, context: &str, reading: &[String], word: &str, today: i64) -> Record {

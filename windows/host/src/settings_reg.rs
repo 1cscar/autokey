@@ -1166,7 +1166,7 @@ mod tests {
             let _ = RegDeleteTreeW(hkcu.0, PCWSTR(rel_w.as_ptr()));
         }
 
-        let base = Settings::default();
+        let base = Settings::product();
         let cfg_gen0 = engine::apply_settings_in_place(&base);
         let eng_gen0 = engine::probe::eng_gen();
         let mut driver = ReloadDriver::new(crate::testkit::repo_root().to_path_buf(), None, base);

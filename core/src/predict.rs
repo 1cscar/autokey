@@ -135,6 +135,16 @@ pub enum Mode {
     /// Zhuyin takes an initial followed by a tone key (ㄅˋ). Exactly one syllable per unit; each unit's symbols are a prefix of its syllable,
     /// and a finished unit (a tone key, first tone `None`) also needs that tone. No prefix reading (no longer words).
     PT,
+    /// Key scheme 3 (docs/spec/mobile-scheme.md §5): exactly one syllable per unit, each unit matched on its own. A finished unit is that syllable;
+    /// an unfinished one is the beginning of it, with the same tone when it has one (`ㄇˊ`).
+    MX,
+}
+
+impl Mode {
+    /// Whether only readings of exactly one syllable per unit match.
+    fn exact_len(self) -> bool {
+        matches!(self, Mode::PT | Mode::MX)
+    }
 }
 
 /// predict.py `units_of`: a tone key (space is the first tone) completes the open unit; the next character opens a new one.
@@ -223,6 +233,9 @@ pub fn reading_matches_in(units: &[Unit], reading: &[String], mode: Mode) -> boo
     if mode == Mode::PT {
         return reading.len() == units.len() && units.iter().zip(reading).all(|(u, y)| parse_syl(y).is_some_and(|s| toned_ok(u, &s)));
     }
+    if mode == Mode::MX {
+        return reading.len() == units.len() && units.iter().zip(reading).all(|(u, y)| parse_syl(y).is_some_and(|s| mixed_ok(u, &s)));
+    }
     let Some((_, init)) = units.split_last() else { return false };
     let abbr = mode == Mode::PA && reading.len() == units.len() && units.iter().all(|u| !u.done);
     (abbr || init.iter().all(|u| u.done)) && units.iter().zip(reading).all(|(u, y)| parse_syl(y).is_some_and(|s| unit_ok(u, &s)))
@@ -252,10 +265,33 @@ fn compat_toned<'a>(units: &[Unit], syls: &KeyIds<'_>, syl: impl Fn(u32) -> Opti
     !units.is_empty() && syls.len() == units.len() && units.iter().zip(syls.iter()).all(|(u, s)| syl(s).is_some_and(|y| toned_ok(u, y)))
 }
 
+/// `Mode::MX`: a finished unit is the syllable itself; an unfinished one begins it and, with a tone, has its tone (the first tone has no mark, so
+/// `FIRST_TONE` stands for it).
+fn mixed_ok(u: &Unit, s: &Syl) -> bool {
+    if u.done {
+        return s.chars == u.chars && s.tone == u.tone;
+    }
+    s.chars.starts_with(&u.chars)
+        && match u.tone {
+            None => true,
+            Some(FIRST_TONE) => s.tone.is_none(),
+            Some(t) => s.tone == Some(t),
+        }
+}
+
+/// The tone of an unfinished unit closed by the first-tone key.
+pub const FIRST_TONE: char = 'ˉ';
+
+fn compat_mixed<'a>(units: &[Unit], syls: &KeyIds<'_>, syl: impl Fn(u32) -> Option<&'a Syl>) -> bool {
+    !units.is_empty() && syls.len() == units.len() && units.iter().zip(syls.iter()).all(|(u, s)| syl(s).is_some_and(|y| mixed_ok(u, y)))
+}
+
 /// Whether a reading with syllables `syls` is one `tiered` lists for `units` in `mode`.
 fn compat_in<'a>(units: &[Unit], mode: Mode, syls: &KeyIds<'_>, syl: impl Fn(u32) -> Option<&'a Syl> + Copy) -> bool {
     if mode == Mode::PT {
         compat_toned(units, syls, syl)
+    } else if mode == Mode::MX {
+        compat_mixed(units, syls, syl)
     } else {
         compat_prefix(units, syls, syl) || (mode == Mode::PA && compat_abbr(units, syls, syl))
     }
@@ -2446,6 +2482,23 @@ pub(crate) fn predict_capped(
         .collect()
 }
 
+/// One word of a span of the lattice (core/src/abbr_lattice.rs).
+pub(crate) struct SegWord {
+    pub(crate) word: String,
+    pub(crate) reading: Vec<String>,
+    pub(crate) lp: f64,
+    pub(crate) wid: Option<u32>,
+}
+
+/// The `limit` likeliest words of exactly one syllable per unit, without a context: the lattice scores them in theirs.
+pub(crate) fn segment_words(idx: &Index, units: &[Unit], limit: usize) -> Vec<SegWord> {
+    // Tier 2 is this call's alone in `Mode::MX`: a bucket is in order of `lp`, so the scan stops when it is full.
+    tiered(idx, units, Mode::MX, limit, None, |_, max_tier| max_tier > 0, |Hit(e, _), max_tier| (max_tier > 0).then_some((2, e.lp)))
+        .into_iter()
+        .map(|(h, lp, _)| SegWord { word: idx.hword(h).to_string(), reading: idx.reading_names(h), lp, wid: (h.0.wid != u32::MAX).then_some(h.0.wid) })
+        .collect()
+}
+
 const PREDICT_CHAIN_MIN_TOT: f64 = 10.0;
 const PREDICT_CHAIN_PREFILTER: usize = 64;
 
@@ -2536,14 +2589,14 @@ fn tiered<'i>(
     let core_mapped = idx.core.ents.is_mapped();
     // Every entry in `idx.bucket(&units[0].chars)` has first syllable starting with `units[0].chars`,
     // so a single unfinished unit in `Mode::P`/`Mode::PA` is unconditionally compatible without reading `rd_to_lex`.
-    let bucket_always_compat = mode != Mode::PT && units.len() == 1 && !units[0].done;
+    let bucket_always_compat = !mode.exact_len() && units.len() == 1 && !units[0].done;
     let syl = |s: u32| idx.syl(s);
     // A long bucket is read ahead (`Ahead`) with the compatibility of its core readings; the same length checks as the scan's below, which
     // come before `pre_filter` (whose answer depends on the scan's order).
     let mut ahead = (!bucket_always_compat && bucket.use_stream).then(Ahead::new);
     let keep = |e: &Ent| {
         let w = e.wlen as usize;
-        !(max_chars.is_some_and(|mc| w > mc) || (core_mapped && if mode == Mode::PT { w != units.len() } else { w < units.len() }))
+        !(max_chars.is_some_and(|mc| w > mc) || (core_mapped && if mode.exact_len() { w != units.len() } else { w < units.len() }))
     };
     loop {
         let (p, h) = match ahead.as_mut() {
@@ -2561,7 +2614,7 @@ fn tiered<'i>(
             continue;
         }
         if !h.1 && core_mapped {
-            if mode == Mode::PT {
+            if mode.exact_len() {
                 if e.wlen as usize != units.len() {
                     continue;
                 }
@@ -2588,6 +2641,9 @@ fn tiered<'i>(
         if ok && !excluded(&bucket) && seen.insert(e.wix) {
             if let Some((t, s)) = classify(h, max_tier) {
                 tiers[t].push((s, p));
+                if t == 2 && mode == Mode::MX && tiers[2].len() >= limit {
+                    break;
+                }
                 if t == 0 && tiers[0].len() >= limit {
                     max_tier = 0;
                 } else if t <= 1 && max_tier > 1 && tiers[0].len() + tiers[1].len() >= limit {

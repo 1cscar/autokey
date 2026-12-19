@@ -1212,7 +1212,7 @@ fn hkcu_reg_link_is_rejected_and_falls_back_to_defaults() {
     check(set_rc == ERROR_SUCCESS, "set SymbolicLinkValue");
     // Must reject REG_LINK and return default KeyScheme = 1 (NOT 0 from target!).
     let got = settings_reg::read_settings_from_key(hkcu.0, &link_rel);
-    check(got.settings.key_scheme == 1 && got.key_scheme_source == 2, "REG_LINK rejected and fell back to default KeyScheme=1");
+    check(got.settings.key_scheme == shanjie_win_proto::settings::Settings::product().key_scheme && got.key_scheme_source == 2, "REG_LINK rejected and fell back to the default KeyScheme");
     // Clean up link safely without following it.
     // SAFETY: open link handle; deleting SymbolicLinkValue first neutralises the link.
     unsafe {
@@ -1268,7 +1268,7 @@ fn hkcu_invalid_values_and_app_profiles_cap_and_diff_noop() {
     }
 
     let got = settings_reg::read_settings_from_key(hkcu.0, &base_rel);
-    check(got.settings.key_scheme == 1 && got.key_scheme_source == 2, "wrong-type KeyScheme clamps to default 1");
+    check(got.settings.key_scheme == shanjie_win_proto::settings::Settings::product().key_scheme && got.key_scheme_source == 2, "wrong-type KeyScheme clamps to the default");
     check(got.settings.rerank_level == 1, "out-of-range RerankLevel clamps to default 1");
     check(got.settings.fuzzy_flags == 0, "out-of-range FuzzyFlags clamps to 0");
     check(got.settings.app_profiles.len() == shanjie_win_proto::settings::APP_PROFILES_MAX, "AppProfiles capped at 256");

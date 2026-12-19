@@ -2113,6 +2113,9 @@ pub struct Engine {
     key_scheme: u8,
     /// Key scheme 3 (docs/spec/mobile-scheme.md): the row is expanded (S3).
     mob_expanded: bool,
+    /// Key scheme 3: the tone each unfinished unit (`pend_prev`, then `pend`) was closed with though it is no whole syllable.
+    mob_tones: Vec<Option<char>>,
+    mob_spans: crate::abbr_lattice::SpanCache,
     /// Vertical 3-column expand (`set_vertical_expand`, default false): latched at window open (`Cands::win_expand`).
     vertical_expand: bool,
     /// Punctuation layout (`set_punct_layout`): 0 Apple Zhuyin's (default), 1 McBopomofo's, 2 libchewing's (used only under key scheme 2),
@@ -3549,6 +3552,8 @@ impl Engine {
             space_english: false,
             key_scheme: 0,
             mob_expanded: false,
+            mob_tones: Vec::new(),
+            mob_spans: Default::default(),
             vertical_expand: false,
             punct_layout: 0,
             sym_menu: None,
@@ -6267,6 +6272,7 @@ impl Engine {
         self.pend_tone = None;
         self.backtick_leader = false;
         self.pend_prev.clear();
+        self.mob_tones.clear();
         self.clear_shadow();
     }
 
@@ -6904,6 +6910,11 @@ impl Engine {
 
     /// The row as output fields (candidates, selected, total); `columns` and `first` stay 0.
     fn pred_view(&self) -> (Vec<String>, Option<usize>, u32) {
+        if self.mobile_on() {
+            let (first, n, _) = self.mobile_window();
+            let total = if self.pred_sel.is_some() { self.pred.len() } else { n };
+            return (self.pred[first..first + n].iter().map(|p| p.word.clone()).collect(), self.pred_sel.map(|s| s - first), total as u32);
+        }
         (self.pred.iter().map(|p| p.word.clone()).collect(), self.pred_sel, self.pred.len() as u32)
     }
 
@@ -7272,7 +7283,10 @@ impl Engine {
                 qs.extend(query(n, PGroup::Cursor));
             } else {
                 let symbols: Vec<char> = pending.iter().flatten().copied().collect();
-                let (cuts, _) = abbr_cuts(&symbols, n, ABBR_MAX_UNITS, self.unit_cap(), |s| idx.has_toneless_syllable(s));
+                let (mut cuts, _) = abbr_cuts(&symbols, n, ABBR_MAX_UNITS, self.unit_cap(), |s| idx.has_toneless_syllable(s));
+                if self.mobile_on() {
+                    cuts.truncate(mobile_scheme::CUTS); // the lattice answers for longer input (docs/spec/mobile-scheme.md §5)
+                }
                 if cuts.len() <= 1 {
                     qs.extend(query(n, PGroup::Cursor));
                 } else {
@@ -7503,6 +7517,9 @@ impl Engine {
     fn pending(&self) -> String {
         if self.backtick_leader {
             return "`".to_string();
+        }
+        if self.mob_tones.iter().any(Option::is_some) {
+            return self.mobile_pending();
         }
         let mut s: String = self.pend_prev.iter().chain([&self.pend]).flatten().flatten().collect();
         if let Some(t) = self.pend_tone {
@@ -7753,7 +7770,8 @@ impl Engine {
                 Some(c) => Self::cands_view(c),
                 None => {
                     let (list, sel, total) = self.pred_view();
-                    (list, sel, 0, 0, total, self.pred_vertical())
+                    let (first, columns) = if self.mobile_on() { let w = self.mobile_window(); (w.0 as u32, w.2) } else { (0, 0) };
+                    (list, sel, columns, first, total, self.pred_vertical())
                 }
             },
         };
@@ -11808,7 +11826,7 @@ impl Engine {
             self.last_short = None;
             self.last_auto = None;
             self.pred_dirty = false;
-            let mut r = if self.mobile_on() { self.mobile_choose(index, true) } else { self.choose_pred(index) }.and_then(|mut o| self.cap_after(&mut o).map(|()| o));
+            let mut r = if self.mobile_on() { self.mobile_choose(self.mobile_window().0 + index, true) } else { self.choose_pred(index) }.and_then(|mut o| self.cap_after(&mut o).map(|()| o));
             self.mixed_sweep();
             if r.is_err() {
                 self.clear_all();

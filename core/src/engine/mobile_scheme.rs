@@ -4,9 +4,20 @@
 //! The row is `Engine::pred` and the highlighted item `Engine::pred_sel`, as in the other schemes, so the output, the mouse and the learner need no
 //! second path. What is new is the whole-composition item in front of it (`mobile_row`) and `Engine::mob_expanded`.
 use super::*;
+use crate::abbr_lattice;
+use crate::predict::{predict_capped, FIRST_TONE};
 
 /// The `key` of the row item that stands for the composition as decoded: choosing it changes nothing, so nothing is learned from it.
 pub(super) const DECODED: &str = "\u{1}decoded";
+/// The `key` of a sentence put together from several words: it goes in, but it is no word to learn.
+const SENTENCE: &str = "\u{1}sentence";
+/// docs/spec/mobile-scheme.md §3: the most items of an expanded list, and the weight Space gives the preselected item of an abbreviation.
+const LIST_MAX: usize = PAGE_SIZE * GRID_ROWS;
+const PRESELECTED_WEIGHT: f64 = 0.3;
+/// The most cuts of the unfinished symbols looked up as whole words (the likeliest come first, docs/spec/prediction.md §6).
+pub(super) const CUTS: usize = 4;
+/// How many finished syllables before the unfinished units a word may start in.
+const MIXED_BACK: usize = 2;
 
 /// docs/spec/mobile-scheme.md §2. `Assoc` (S4) is not entered yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,7 +67,13 @@ impl Engine {
 
     /// Runs after every computed row. With nothing unfinished the decoded composition is item 0, and the same text is not listed twice.
     pub(super) fn mobile_row(&mut self) {
-        if !self.mobile_on() || self.mobile_unfinished() || self.syls.is_empty() {
+        if !self.mobile_on() {
+            return;
+        }
+        if self.mobile_unfinished() {
+            return self.mobile_unfinished_row();
+        }
+        if self.syls.is_empty() {
             return;
         }
         let word = self.display.clone();
@@ -67,12 +84,36 @@ impl Engine {
     /// Puts item `i` into the composition; with `send`, the whole composition then goes to the app.
     pub(super) fn mobile_choose(&mut self, i: usize, send: bool) -> Result<Output, EngineError> {
         self.mob_expanded = false;
+        let soft = send && self.pred_sel.is_none() && i == 0 && self.mobile_unfinished();
         let p = self.pred.remove(i);
         let mut commit = String::new();
+        // A prefix covers the first units only: the rest stays unfinished and is looked up again.
+        let units: Vec<[Option<char>; 3]> = self.pend_prev.iter().chain([&self.pend]).filter(|u| u.iter().any(Option::is_some)).copied().collect();
+        let rest = if p.start == self.syls.len() && p.reading.len() < units.len() { units[p.reading.len()..].to_vec() } else { Vec::new() };
+        let tones: Vec<Option<char>> = self.mob_tones.iter().skip(p.reading.len()).copied().collect();
         if p.key == DECODED {
             self.clear_pred();
+        } else if soft || p.key == SENTENCE {
+            let (key, reading, word) = (p.key.clone(), p.reading.clone(), p.word.clone());
+            let learning = std::mem::replace(&mut self.learning, false);
+            let r = self.apply_pred(p, false);
+            self.learning = learning;
+            commit = r?.commit;
+            if learning && !self.paused && key != SENTENCE {
+                let touched: Vec<Record> = self.learner.teach_soft(&record_key(key, None), &reading, &word, self.today(), PRESELECTED_WEIGHT).into_iter().collect();
+                if !touched.is_empty() {
+                    self.persist(&touched);
+                }
+            }
         } else {
             commit = self.apply_pred(p, false)?.commit;
+        }
+        if let Some((last, before)) = rest.split_last() {
+            self.pend_prev = before.to_vec();
+            self.pend = *last;
+            self.mob_tones = tones;
+            self.pred_dirty = true;
+            return Ok(self.view(true, commit));
         }
         if send {
             commit.push_str(&self.take_commit());
@@ -162,6 +203,7 @@ impl Engine {
             KeyKind::Right => Some((sel + 1).min(len - 1)),
             KeyKind::Left => Some(sel.saturating_sub(1)),
             KeyKind::Down if !self.mob_expanded => {
+                self.mobile_extend();
                 self.mob_expanded = true;
                 Some(sel)
             }
@@ -200,11 +242,10 @@ impl Engine {
             }
             let tone = if k.ch == self.mobile_first_tone_key() && unfinished { Some(0) } else { self.layout.tone_of(k.ch) };
             if let Some(t) = tone {
-                if !unfinished || !self.pend_prev.is_empty() {
+                if !unfinished {
                     return self.mobile_noop();
                 }
-                let old = std::mem::take(&mut self.pred);
-                return self.finish_syllable(t, old, false);
+                return self.mobile_tone(t);
             }
         }
         if k.kind == KeyKind::Space || self.mobile_punct(k).is_some() {
@@ -223,6 +264,7 @@ impl Engine {
                 self.handled()
             }
             KeyKind::Down if !self.pred.is_empty() => {
+                self.mobile_extend();
                 self.pred_sel = Some(0);
                 self.mob_expanded = true;
                 self.handled()
@@ -240,12 +282,18 @@ impl Engine {
                 self.clear_all();
                 self.handled()
             }
+            KeyKind::Backspace if unfinished && self.mob_tones.get(self.pend_prev.len()).is_some_and(Option::is_some) => {
+                self.mob_tones.pop(); // the tone goes first
+                self.pred_dirty = true;
+                self.handled()
+            }
             KeyKind::Backspace if unfinished => {
                 if let Some(c) = self.pend.iter().rposition(Option::is_some) {
                     self.pend[c] = None;
                 }
                 if self.pend.iter().all(Option::is_none) {
                     self.pend = self.pend_prev.pop().unwrap_or_default();
+                    self.mob_tones.truncate(self.pend_prev.len() + 1);
                 }
                 self.pred_dirty = true;
                 self.handled()
@@ -277,7 +325,11 @@ impl Engine {
 
     /// docs/spec/prediction.md §6's unit rule: a symbol that does not go forward in its unit opens the next one.
     fn mobile_symbol(&mut self, ch: char, col: usize, sym: char) -> Result<Output, EngineError> {
-        if self.abbr_composer() && self.pend[col..].iter().any(Option::is_some) {
+        let closed = self.mob_tones.get(self.pend_prev.len()).is_some_and(Option::is_some);
+        if closed && !self.abbr_composer() {
+            return self.mobile_noop();
+        }
+        if closed || (self.abbr_composer() && self.pend[col..].iter().any(Option::is_some)) {
             let units = self.pend_prev.len() + 1;
             if units >= ABBR_MAX_UNITS || self.syls.len() + units >= self.unit_cap() {
                 return self.mobile_noop();
@@ -286,5 +338,140 @@ impl Engine {
         }
         self.start_syllable(ch, col, sym);
         self.handled()
+    }
+
+    /// A tone key on unfinished symbols: it ends the only unit when that is a syllable, else the last unit keeps the tone (`ㄇˊ`).
+    fn mobile_tone(&mut self, t: usize) -> Result<Output, EngineError> {
+        let at = self.pend_prev.len();
+        if at == 0 && self.mob_tones.is_empty() {
+            let syl = format!("{}{}", self.pend.iter().flatten().collect::<String>(), TONE_MARKS[t]);
+            if !self.lex.entries(std::slice::from_ref(&syl)).is_empty() {
+                let old = std::mem::take(&mut self.pred);
+                return self.finish_syllable(t, old, false);
+            }
+        }
+        self.mob_tones.resize(at + 1, None);
+        self.mob_tones[at] = Some(TONE_MARKS[t].chars().next().unwrap_or(FIRST_TONE));
+        self.pred_dirty = true;
+        self.handled()
+    }
+
+    /// The unfinished symbols with the tones they were closed with.
+    pub(super) fn mobile_pending(&self) -> String {
+        let mut s = String::new();
+        for (i, u) in self.pend_prev.iter().chain([&self.pend]).enumerate() {
+            s.extend(u.iter().flatten());
+            s.extend(self.mob_tones.get(i).copied().flatten());
+        }
+        s
+    }
+
+    /// The part of the row an output carries: (first item, items, columns).
+    pub(super) fn mobile_window(&self) -> (usize, usize, u32) {
+        let len = self.pred.len();
+        match self.pred_sel {
+            None => (0, len.min(PAGE_SIZE), 0),
+            Some(s) if self.mob_expanded => {
+                let first = s / LIST_MAX * LIST_MAX;
+                (first, (len - first).min(LIST_MAX), PAGE_SIZE as u32)
+            }
+            Some(s) => {
+                let first = s / PAGE_SIZE * PAGE_SIZE;
+                (first, (len - first).min(PAGE_SIZE), 0)
+            }
+        }
+    }
+
+    fn mobile_units(&self) -> Vec<Unit> {
+        self.pend_prev
+            .iter()
+            .chain([&self.pend])
+            .enumerate()
+            .filter(|(_, u)| u.iter().any(Option::is_some))
+            .map(|(i, u)| Unit { chars: u.iter().flatten().copied().collect(), done: false, tone: self.mob_tones.get(i).copied().flatten() })
+            .collect()
+    }
+
+    /// The context in front of syllable `s`: the learner's key and the model's history word.
+    fn mobile_context(&self, s: usize, st: &LmState) -> (String, String) {
+        let disp: Vec<char> = self.display.chars().collect();
+        let end = (0..s).map(|j| self.token_width(j)).sum::<usize>().min(disp.len());
+        let key = context_key(&format!("{}{}", self.left, disp[..end].iter().collect::<String>()));
+        let v = history(if key == crate::learn::SENTINEL { "" } else { &key }, &st.lm).to_string();
+        (key, v)
+    }
+
+    /// The words from syllable `s` on over the finished syllables and `units`, each unit matched on its own.
+    fn mobile_query(&self, st: &LmState, s: usize, units: &[Unit], mode: Mode, limit: usize) -> Vec<Pred> {
+        if (s..self.syls.len()).any(|i| self.is_punct(i)) {
+            return Vec::new();
+        }
+        let mut all: Vec<Unit> = self.syls[s..].iter().filter_map(|y| unit_of_syllable(y)).collect();
+        if all.len() != self.syls.len() - s {
+            return Vec::new();
+        }
+        all.extend_from_slice(units);
+        let (key, v) = self.mobile_context(s, st);
+        let today = self.today();
+        let mut out: Vec<Pred> = predict_capped(st.capped.predict_index(&st.lm), &st.lm, st.lm.scoring(self.profile), &v, &all, mode, limit, None)
+            .into_iter()
+            .map(|(word, _, _, reading)| {
+                let weight = self.learned_weight(&key, None, &reading, &word, today);
+                Pred { word, reading, start: s, key: key.clone(), weight, from_next: false }
+            })
+            .collect();
+        out.sort_by(|a, b| b.weight.total_cmp(&a.weight));
+        out
+    }
+
+    fn mobile_push(&mut self, items: impl IntoIterator<Item = Pred>) {
+        for p in items {
+            if self.pred.len() < LIST_MAX && self.pred.iter().all(|o| o.word != p.word) {
+                self.pred.push(p);
+            }
+        }
+    }
+
+    /// docs/spec/mobile-scheme.md §3: the words over every unit (the row as computed, or the toned lookup), words that start in the finished
+    /// syllables, sentences, then words over the first units only.
+    fn mobile_unfinished_row(&mut self) {
+        let n = self.syls.len();
+        let Some(st) = self.lm.clone().filter(|_| self.predict_on && self.cursor == n) else { return };
+        let units = self.mobile_units();
+        let toned = units.iter().any(|u| u.tone.is_some());
+        if toned {
+            self.pred = self.mobile_query(&st, n, &units, Mode::MX, PREDICT_MAX);
+        }
+        if toned || units.len() > 1 {
+            for s in (n.saturating_sub(MIXED_BACK)..n).rev() {
+                let items = self.mobile_query(&st, s, &units, Mode::MX, 3);
+                self.mobile_push(items);
+            }
+        }
+        if units.len() < 2 {
+            return;
+        }
+        let (key, v) = self.mobile_context(n, &st);
+        let mut spans = std::mem::take(&mut self.mob_spans);
+        let (sentences, prefixes) =
+            abbr_lattice::search(st.capped.predict_index(&st.lm), &st.lm, st.lm.scoring(self.profile), st.lm.word_id(&v), &units, &mut spans);
+        self.mob_spans = spans;
+        let item = |s: abbr_lattice::Sentence, key: &str| Pred { word: s.word, reading: s.reading, start: n, key: key.to_string(), weight: 0.0, from_next: false };
+        self.mobile_push(sentences.into_iter().map(|s| item(s, SENTENCE)));
+        self.mobile_push(prefixes.into_iter().map(|s| item(s, &key)));
+    }
+
+    /// S3 lists up to `LIST_MAX` items: more words over the units, or the other words read as the last one is.
+    fn mobile_extend(&mut self) {
+        let Some(st) = self.lm.clone() else { return };
+        let n = self.syls.len();
+        let units = self.mobile_units();
+        let items = if units.is_empty() {
+            let s = n.saturating_sub(self.path.last().map_or(1, |p| p.syllables));
+            self.mobile_query(&st, s, &[], Mode::MX, LIST_MAX)
+        } else {
+            self.mobile_query(&st, n, &units, Mode::MX, LIST_MAX)
+        };
+        self.mobile_push(items);
     }
 }

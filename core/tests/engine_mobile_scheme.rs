@@ -69,10 +69,14 @@ fn acceptance_a01_to_a05_and_the_key_table() {
     // S2: digits pick, Tab wraps, Shift+Tab and Esc go back, Backspace deletes nothing.
     ty(&mut e, "aw\t");
     assert_eq!(ty(&mut e, "3").commit, row[2]);
-    ty(&mut e, "aw\t");
-    for _ in 1..row.len() {
-        key(&mut e, Tab);
+    // Tab goes on past the ninth item, page by page, and from the last one back to item 0.
+    let total = ty(&mut e, "aw\t").total as usize;
+    for i in 2..total {
+        let o = key(&mut e, Tab);
+        assert_eq!((o.first as usize, o.selected), (i / 9 * 9, Some(i % 9)));
     }
+    let o = key(&mut e, Tab);
+    assert_eq!((o.first, o.selected), (0, Some(0)));
     assert_eq!(key(&mut e, Tab).selected, Some(1));
     assert_eq!(shift(&mut e, Tab).selected, Some(0));
     assert_eq!(shift(&mut e, Tab).selected, None);
@@ -149,6 +153,70 @@ fn random_keys_keep_the_state_consistent() {
         if let Some(s) = o.selected {
             assert!(s < o.candidates.len() && e.mobile_state() as u8 >= 2);
         }
-        assert!(o.candidates.len() == o.total as usize && !(o.preedit.is_empty() && !o.candidates.is_empty()));
+        assert!(o.first as usize + o.candidates.len() <= o.total as usize && !(o.preedit.is_empty() && !o.candidates.is_empty()));
+        assert!(o.selected.is_some() || o.candidates.len() == o.total as usize);
+    }
+}
+
+fn words(o: &Output) -> &[String] {
+    &o.candidates
+}
+
+#[test]
+fn mixed_input_sentences_and_prefixes() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Standard);
+    // A06: a finished syllable and an initial.
+    assert!(words(&ty(&mut e, "au/6w")).iter().any(|w| w == "明天"));
+    clear(&mut e);
+    // A07: an initial with a tone takes only words whose first syllable has it, and shows the tone.
+    let o = ty(&mut e, "a6w");
+    assert_eq!(o.preedit, "ㄇˊㄊ");
+    assert!(words(&o).iter().any(|w| w == "明天") && !words(&o).iter().any(|w| w == "每天"), "{:?}", words(&o));
+    // Backspace takes the symbol, then the tone, then the initial.
+    for left in ["ㄇˊ", "ㄇ", ""] {
+        assert_eq!(key(&mut e, Backspace).preedit, left);
+    }
+    // A08 and A09: a sentence over all four, and the prefix stays in while the rest goes on.
+    let o = ty(&mut e, "jaaw");
+    assert_eq!(o.preedit, "ㄨㄇㄇㄊ");
+    assert!(words(&o)[0].chars().count() == 4, "item 0 covers everything: {:?}", words(&o));
+    let mut o = key(&mut e, Tab);
+    let mut steps = 0;
+    while words(&o)[o.selected.unwrap()] != "我們" {
+        o = key(&mut e, Tab);
+        steps += 1;
+        assert!(steps < 45, "我們 is offered");
+    }
+    let o = key(&mut e, Space);
+    assert_eq!((o.commit.as_str(), o.preedit.as_str()), ("", "我們ㄇㄊ"));
+    let sent = format!("我們{}", words(&o)[0]);
+    assert_eq!(key(&mut e, Space).commit, sent);
+    // A15, A16: the grid opens on unfinished syllables with more than one row, and a digit picks in the row the selection is in.
+    ty(&mut e, "aw");
+    let o = key(&mut e, Down);
+    assert_eq!((o.columns, o.first, o.selected), (9, 0, Some(0)));
+    assert!(o.total > 9 && o.candidates.len() == (o.total as usize).min(45));
+    let o = key(&mut e, Down);
+    assert_eq!(o.selected, Some(9));
+    let third = words(&o)[11].clone();
+    assert_eq!(ty(&mut e, "3").commit, third);
+}
+
+/// The same keys give the same rows whether the spans were looked up before or not.
+#[test]
+fn the_span_cache_changes_no_row() {
+    let (mut warm, seqs) = (engine(Layout::Standard), ["jaaw", "aw5j/", "wuaw", "gjawx", "a6wf"]);
+    for s in seqs {
+        ty(&mut warm, s);
+        clear(&mut warm);
+    }
+    for s in seqs {
+        let mut cold = engine(Layout::Standard);
+        for c in s.chars() {
+            let k = Key::ch(c, 0);
+            assert!(warm.key(k).unwrap() == cold.key(Key::ch(c, 0)).unwrap(), "{s}");
+        }
+        clear(&mut warm);
     }
 }
