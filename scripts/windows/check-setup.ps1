@@ -104,7 +104,9 @@ foreach ($line in $imports) {
         $null = $setupGdi32Symbols.Add($Matches[1])
     }
 }
-foreach ($sym in @('AddFontMemResourceEx', 'RemoveFontMemResourceEx')) {
+# The wizard loads its own title font only when that font has every heading's characters (windows/setup-ui/src/title_font.rs).
+$ownFont = [bool](Select-String -LiteralPath (Join-Path $PSScriptRoot '..\..\windows\setup-ui\src\title_font.rs') -Pattern '^pub const TITLE_FONT_COVERS_HEADINGS: bool = true;')
+foreach ($sym in $(if ($ownFont) { 'AddFontMemResourceEx', 'RemoveFontMemResourceEx' })) {
     if (-not $setupGdi32Symbols.Contains($sym)) {
         Fail 'Imports' "setup executable does not import gdi32.dll!$sym"
     }

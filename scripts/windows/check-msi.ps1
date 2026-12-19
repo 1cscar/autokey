@@ -1412,7 +1412,9 @@ foreach ($rel in $binList) {
                 $null = $maintainGdi32Symbols.Add($Matches[1])
             }
         }
-        foreach ($sym in @('AddFontMemResourceEx', 'RemoveFontMemResourceEx')) {
+        # The wizard loads its own title font only when that font has every heading's characters (windows/setup-ui/src/title_font.rs).
+        $ownFont = [bool](Select-String -LiteralPath (Join-Path $Repo 'windows\setup-ui\src\title_font.rs') -Pattern '^pub const TITLE_FONT_COVERS_HEADINGS: bool = true;')
+        foreach ($sym in $(if ($ownFont) { 'AddFontMemResourceEx', 'RemoveFontMemResourceEx' })) {
             if (-not $maintainGdi32Symbols.Contains($sym)) {
                 Fail 'Binaries' "shanjie-maintain.exe does not import gdi32.dll!$sym"
             }
@@ -1896,7 +1898,7 @@ foreach ($t in 'Class', 'Extension', 'RemoveFile', 'RemoveFolder', 'CreateFolder
 # ---- registry: the Run value + the 8 64-bit ARP rows (WIN-W11 S4) ----
 $arpKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Jianpin'
 $expectedReg = [ordered]@{
-    "HKLM|Software\Microsoft\Windows\CurrentVersion\Run|Shanjie" = @{ Type = 'string'; Value = "`"[$installId]shanjie-host.exe`" --resident --logon" }
+    "HKLM|Software\Microsoft\Windows\CurrentVersion\Run|Jianpin" = @{ Type = 'string'; Value = "`"[$installId]shanjie-host.exe`" --resident --logon" }
     "HKLM|$arpKey|DisplayName"                                   = @{ Type = 'string'; Value = '簡拼注音' }
     "HKLM|$arpKey|DisplayVersion"                                = @{ Type = 'string'; Value = $msiVersion }
     "HKLM|$arpKey|Publisher"                                     = @{ Type = 'string'; Value = '簡拼注音' }
