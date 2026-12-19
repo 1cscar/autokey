@@ -1,7 +1,9 @@
 Google Books Ngram data, English 1-grams, version 20120701, https://storage.googleapis.com/books/ngrams/books/datasetsv2.html
 Copyright Google Inc. Licensed under the Creative Commons Attribution 3.0 Unported license, https://creativecommons.org/licenses/by/3.0/
 
-Used only to rank the words of the ESDB word list by how often they occur in print; no count of it is in any file of this program.
+Used to rank the words of the ESDB word list by how often they occur in print; english.tsv holds no count of it.
+The program itself holds data/english-row.txt, whose word and word pair counts come from this data through SymSpell (SymSpell-MIT.txt), changed: each count is kept as
+four times its base 2 logarithm, rounded.
 
 Attribution: Jean-Baptiste Michel, Yuan Kui Shen, Aviva Presser Aiden, Adrian Veres, Matthew K. Gray, The Google Books Team, Joseph P. Pickett,
 Dale Hoiberg, Dan Clancy, Peter Norvig, Jon Orwant, Steven Pinker, Martin A. Nowak, and Erez Lieberman Aiden,

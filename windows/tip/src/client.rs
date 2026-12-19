@@ -99,6 +99,7 @@ pub(crate) fn sanitize_mismatched_config(mut cfg: ClientConfig) -> ClientConfig 
     cfg.space_behavior = 0;
     // PROTO 16 field degraded safely on build_hash mismatch (WIN-PARITY-2).
     cfg.simplified_output = false;
+    cfg.english_candidates = false;
     cfg
 }
 
@@ -2755,12 +2756,13 @@ mod guard_tests {
             ctrl_punct: true,
             space_behavior: 1,
             simplified_output: true,
+            english_candidates: true,
             ..ClientConfig::default()
         };
         let sanitized = sanitize_mismatched_config(cfg);
         assert!(sanitized.candidate_vertical);
         assert!(!sanitized.prediction);
-        assert!(!sanitized.english);
+        assert!(!sanitized.english && !sanitized.english_candidates);
         assert!(!sanitized.shift_toggle);
         assert_eq!(sanitized.shift_side, 0);
         assert!(!sanitized.browser_first_syllable);

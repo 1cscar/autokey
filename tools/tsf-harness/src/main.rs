@@ -333,7 +333,7 @@ impl App {
     fn wait_ready(&self, secs: u64) -> Option<Duration> {
         let t = Instant::now();
         while t.elapsed() < Duration::from_secs(secs) {
-            if self.press(0x41) && self.text().contains('ㄇ') {
+            if self.press(0x41) && matches!(self.text().as_str(), "ㄇ" | "a") {
                 self.clear();
                 return Some(t.elapsed());
             }
@@ -441,7 +441,11 @@ fn main() -> Result<()> {
         let ready = app.wait_ready(60);
         println!("host answered after {ready:?}");
         if ready.is_some() {
+            if args.iter().any(|a| a == "--pinyin") {
+                pinyin(&mut app);
+            } else {
             run(&mut app, top, opt("--shot"), opt("--soak").and_then(|n| n.parse().ok()).unwrap_or(2000));
+            }
         } else {
             app.check("the host starts and answers", false, app.text());
         }
@@ -467,6 +471,62 @@ unsafe fn SetProcessDpiAwarenessContextSafe() -> Option<()> {
         let _ = f(-4);
     }
     Some(())
+}
+
+/// docs/spec/mobile-scheme.md §11, in a document in English mode.
+fn english(app: &mut App) {
+    let t = |s: &str| {
+        app.clear();
+        app.ty(s);
+        app.text()
+    };
+    let a = (t("tomor"), app.window().is_some());
+    app.press(0x20);
+    app.check("English: a word has candidates, and Space sends it unchanged with a space", a.0 == "tomor" && a.1 && app.text() == "tomor " && app.window().is_none(), (a, app.text()));
+    app.check("English: Tab then Space sends the second", t("tomor\t ") == "tomorrow ", app.text());
+    app.check("English: a digit keeps the word in and a full stop follows it", t("tomor\t2.") == "tomorrow.", app.text());
+    app.check("English: words one after another", t("thank y\t ") == "thank you ", app.text());
+    app.clear();
+    app.down(0x48, true, false);
+    app.up(0x48);
+    app.ty("i ");
+    app.check("English: Shift gives a capital", app.text() == "Hi ", app.text());
+    app.clear();
+    let idle: Vec<u32> = [0x09, 0x0D, 0x08, 0x25, 0x27, 0x1B, 0x20, 0x31, 0xBE].into_iter().filter(|&k| app.down(k, false, false)).collect();
+    app.check("English: with no word open the app gets every other key", idle.is_empty(), idle);
+    app.clear();
+    app.focus(2);
+    app.clear();
+    app.ty("ab1");
+    app.check("English: a password field gets its keys, no window", app.window().is_none() && app.text() == "ab1", app.text());
+    app.clear();
+    app.focus(0);
+    app.clear();
+}
+
+/// docs/spec/mobile-scheme.md §10, with `Layout` 3 set for the host that was started.
+fn pinyin(app: &mut App) {
+    let t = |s: &str| {
+        app.clear();
+        app.ty(s);
+        app.text()
+    };
+    let a = (t("mingtian"), app.window().is_some());
+    app.press(0x20);
+    app.check("Pinyin: Space sends the preselected word", a.0 == "mingtian" && a.1 && app.text() == "明天", (a, app.text()));
+    let b = t("mt\t ");
+    app.check("Pinyin: initials, Tab and Space", han(&b) && b.chars().count() >= 2 || b.ends_with('t'), &b);
+    app.check("Pinyin: a digit after Tab picks", t("nihao\t1") == "你好", app.text());
+    app.check("Pinyin: a mark follows the word", t("nihao,") == "你好，", app.text());
+    app.check("Pinyin: Enter sends the letters", t("nihao\n") == "nihao" && app.window().is_none(), app.text());
+    app.times.borrow_mut().clear();
+    for s in ["womenmingtianqukandianying ", "nihaoma ", "jintiantianqihenhao ", "zgr ", "xiexie "] {
+        for _ in 0..6 {
+            t(s);
+        }
+    }
+    let times = app.times.borrow().clone();
+    percentiles("pinyin", &times);
 }
 
 fn run(app: &mut App, top: HWND, picture: Option<String>, soak: usize) {
@@ -525,11 +585,27 @@ fn run(app: &mut App, top: HWND, picture: Option<String>, soak: usize) {
     app.clear();
     app.down(0x10, true, false);
     app.up(0x10);
-    let e = app.press(0x41);
-    let en = app.text();
+    english(app);
+    let t = |s: &str| {
+        app.clear();
+        app.ty(s);
+        app.text()
+    };
+    app.ty("ab");
     app.down(0x10, true, false);
     app.up(0x10);
-    app.check("A20 Shift alone switches to English and back", !e && en == "a" && t("aw").1.contains('ㄇ'), (e, en, app.text()));
+    let en = app.text();
+    app.ty("aw");
+    app.check("A20 Shift alone switches to English and back, and the open word stays", en == "ab" && app.text().contains('ㄇ'), (en, app.text()));
+    if let Some(path) = &picture {
+        app.clear();
+        app.press(0x10);
+        app.ty("tomor\t");
+        pump(200);
+        shot(top, &format!("{path}.english.bmp"));
+        app.press(0x10);
+        app.clear();
+    }
     if let Some(path) = picture {
         t("jaaw\t");
         app.press(0x28);

@@ -125,7 +125,9 @@ typedef struct { uint32_t kind; uint32_t ch; uint32_t modifiers; } ShanjieKey;
 //   unmodified '1'-'9' to pick item 1-9; composing inserts literal ASCII inside the underline (Standard/ETen, or
 //   full-width under scheme 2 full_width) or commits best Chinese + char atomically (Flypy/Pinyin).
 // ch: Unicode scalar of the keycap without Shift when kind is CHAR, or one of '0'-'9' . + - * / = when kind is KEYPAD; ignored for other kinds
-// modifiers: bit0 SHIFT, bit1 CONTROL, bit2 OPTION, bit3 COMMAND, bit4 CAPSLOCK
+// modifiers: bit0 SHIFT, bit1 CONTROL, bit2 OPTION, bit3 COMMAND, bit4 CAPSLOCK,
+//   bit5 ENGLISH (the shell is in English mode with the English candidates on: a letter on an empty composition opens an English word,
+//   docs/spec/mobile-scheme.md §11; nothing inside another composition)
 typedef struct {
   int32_t handled;            // 1 = engine handled it, do not forward; 0 = pass through (insert commit first, then let the key go)
   const char *commit;         // UTF-8 text to insert now; may be "", never NULL

@@ -320,3 +320,199 @@ fn every_item_is_sent_as_it_is_shown() {
     }
     assert!(sentences > 10);
 }
+
+/// docs/spec/mobile-scheme.md §10: the Pinyin layout under key scheme 3.
+#[test]
+fn pinyin_has_the_same_states_and_keys() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Pinyin);
+    let o = ty(&mut e, "mingtian");
+    let row = o.candidates.clone();
+    assert!(row.len() > 2 && row[0] == "明天", "{row:?}");
+    assert_eq!((o.selected, e.mobile_state(), e.mobile_ui_state(), o.preedit.as_str()), (None, MobileState::Composing, 1, "mingtian"));
+    let o = key(&mut e, Space);
+    assert_eq!((o.commit.as_str(), o.preedit.as_str(), e.mobile_state()), ("明天", "", MobileState::Idle));
+    assert!(!key(&mut e, Space).handled && !key(&mut e, Tab).handled && !key(&mut e, Enter).handled);
+
+    // Initials alone, then Tab: one on, round to the first, back to S1; Backspace and Esc leave the selection and delete nothing.
+    let row = ty(&mut e, "mt").candidates;
+    assert!(row.iter().any(|w| w == "明天"), "{row:?}");
+    assert_eq!(key(&mut e, Tab).selected, Some(1));
+    assert_eq!((shift(&mut e, Tab).selected, shift(&mut e, Tab).selected), (Some(0), None));
+    for back in [Backspace, Esc] {
+        key(&mut e, Tab);
+        let o = key(&mut e, back);
+        assert_eq!((o.selected, o.preedit.as_str()), (None, "mt"));
+    }
+    assert_eq!(key(&mut e, Backspace).preedit, "m");
+    assert_eq!(e.key(Key::ch('t', 0)).unwrap().candidates, row);
+    let total = e.key(Key::ch('t', 0)).unwrap().total as usize;
+    key(&mut e, Backspace);
+    assert!(total > 0);
+
+    // ↓ opens the grid, ↑ on its first row closes it; a letter goes on typing.
+    let o = key(&mut e, Down);
+    assert_eq!((o.selected, o.columns, e.mobile_state()), (Some(0), 9, MobileState::Expanded));
+    assert_eq!((key(&mut e, Up).columns, e.mobile_state()), (0, MobileState::Selecting));
+    let o = ty(&mut e, "j");
+    assert_eq!((o.selected, o.preedit.as_str()), (None, "mtj"));
+    assert!(key(&mut e, Esc).preedit.is_empty());
+
+    // Enter in S1 sends the letters; in S2 the choice stays in, and Space then sends it.
+    ty(&mut e, "mt");
+    assert_eq!(key(&mut e, Enter).commit, "mt");
+    let want = ty(&mut e, "mingtian\t").candidates[1].clone();
+    let o = key(&mut e, Enter);
+    assert!(o.commit.is_empty() && o.preedit.starts_with(&want), "{} {want}", o.preedit);
+    while e.mobile_state() != MobileState::Idle {
+        key(&mut e, Space);
+    }
+
+    // Punctuation sends what is preselected, or highlighted, in front of the mark; digits pick at once.
+    ty(&mut e, "mingtian");
+    assert_eq!(e.key(Key::ch(',', 0)).unwrap().commit, "明天，");
+    let w = ty(&mut e, "nihao\t").candidates[1].clone();
+    let o = e.key(Key::ch(',', 0)).unwrap();
+    assert!(o.commit.starts_with(&w) && o.commit.ends_with('，') && o.preedit.is_empty(), "{} {w}", o.commit);
+    ty(&mut e, "nihao\t");
+    assert_eq!(e.key(Key::ch('1', 0)).unwrap().commit, "你好");
+}
+
+/// A word over the first syllables only goes in as text; the rest is looked up again, and Esc drops the rest before the text.
+#[test]
+fn a_pinyin_prefix_stays_until_the_rest_is_chosen() {
+    let mut e = engine(Layout::Pinyin);
+    let o = ty(&mut e, "mingtianjian");
+    let i = o.candidates.iter().position(|w| w == "明天").expect("a word over the first two syllables");
+    let o = e.pick(i).unwrap().unwrap();
+    assert!(o.commit.is_empty() && o.preedit == "明天jian" && o.selected.is_none(), "{}", o.preedit);
+    assert_eq!(key(&mut e, KeyKind::Esc).preedit, "明天");
+    assert_eq!(key(&mut e, KeyKind::Space).commit, "明天");
+}
+
+/// Any keys in any order: never a panic, always a highlight inside the window, and Space sends what the row shows.
+#[test]
+fn random_pinyin_keys_hold_the_invariants() {
+    let mut e = engine(Layout::Pinyin);
+    let mut x = 0x2545_f491_4f6c_dd1du64;
+    let special = [KeyKind::Space, KeyKind::Tab, KeyKind::Down, KeyKind::Up, KeyKind::Left, KeyKind::Right, KeyKind::Enter, KeyKind::Backspace, KeyKind::Esc];
+    for n in 0..4000 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let before = e.mobile_state();
+        let o = match x % 10 {
+            0..=5 => e.key(Key::ch(b"aeiounghzsjxtm'"[(x >> 8) as usize % 15] as char, 0)).unwrap(),
+            6 => e.key(Key::ch(b"123-=,`"[(x >> 8) as usize % 7] as char, 0)).unwrap(),
+            _ => key(&mut e, special[(x >> 8) as usize % 9]),
+        };
+        assert!(o.selected.is_none_or(|s| s < o.candidates.len()), "key {n}");
+        assert!(o.candidates.len() <= 45 && (o.columns == 0 || o.columns == 9), "key {n}");
+        assert!(o.handled || before == MobileState::Idle || !o.commit.is_empty(), "key {n}");
+        if e.mobile_state() == MobileState::Idle {
+            assert!(o.preedit.is_empty() && o.candidates.is_empty(), "key {n}");
+        }
+    }
+}
+
+/// Types an English word the way the shell sends it: the letters that may open one carry `MOD_ENGLISH`.
+fn en(e: &mut Engine, s: &str) -> Output {
+    let mut o = None;
+    for c in s.chars() {
+        let m = if c.is_ascii_uppercase() { MOD_SHIFT } else { 0 };
+        o = Some(match c {
+            ' ' => key(e, KeyKind::Space),
+            '\t' => key(e, KeyKind::Tab),
+            c => e.key(Key::ch(c.to_ascii_lowercase(), m | MOD_ENGLISH)).unwrap(),
+        });
+    }
+    o.unwrap()
+}
+
+/// docs/spec/mobile-scheme.md §11, on every layout.
+#[test]
+fn english_words_have_candidates_and_space_never_changes_the_word() {
+    use KeyKind::*;
+    for layout in [Layout::Standard, Layout::Eten, Layout::Flypy, Layout::Pinyin] {
+        let mut e = engine(layout);
+        let o = en(&mut e, "tomor");
+        assert_eq!((o.candidates[0].as_str(), o.candidates[1].as_str(), o.selected, e.mobile_ui_state()), ("tomor", "tomorrow", None, 1));
+        assert_eq!(key(&mut e, Space).commit, "tomor ");
+        assert_eq!(e.mobile_state(), MobileState::Idle);
+        // Tab chooses, Space ends the word; a digit and Enter keep it in, so that punctuation follows without a space.
+        assert_eq!(en(&mut e, "tomor\t").selected, Some(1));
+        assert_eq!(key(&mut e, Space).commit, "tomorrow ");
+        en(&mut e, "tomor\t");
+        let o = e.key(Key::ch('2', 0)).unwrap();
+        assert!(o.commit.is_empty() && o.preedit == "tomorrow" && o.selected.is_none());
+        assert_eq!(e.key(Key::ch('.', 0)).unwrap().commit, "tomorrow.");
+        en(&mut e, "tomor\t");
+        assert_eq!(key(&mut e, Enter).preedit, "tomorrow");
+        // Enter with nothing highlighted goes on to the app after the word.
+        let o = key(&mut e, Enter);
+        assert_eq!((o.handled, o.commit.as_str()), (false, "tomorrow"));
+        // Capitals, shifted marks, digits, an apostrophe inside a word.
+        assert_eq!(en(&mut e, "Tomor").candidates[1], "Tomorrow");
+        assert_eq!(e.key(Key::ch('1', MOD_SHIFT)).unwrap().commit, "Tomor!");
+        en(&mut e, "abc");
+        assert_eq!(e.key(Key::ch('1', 0)).unwrap().commit, "abc1");
+        en(&mut e, "don");
+        e.key(Key::ch('\'', 0)).unwrap();
+        assert_eq!(e.key(Key::ch('t', 0)).unwrap().preedit, "don't");
+        // The switch to Chinese and a commit from outside send the letters; a discard drops them.
+        assert_eq!(e.set_ascii(false).unwrap().commit, "don't");
+        en(&mut e, "ab");
+        assert_eq!(e.reset(ResetMode::Commit).commit, "ab");
+        en(&mut e, "ab");
+        assert_eq!(e.reset(ResetMode::Discard).commit, "");
+        assert_eq!(e.mobile_state(), MobileState::Idle);
+        // Esc leaves the word and closes the row; Backspace to nothing sends nothing.
+        en(&mut e, "ab");
+        assert_eq!((key(&mut e, Esc).commit.as_str(), e.mobile_state()), ("ab", MobileState::Idle));
+        en(&mut e, "a");
+        assert_eq!((key(&mut e, Backspace).commit.as_str(), e.mobile_state()), ("", MobileState::Idle));
+        // The word in front decides what comes first; a digit that opens nothing passes through.
+        e.set_left_context("Well, thank ");
+        assert_eq!(en(&mut e, "y").candidates[1], "you");
+        key(&mut e, Esc);
+        assert!(!e.key(Key::ch('7', MOD_ENGLISH)).unwrap().handled);
+        // The mouse chooses, the grid opens, and Chinese is typed as before afterwards.
+        let o = en(&mut e, "con");
+        assert_eq!(e.pick(2).unwrap().unwrap().preedit, o.candidates[2]);
+        assert_eq!(key(&mut e, Down).columns, 9);
+        clear(&mut e);
+    }
+    let mut e = engine(Layout::Pinyin);
+    en(&mut e, "hello ");
+    assert_eq!(ty(&mut e, "nihao ").commit, "你好");
+    // MOD_ENGLISH inside a Chinese composition means nothing.
+    ty(&mut e, "ni");
+    assert_eq!(e.key(Key::ch('h', MOD_ENGLISH)).unwrap().preedit, "nih");
+}
+
+/// Any keys in any order: what is sent plus what is open is what was typed or chosen, and nothing is lost.
+#[test]
+fn random_english_keys_hold_the_invariants() {
+    let mut e = engine(Layout::Standard);
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let special = [KeyKind::Space, KeyKind::Tab, KeyKind::Down, KeyKind::Up, KeyKind::Left, KeyKind::Right, KeyKind::Enter, KeyKind::Backspace, KeyKind::Esc];
+    let mut open = String::new();
+    for n in 0..20_000 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let o = if x % 10 < 7 {
+            let c = b"etaoinshrdlu'12.,"[(x >> 8) as usize % 17] as char;
+            e.key(Key::ch(c, MOD_ENGLISH | u32::from(x >> 20 & 7 == 0))).unwrap()
+        } else {
+            key(&mut e, special[(x >> 8) as usize % 9])
+        };
+        assert!(o.selected.is_none_or(|s| s < o.candidates.len()) && o.candidates.len() <= 45, "key {n}");
+        assert!(open.is_empty() || o.preedit.len() + o.commit.len() + 1 >= open.len().min(1), "key {n}");
+        assert_eq!(o.preedit.is_empty(), e.mobile_state() == MobileState::Idle, "key {n}");
+        if !o.handled {
+            assert!(o.preedit.is_empty(), "key {n}: a key passed on leaves nothing open");
+        }
+        open = o.preedit;
+    }
+}

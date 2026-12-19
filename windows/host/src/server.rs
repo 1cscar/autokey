@@ -755,6 +755,7 @@ fn handle_menu_action(client: &Client, sctx: &ServerCtx, action: MenuAction) {
         | MenuAction::SetLayoutFlypy
         | MenuAction::SetLayoutPinyin
         | MenuAction::ToggleSimplifiedOutput
+        | MenuAction::ToggleEnglishCandidates
         | MenuAction::ToggleDemoteSensitive
         | MenuAction::TogglePrediction
         | MenuAction::ToggleAbbreviation
@@ -796,6 +797,12 @@ fn handle_menu_action(client: &Client, sctx: &ServerCtx, action: MenuAction) {
                     let next = !cfg.simplified_output;
                     if settings_reg::write_dword(settings::VAL_SIMPLIFIED_OUTPUT, u32::from(next)).is_ok() {
                         engine::update_in_place_field(|s| s.simplified_output = next);
+                    }
+                }
+                MenuAction::ToggleEnglishCandidates => {
+                    let next = !cfg.english_candidates;
+                    if settings_reg::write_dword(settings::VAL_ENGLISH_CANDIDATES, u32::from(next)).is_ok() {
+                        engine::update_in_place_field(|s| s.english_candidates = next);
                     }
                 }
                 MenuAction::ToggleDemoteSensitive => {

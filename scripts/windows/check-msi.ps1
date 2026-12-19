@@ -263,7 +263,7 @@ $expectedFiles = @(
     'data\lm\bigram.sjlm', 'data\lm\bigram.sjli', 'data\lm\classes.sjc', 'data\lm\kn.sjkn', 'data\lm\trigram.sjt3', 'data\lm\trigram-chat.sjt3', 'data\lm\tinylm.sjtl', 'data\lm\colloquial.sjlm',
     'data\opencc\TSCharacters.txt', 'data\opencc\TSPhrases.txt',
     'LICENSES\McBopomofo-MIT.txt', 'LICENSES\data.md', 'LICENSES\name-suggestion-index-BSD-3-Clause.txt', 'LICENSES\colloquial-attribution.tsv',
-    'LICENSES\ESDB-Copyright.txt', 'LICENSES\Linguist-MIT.txt', 'LICENSES\Homebrew-BSD-2-Clause.txt', 'LICENSES\GoogleBooksNgram-CC-BY-3.0.txt',
+    'LICENSES\ESDB-Copyright.txt', 'LICENSES\Linguist-MIT.txt', 'LICENSES\Homebrew-BSD-2-Clause.txt', 'LICENSES\GoogleBooksNgram-CC-BY-3.0.txt', 'LICENSES\SymSpell-MIT.txt',
     'LICENSES\MOE-dict-revised-terms.txt', 'LICENSES\MOE-dict-concised-terms.txt',
     'LICENSES\CC-BY-SA-4.0-attribution.txt', 'LICENSES\OpenCC-Apache-2.0.txt', 'LICENSES\NotoSerifTC-OFL-1.1.txt'
 )
@@ -330,7 +330,7 @@ if ($winuiFiles.Count -eq 0) {
 
 # The English table's source notices are the committed files, byte for byte (docs/spec/english-mixed.md §16.5).
 Section 'English table notices'
-foreach ($n in 'ESDB-Copyright.txt', 'Linguist-MIT.txt', 'Homebrew-BSD-2-Clause.txt', 'GoogleBooksNgram-CC-BY-3.0.txt') {
+foreach ($n in 'ESDB-Copyright.txt', 'Linguist-MIT.txt', 'Homebrew-BSD-2-Clause.txt', 'GoogleBooksNgram-CC-BY-3.0.txt', 'SymSpell-MIT.txt') {
     $rel = "LICENSES\$n"
     if (-not $files.ContainsKey($rel)) { continue }
     $want = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Repo $rel)).Hash

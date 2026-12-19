@@ -78,7 +78,9 @@ include!(concat!(env!("OUT_DIR"), "/version.rs"));
 /// A PROTO 16 host answers a PROTO 17 `Hello` with `Refuse { 1 }`, and vice versa.
 /// 18 (key scheme 3, docs/spec/mobile-scheme.md): `ClientConfig.key_scheme` may be 3, and `ui_state: u8` follows
 /// `unfinished_span_utf16_len` in `Out` (fixed header 56 -> 57 bytes). A PROTO 17 host answers a PROTO 18 `Hello` with `Refuse { 1 }`, and vice versa.
-pub const PROTO: u16 = 18;
+/// 19 (English candidates, docs/spec/mobile-scheme.md §11): appends `english_candidates: bool` (offset 44) to `ClientConfig` (27 fields / 45 body bytes),
+/// `Key.modifiers` may carry 32 (`MOD_ENGLISH`), and adds `MenuAction::ToggleEnglishCandidates = 14`.
+pub const PROTO: u16 = 19;
 
 /// Whether this product checks for updates at all. Off: the feed, its key and the download page in `windows/settings/src/updater.rs` are the
 /// upstream project's, so a check could offer its installer. The host's schedule, `--check-update` and the settings backend all read this.
@@ -171,10 +173,11 @@ pub enum MenuAction {
     SetLayoutFlypy = 11,
     SetLayoutPinyin = 12,
     ToggleSimplifiedOutput = 13,
+    ToggleEnglishCandidates = 14,
 }
 
 impl MenuAction {
-    pub const MAX: u8 = 13;
+    pub const MAX: u8 = 14;
 
     pub const fn from_u8(v: u8) -> Option<Self> {
         match v {
@@ -192,6 +195,7 @@ impl MenuAction {
             11 => Some(Self::SetLayoutFlypy),
             12 => Some(Self::SetLayoutPinyin),
             13 => Some(Self::ToggleSimplifiedOutput),
+            14 => Some(Self::ToggleEnglishCandidates),
             _ => None,
         }
     }
@@ -275,9 +279,15 @@ pub struct ClientConfig {
     pub space_behavior: u8,
     /// Whether committed output is converted to Simplified Chinese via bundled OpenCC tables (default false).
     pub simplified_output: bool,
+    /// Whether letters typed in English mode open a word with candidates (key scheme 3 only; `english_candidates_on`).
+    pub english_candidates: bool,
 }
 
 impl ClientConfig {
+    pub const fn english_candidates_on(&self) -> bool {
+        self.key_scheme == 3 && self.english_candidates
+    }
+
     /// Whether in-composition ASCII mode (`set_ascii(1)`) and Shift-letter English runs are supported for this config.
     pub const fn ascii_on(&self) -> bool {
         self.key_scheme != 3 && ((self.layout == 0 && !self.abbreviation) || self.layout == 2)
@@ -456,6 +466,7 @@ impl Enc {
         self.flag(c.ctrl_punct);
         self.u8(c.space_behavior);
         self.flag(c.simplified_output);
+        self.flag(c.english_candidates);
     }
     /// `None` when the message would be longer than `MAX_LEN`.
     fn finish(mut self) -> Option<Vec<u8>> {
@@ -692,6 +703,7 @@ impl<'a> Dec<'a> {
         let ctrl_punct = self.flag()?;
         let space_behavior = self.u8().filter(|&v| v <= settings::SPACE_BEHAVIOR_MAX)?;
         let simplified_output = self.flag()?;
+        let english_candidates = self.flag()?;
         Some(ClientConfig {
             config_gen,
             key_scheme,
@@ -719,6 +731,7 @@ impl<'a> Dec<'a> {
             ctrl_punct,
             space_behavior,
             simplified_output,
+            english_candidates,
         })
     }
     fn out(&mut self) -> Option<Out> {
@@ -1046,6 +1059,7 @@ mod tests {
             ctrl_punct: true,
             space_behavior: 1,
             simplified_output: true,
+            english_candidates: true,
         }
     }
 
@@ -1110,6 +1124,7 @@ mod tests {
             ClientMsg::MenuAction { action: MenuAction::ToggleThisAppChat as u8 },
             ClientMsg::MenuAction { action: MenuAction::OpenUpdatePage as u8 },
             ClientMsg::MenuAction { action: MenuAction::ToggleSimplifiedOutput as u8 },
+            ClientMsg::MenuAction { action: MenuAction::ToggleEnglishCandidates as u8 },
             ClientMsg::SetApp { ctx: 9, app_id: w("org.telegram.desktop") },
             ClientMsg::SetApp { ctx: u64::MAX, app_id: vec![] },
         ]
@@ -1224,16 +1239,16 @@ mod tests {
     }
 
     #[test]
-    fn proto_18_version_and_refuse_and_pushed() {
-        assert!(PROTO == 18);
+    fn proto_19_version_and_refuse_and_pushed() {
+        assert!(PROTO == 19);
         // Frozen Refuse layout: header + u32.
         let f = encode_server(7, &ServerMsg::Refuse { reason: REFUSE_PROTO }).unwrap();
-        let mut want = vec![20, 0, 0, 0, 18, 0, 0x82, 0];
+        let mut want = vec![20, 0, 0, 0, 19, 0, 0x82, 0];
         want.extend_from_slice(&7u64.to_le_bytes());
         want.extend_from_slice(&1u32.to_le_bytes());
         assert!(f == want);
-        // Earlier (4..=17) and later (19) PROTO Hello gets VersionMismatch (Refuse { 1 }), and a PROTO 18 client reads their Refuse { 1 }.
-        for old_proto in (4u16..=17u16).chain([19u16]) {
+        // Earlier (4..=18) and later (20) PROTO Hello gets VersionMismatch (Refuse { 1 }), and a PROTO 19 client reads their Refuse { 1 }.
+        for old_proto in (4u16..=18u16).chain([20u16]) {
             let mut hello = encode_client(9, &ClientMsg::Hello { build_hash: 1, pid: 2, tid: 3, app_id: vec![] }).unwrap();
             set_proto(&mut hello, old_proto);
             assert!(matches!(HostSession::default().accept(&hello), Accept::VersionMismatch(9)));
@@ -1327,7 +1342,7 @@ mod tests {
             let mut sz_cfg = base;
             sz_cfg.candidate_size = sz;
             let frame = encode_server(1, &ServerMsg::Config(sz_cfg)).unwrap();
-            assert_eq!(frame.len(), HEADER_LEN + 44, "ClientConfig body length in PROTO 17 is 44 bytes");
+            assert_eq!(frame.len(), HEADER_LEN + 45, "ClientConfig body length in PROTO 19 is 45 bytes");
             assert_eq!(frame[HEADER_LEN + 40], sz, "candidate_size sits at body offset 40");
             assert!(decode_server(&frame) == Some((1, ServerMsg::Config(sz_cfg))));
         }
@@ -1339,7 +1354,7 @@ mod tests {
                     c.space_behavior = sb;
                     c.simplified_output = so;
                     let frame = encode_server(1, &ServerMsg::Config(c)).unwrap();
-                    assert_eq!(frame.len(), HEADER_LEN + 44, "ClientConfig body length in PROTO 17 is 44 bytes");
+                    assert_eq!(frame.len(), HEADER_LEN + 45, "ClientConfig body length in PROTO 19 is 45 bytes");
                     assert_eq!(frame[HEADER_LEN + 41], u8::from(cp), "ctrl_punct sits at body offset 41");
                     assert_eq!(frame[HEADER_LEN + 42], sb, "space_behavior sits at body offset 42");
                     assert_eq!(frame[HEADER_LEN + 43], u8::from(so), "simplified_output sits at body offset 43");
@@ -1388,7 +1403,7 @@ mod tests {
             assert!(decode_server(&fw).is_none(), "bad Welcome ClientConfig {i}");
         }
         // Invalid bool bytes in ClientConfig (english, shift_toggle, cjk_spacing, prediction, browser_first_syllable, abbreviation, candidate_vertical, diag_log, demote_sensitive, rerank, ctrl_punct, simplified_output).
-        for offset in [15usize, 16, 18, 19, 20, 21, 22, 24, 27, 28, 41, 43] {
+        for offset in [15usize, 16, 18, 19, 20, 21, 22, 24, 27, 28, 41, 43, 44] {
             let mut f = encode_server(1, &ServerMsg::Config(base)).unwrap();
             f[HEADER_LEN + offset] = 2;
             assert!(decode_server(&f).is_none(), "invalid bool at body offset {offset} in ClientConfig");
@@ -1569,8 +1584,8 @@ mod tests {
     }
 
     #[test]
-    fn proto_18_accepts_all_9_pack_bits_and_refuses_proto_17_hello() {
-        assert_eq!(PROTO, 18);
+    fn proto_19_accepts_all_9_pack_bits_and_refuses_its_neighbours() {
+        assert_eq!(PROTO, 19);
         assert_eq!(LOADED_PACKS_MAX_MASK, 0x1FF);
         for mask in [0x100u32, 0x1FF] {
             let mut cfg = cfg();
@@ -1578,7 +1593,7 @@ mod tests {
             let wire = encode_server(9, &ServerMsg::Config(cfg)).unwrap();
             assert!(decode_server(&wire) == Some((9, ServerMsg::Config(cfg))));
         }
-        for p in [17u16, 19] {
+        for p in [17u16, 18, 20] {
             let mut hello = encode_client(1, &ClientMsg::Hello { build_hash: BUILD_HASH, pid: 1, tid: 2, app_id: w("a.exe") }).unwrap();
             hello[4..6].copy_from_slice(&p.to_le_bytes());
             assert!(matches!(HostSession::default().accept(&hello), Accept::VersionMismatch(1)), "PROTO {p} Hello is refused");
@@ -1588,7 +1603,7 @@ mod tests {
     /// MEME9-S3: PROTO 17 `ClientConfig` byte layout. `loaded_packs_mask` is a u32 LE at 29..33, every later field moved
     /// by 3, the body is exactly 44 bytes, and 41 / 43 / 45-byte bodies are refused for both `Config` and `Welcome`.
     #[test]
-    fn proto_17_client_config_offsets_and_exact_length() {
+    fn proto_19_client_config_offsets_and_exact_length() {
         let mut c = cfg();
         c.config_gen = 0x0102_0304_0506_0708;
         c.learning_status_flags = 3;
@@ -1600,7 +1615,7 @@ mod tests {
         c.space_behavior = 2;
         c.simplified_output = true;
         let f = encode_server(1, &ServerMsg::Config(c)).unwrap();
-        assert_eq!(f.len(), HEADER_LEN + 44);
+        assert_eq!(f.len(), HEADER_LEN + 45);
         let b = &f[HEADER_LEN..];
         assert_eq!(&b[0..8], &0x0102_0304_0506_0708u64.to_le_bytes());
         assert_eq!(b[26], 3, "learning_status_flags stays at 26");
@@ -1611,13 +1626,14 @@ mod tests {
         assert_eq!(b[41], 1, "ctrl_punct at 41");
         assert_eq!(b[42], 2, "space_behavior at 42");
         assert_eq!(b[43], 1, "simplified_output at 43");
+        assert_eq!(b[44], 1, "english_candidates at 44");
         assert!(decode_server(&f) == Some((1, ServerMsg::Config(c))));
         let welcome = encode_server(1, &ServerMsg::Welcome { build_hash: 5, config: c }).unwrap();
-        let wb_start = welcome.len() - 44;
-        assert_eq!(&welcome[wb_start..], b, "Welcome carries the same 44-byte ClientConfig after build_hash");
+        let wb_start = welcome.len() - 45;
+        assert_eq!(&welcome[wb_start..], b, "Welcome carries the same 45-byte ClientConfig after build_hash");
         for frame in [f.clone(), welcome.clone()] {
-            for len in [41usize, 43, 45] {
-                let cut = frame.len() - 44 + len;
+            for len in [41usize, 44, 46] {
+                let cut = frame.len() - 45 + len;
                 let mut g = frame[..cut.min(frame.len())].to_vec();
                 g.resize(cut, 0);
                 let n = g.len() as u32;

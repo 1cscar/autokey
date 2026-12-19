@@ -109,6 +109,7 @@ pub enum MenuCmd {
     LayoutFlypy = 112,
     LayoutPinyin = 113,
     ToggleSimplifiedOutput = 114,
+    ToggleEnglishCandidates = 115,
 }
 
 impl MenuCmd {
@@ -132,6 +133,7 @@ impl MenuCmd {
             112 => Some(Self::LayoutFlypy),
             113 => Some(Self::LayoutPinyin),
             114 => Some(Self::ToggleSimplifiedOutput),
+            115 => Some(Self::ToggleEnglishCandidates),
             _ => None,
         }
     }
@@ -152,6 +154,7 @@ impl MenuCmd {
             Self::OpenSettings => MenuAction::OpenSettings,
             Self::OpenClearLearning => MenuAction::OpenClearLearning,
             Self::ToggleSimplifiedOutput => MenuAction::ToggleSimplifiedOutput,
+            Self::ToggleEnglishCandidates => MenuAction::ToggleEnglishCandidates,
         }
     }
 }
@@ -263,6 +266,14 @@ pub fn build_menu_spec(cfg: &ClientConfig, inp: MenuInputs) -> Vec<MenuEntry> {
         label: "簡體中文輸出".to_owned(),
         checked: cfg.simplified_output,
         enabled: act,
+    });
+
+    // 3e. 英文候選字
+    items.push(MenuEntry::Item {
+        id: MenuCmd::ToggleEnglishCandidates.id(),
+        label: "英文候選字".to_owned(),
+        checked: cfg.english_candidates_on(),
+        enabled: act && cfg.key_scheme == 3,
     });
 
     // 4. 避免把敏感字詞排在前面
@@ -1771,6 +1782,7 @@ mod win_impl {
                 ctrl_punct: false,
                 space_behavior: 0,
                 simplified_output: true,
+                english_candidates: false,
             };
             let entries = build_menu_spec(
                 &cfg,
@@ -1888,6 +1900,7 @@ mod tests {
             ctrl_punct: false,
             space_behavior: 0,
             simplified_output: false,
+            english_candidates: false,
         }
     }
 
@@ -1920,11 +1933,12 @@ mod tests {
             (112, MenuCmd::LayoutFlypy),
             (113, MenuCmd::LayoutPinyin),
             (114, MenuCmd::ToggleSimplifiedOutput),
+            (115, MenuCmd::ToggleEnglishCandidates),
         ] {
             assert_eq!(MenuCmd::from_id(id), Some(expected));
             assert_eq!(expected.id(), id);
         }
-        for ignored in [0u32, 1, 100, 115, 201, 202, 203, 210, 214, 215, 216, 217, 218, u32::MAX] {
+        for ignored in [0u32, 1, 100, 116, 201, 202, 203, 210, 214, 215, 216, 217, 218, u32::MAX] {
             assert_eq!(MenuCmd::from_id(ignored), None, "id {ignored} must be ignored");
         }
     }
@@ -1958,6 +1972,7 @@ mod tests {
                 "雙拼",
                 "漢語拼音",
                 "簡體中文輸出",
+                "英文候選字",
                 "避免把敏感字詞排在前面",
                 "即時預測",
                 "可省略韻母",
@@ -2214,7 +2229,9 @@ mod tests {
                     .position(|e| matches!(e, MenuEntry::Item { id: 103, .. }))
                     .expect("避免把敏感字詞排在前面 present");
                 assert_eq!(pos, pinyin_pos + 1);
-                assert_eq!(demote_pos, pos + 1);
+                // The English candidates stand between them, enabled under key scheme 3 alone.
+                assert!(matches!(&entries[pos + 1], MenuEntry::Item { id: 115, enabled: false, checked: false, .. }));
+                assert_eq!(demote_pos, pos + 2);
             }
         }
     }

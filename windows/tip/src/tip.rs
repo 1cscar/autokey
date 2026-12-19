@@ -367,6 +367,7 @@ pub(crate) fn process_next_key_during_pending<S, P: PendingKeySessionPort<S>>(
     vk: u32,
     raw_mods: Mods,
     ascii_mode: bool,
+    english: bool,
     t0_us: u64,
 ) -> NextKeyOutcome<S> {
     let outcome_n = match port.reap_pending_key(Some(client::REPLY_MS)) {
@@ -400,7 +401,7 @@ pub(crate) fn process_next_key_during_pending<S, P: PendingKeySessionPort<S>>(
         }
     };
     // WIN-CAPS-SHIFT-1 §2.2: route Caps after reaping so a `config_gen` refresh on `Out(N)` takes effect for K+1.
-    let mods = keys::route_caps(vk, raw_mods, port.key_scheme(), ascii_mode, false);
+    let mods = if english { keys::english_mods(vk, raw_mods) } else { keys::route_caps(vk, raw_mods, port.key_scheme(), ascii_mode, false) };
 
     let composing_after = port.has_comp();
     let (page_keys_after, sel_after) = match &outcome_n {
@@ -409,7 +410,7 @@ pub(crate) fn process_next_key_during_pending<S, P: PendingKeySessionPort<S>>(
     };
     let composing_or_sel_after = composing_after || sel_after;
 
-    if ascii_mode && !composing_after {
+    if ascii_mode && !composing_after && !(english && keys::is_english_letter(vk, mods)) {
         let eaten = if let Some(ch) = keys::passthrough_ascii(vk, mods) {
             port.insert_passthrough_ascii(ch, vk, mods)
         } else {
@@ -435,7 +436,9 @@ pub(crate) fn process_next_key_during_pending<S, P: PendingKeySessionPort<S>>(
         };
     };
 
-    let k2 = if ascii_mode && composing_or_sel_after && port.ascii_on_cfg() {
+    let k2 = if english {
+        keys::english_key(raw_k2)
+    } else if ascii_mode && composing_or_sel_after && port.ascii_on_cfg() {
         keys::translate_ascii_composing(raw_k2)
     } else {
         raw_k2
@@ -694,6 +697,16 @@ pub(crate) fn should_show_break_hint(out: &Out, ascii_mode: bool) -> bool {
 /// `key_scheme` of the live or last-seen config; `None` before any `Welcome` (treated as not scheme 1).
 fn last_key_scheme() -> Option<u8> {
     client::last_config().map(|c| c.key_scheme)
+}
+
+/// docs/spec/mobile-scheme.md §11: whether a key in a document in English mode belongs to an English word: a letter, or any key while one is open.
+/// A terminal gets every key itself.
+#[cfg(windows)]
+fn english_key_applies(ascii_mode: bool, composing: bool, vk: u32, mods: Mods) -> bool {
+    ascii_mode
+        && (composing || keys::is_english_letter(vk, mods))
+        && client::last_config().is_some_and(|c| c.english_candidates_on())
+        && !appinfo::process_info().is_some_and(|i| i.is_terminal)
 }
 
 #[cfg(windows)]
@@ -3867,6 +3880,19 @@ impl TextService_Impl {
             self.last_char_kind.set(LastCharKind::Unknown);
             return Ok(false);
         }
+        let composing = self.comp.borrow().is_some() || self.sel_open.get() || has_pending;
+        if english_key_applies(self.is_ascii_mode(ctx), composing, vk, mods) {
+            let eat = if composing {
+                map_key(vk, keys::english_mods(vk, mods), false).is_some()
+            } else {
+                client::ready() && client::config().is_some_and(|c| c.english_candidates_on())
+            };
+            if eat {
+                // SAFETY: no preconditions.
+                timing::diag_value(timing::EV_TEST_TRUE_THREAD, unsafe { GetCurrentThreadId() } as u64);
+                return Ok(true);
+            }
+        }
         if !open {
             if closed_openclose_allows_cjk_spacing(
                 self.comp.borrow().is_some(),
@@ -4053,7 +4079,8 @@ impl TextService_Impl {
         // and any deferred poll presentation is invalidated.
         self.poller.borrow_mut().key();
         self.invalidate_presentation();
-        if !open {
+        let english = english_key_applies(self.is_ascii_mode(&ctx), composing || self.sel_open.get(), vk, mods);
+        if !open && !english {
             if !closed_openclose_allows_cjk_spacing(
                 self.comp.borrow().is_some(),
                 self.sel_open.get(),
@@ -4082,7 +4109,7 @@ impl TextService_Impl {
         if key_down_needs_ready(vk, raw_mods, idle, ascii_mode, client::config(), self.page_keys_open.get()) {
             let _ = client::ready();
         }
-        let mods = keys::route_caps(vk, raw_mods, last_key_scheme(), ascii_mode, idle);
+        let mods = if english { keys::english_mods(vk, raw_mods) } else { keys::route_caps(vk, raw_mods, last_key_scheme(), ascii_mode, idle) };
         if client::has_pending_key() && vk == 0x1B && !mods.alt && !mods.win && !mods.ctrl {
             let me = ctx_id(&ctx);
             let tid = self.tid.get();
@@ -4128,7 +4155,7 @@ impl TextService_Impl {
             let granted = doc::request(&ctx, tid, doc::SYNC_WRITE, move |ec| {
                 let svc = svc.get();
                 let mut port = RealPendingKeyPort::new(svc, ec, &ctx2, tid, me, atoms, &sink, spacing_on);
-                let res = process_next_key_during_pending(&mut port, vk, raw_mods, ascii_mode, t0);
+                let res = process_next_key_during_pending(&mut port, vk, raw_mods, ascii_mode, english, t0);
                 let out = match res {
                     NextKeyOutcome::Applied { applied, emit_ev_key } => Outcome {
                         ran: applied.ran,
@@ -4241,7 +4268,7 @@ impl TextService_Impl {
         // Defer shift_toggle evaluation until after client::key() may connect and cache Welcome.config.
         let idle_due = keys::is_typing_key(vk, mods)
             && self.idle_hint.borrow_mut().on_typing_key(true, composing_now, client::now_ms());
-        if ascii_mode && !composing_now {
+        if ascii_mode && !composing_now && !english {
             if self.cjk_spacing_active() && self.last_char_kind.get() == LastCharKind::Han {
                 if let Some(ch) = cjk_spacing::strict_ascii_alnum(vk, mods) {
                     let tid = self.tid.get();
@@ -4298,7 +4325,9 @@ impl TextService_Impl {
             self.last_char_kind.set(cjk_spacing::passthrough_next_kind(vk, mods));
             return Ok(false);
         }
-        let k = if ascii_mode && composing_now && self.ascii_on_cfg() {
+        let k = if english {
+            keys::english_key(raw_k)
+        } else if ascii_mode && composing_now && self.ascii_on_cfg() {
             keys::translate_ascii_composing(raw_k)
         } else {
             raw_k
@@ -4327,6 +4356,15 @@ impl TextService_Impl {
             // SAFETY: `ec` is the active edit session cookie for `ctx2`.
             let privacy = unsafe { crate::privacy_gate::sample_context(ec, &ctx2, comp_range.as_ref()) };
             svc.last_field_sensitive.set(!privacy.allow_learning);
+            // A password is typed as it is: no word is opened for it.
+            if english && !composing_before && privacy.suppress_cand {
+                if let Some(ch) = keys::passthrough_ascii(vk, mods) {
+                    let r = doc::insert_plain_ascii(ec, &ctx2, ch);
+                    svc.last_char_kind.set(LastCharKind::Unknown);
+                    o2.set(Outcome { eaten: r.is_ok(), ..Default::default() });
+                    return r;
+                }
+            }
             let allow_learning = svc.active.get() && privacy.allow_learning;
             // WIN-W5 §1.1, §1.2: read left context ONLY at composition start on a character key (no mod or Shift),
             // when active (not TF_TMAE_SECUREMODE), token-allowed, and not a privacy-blocked / unknown app.
@@ -4336,7 +4374,7 @@ impl TextService_Impl {
                 && leftctx::should_read_for_key(k)
                 && client::allows_left_context()
             {
-                let trim_spaces = client::last_config().is_some_and(|c| c.space_behavior == 1 && matches!(c.layout, 0 | 1));
+                let trim_spaces = !english && client::last_config().is_some_and(|c| c.space_behavior == 1 && matches!(c.layout, 0 | 1));
                 match appinfo::process_info() {
                     Some(info) if !info.privacy_blocked => doc::read_left_context(ec, &ctx2, info.is_terminal, trim_spaces),
                     _ => Vec::new(),
@@ -5853,7 +5891,7 @@ mod tests {
         port.send_reply = Reply::Out(k1_out);
 
         // K+1 is VK_NEXT (0x22): unmapped when page_keys_open == false, mapped to KIND_PAGE_DOWN (15) after Out(N)!
-        let res = process_next_key_during_pending(&mut port, 0x22, Mods::default(), false, 1_900_000);
+        let res = process_next_key_during_pending(&mut port, 0x22, Mods::default(), false, false, 1_900_000);
         assert!(matches!(res, NextKeyOutcome::Applied { emit_ev_key: true, .. }));
         assert_eq!(port.sent_keys.len(), 1);
         assert_eq!(port.sent_keys[0].0.kind, 15, "PageDown re-derived from post-Out(N) page_keys_open=true");
@@ -5865,7 +5903,7 @@ mod tests {
         // 1. ascii_mode = true and Out(N) ends composition -> local ASCII insert, zero ClientMsg::Key!
         let mut p_ascii = MockTipPort::new(PendingKeyMeta { vk: 0x0D, mods: 0, composing_before: true, t_start_us: 500_000 });
         p_ascii.reap_result = ReapResult::Out(out_with("", "他", -1, 0, vec![]));
-        let res = process_next_key_during_pending(&mut p_ascii, 0x41, Mods::default(), true, 1_000_000);
+        let res = process_next_key_during_pending(&mut p_ascii, 0x41, Mods::default(), true, false, 1_000_000);
         assert!(matches!(res, NextKeyOutcome::Applied { ref applied, emit_ev_key: false } if applied.eaten));
         assert!(p_ascii.sent_keys.is_empty(), "ascii_mode && !composing_after must NOT send ClientMsg::Key");
         assert_eq!(p_ascii.inserted_ascii, vec!['a']);
@@ -5883,7 +5921,7 @@ mod tests {
         p_zh.reap_result = ReapResult::Out(out_n_rule21);
         p_zh.send_reply = Reply::Out(out_with("ㄊ", "", -1, 0, vec![]));
 
-        let res2 = process_next_key_during_pending(&mut p_zh, 0x57 /* 'w' */, Mods::default(), false, 1_000_000);
+        let res2 = process_next_key_during_pending(&mut p_zh, 0x57 /* 'w' */, Mods::default(), false, false, 1_000_000);
         assert!(matches!(res2, NextKeyOutcome::Applied { emit_ev_key: true, .. }));
         assert_eq!(p_zh.inserted_ascii, vec!['@'], "Out(N) Rule 21 inserted '@' via N's PendingKeyMeta");
         assert_eq!(p_zh.read_left_calls, 1, "K+1 read left_context at new composition start");
@@ -5903,7 +5941,7 @@ mod tests {
         s0_unhandled.handled = false;
         p.send_reply = Reply::Out(s0_unhandled);
 
-        let res = process_next_key_during_pending(&mut p, 0xDB /* '[' */, Mods::default(), false, 1_000_000);
+        let res = process_next_key_during_pending(&mut p, 0xDB /* '[' */, Mods::default(), false, false, 1_000_000);
         assert!(matches!(res, NextKeyOutcome::Applied { ref applied, emit_ev_key: true } if applied.eaten));
         assert_eq!(p.inserted_ascii, vec!['['], "Rule 21 inserts S0-unhandled printable ASCII claimed during PendingKey");
     }
@@ -5914,7 +5952,7 @@ mod tests {
         // and must notify unhandled passthrough so last_char_kind resets for CjkSpacing.
         let mut p = MockTipPort::new(PendingKeyMeta { vk: 0x0D, mods: 0, composing_before: true, t_start_us: 500_000 });
         p.reap_result = ReapResult::Out(out_with("", "他", -1, 0, vec![]));
-        let res = process_next_key_during_pending(&mut p, 0x0D /* Enter */, Mods::default(), true, 1_000_000);
+        let res = process_next_key_during_pending(&mut p, 0x0D /* Enter */, Mods::default(), true, false, 1_000_000);
         assert!(matches!(res, NextKeyOutcome::Applied { ref applied, emit_ev_key: false } if applied.ran && !applied.eaten));
         assert!(p.sent_keys.is_empty());
         assert!(p.inserted_ascii.is_empty());
@@ -5926,7 +5964,7 @@ mod tests {
         // Case A: reap_pending_key fails (5s timeout or broken pipe).
         let mut p1 = MockTipPort::new(PendingKeyMeta { vk: 0x41, mods: 0, composing_before: true, t_start_us: 100 });
         p1.reap_result = ReapResult::Failed { timed_out_5s: true };
-        let res1 = process_next_key_during_pending(&mut p1, 0x42, Mods::default(), false, 200);
+        let res1 = process_next_key_during_pending(&mut p1, 0x42, Mods::default(), false, false, 200);
         assert!(matches!(res1, NextKeyOutcome::Aborted { eaten: true }));
         assert!(p1.sent_keys.is_empty(), "K+1 must NOT be sent when Out(N) fails");
         assert_eq!(p1.end_stale_calls, 1);
@@ -5936,7 +5974,7 @@ mod tests {
         let mut p2 = MockTipPort::new(PendingKeyMeta { vk: 0x41, mods: 0, composing_before: true, t_start_us: 100 });
         p2.reap_result = ReapResult::Out(out_with("他", "", -1, 0, vec![]));
         p2.doc_apply_err = Some(0x8000_4005);
-        let res2 = process_next_key_during_pending(&mut p2, 0x42, Mods::default(), false, 200);
+        let res2 = process_next_key_during_pending(&mut p2, 0x42, Mods::default(), false, false, 200);
         assert!(matches!(res2, NextKeyOutcome::Aborted { eaten: true }));
         assert!(p2.sent_keys.is_empty(), "K+1 must NOT be sent when Out(N) doc::apply fails");
         assert_eq!(p2.end_apply_err_calls, 1);
@@ -5950,7 +5988,7 @@ mod tests {
         port.reap_result = ReapResult::Out(out_with("他", "", 0, 1, vec!["他", "她"]));
         port.send_reply = Reply::Pending;
 
-        let res = process_next_key_during_pending(&mut port, 0x32, Mods::default(), false, 2_000);
+        let res = process_next_key_during_pending(&mut port, 0x32, Mods::default(), false, false, 2_000);
         match res {
             NextKeyOutcome::EnteredPendingWithUi(applied_n) => {
                 assert!(applied_n.page_keys_open && applied_n.sel_open);
@@ -6523,7 +6561,7 @@ mod tests {
                 reply.handled = false;
             }
             port.send_reply = Reply::Out(reply);
-            let _ = process_next_key_during_pending(&mut port, vk, mods, false, 2_000);
+            let _ = process_next_key_during_pending(&mut port, vk, mods, false, false, 2_000);
             let sent: Vec<(u32, u32, u32)> = port.sent_keys.iter().map(|(k, ..)| (k.kind, k.ch, k.modifiers)).collect();
             (sent, port.inserted_ascii.clone())
         };
@@ -6547,7 +6585,7 @@ mod tests {
         let mut reply_k1 = out_with("ㄇ", "", -1, 0, vec![]);
         reply_k1.handled = false;
         port.send_reply = Reply::Out(reply_k1);
-        let _ = process_next_key_during_pending(&mut port, 0x41, Mods { caps: true, ..plain }, false, 2_000);
+        let _ = process_next_key_during_pending(&mut port, 0x41, Mods { caps: true, ..plain }, false, false, 2_000);
         assert_eq!(port.sent_keys.len(), 1);
         assert_ne!(port.sent_keys[0].0.modifiers & keys::MOD_CAPS, 0);
     }
@@ -6564,7 +6602,7 @@ mod tests {
         port.reap_result = ReapResult::Out(out_with("ㄋ", "", -1, 0, vec![]));
         port.send_reply = Reply::Out(out_with("呢", "", -1, 0, vec![]));
 
-        let res = process_next_key_during_pending(&mut port, 0x20, Mods::default(), false, 1_800_000);
+        let res = process_next_key_during_pending(&mut port, 0x20, Mods::default(), false, false, 1_800_000);
         assert!(matches!(res, NextKeyOutcome::Applied { ref applied, emit_ev_key: true } if applied.eaten));
         assert_eq!(port.sent_keys.len(), 1);
         assert_eq!(port.sent_keys[0].0.kind, 2, "Space mapped to KIND_SPACE (2)");
@@ -6582,7 +6620,7 @@ mod tests {
         });
         port2.reap_result = ReapResult::Out(out_with("ㄋ", "", -1, 0, vec![]));
         port2.send_reply = Reply::Out(out_with("", "", -1, 0, vec![]));
-        let res2 = process_next_key_during_pending(&mut port2, 0x08, Mods::default(), false, 1_800_000);
+        let res2 = process_next_key_during_pending(&mut port2, 0x08, Mods::default(), false, false, 1_800_000);
         assert!(matches!(res2, NextKeyOutcome::Applied { ref applied, emit_ev_key: true } if applied.eaten));
         assert_eq!(port2.sent_keys[0].0.kind, 4, "Backspace mapped to KIND_BACKSPACE (4)");
         assert!(port2.sent_keys[0].1);
@@ -6622,7 +6660,7 @@ mod tests {
         port2.reap_result = ReapResult::Out(unhandled_empty);
         port2.send_reply = Reply::Out(out_with("ㄊ", "", -1, 0, vec![]));
 
-        let res2 = process_next_key_during_pending(&mut port2, 0x57, Mods::default(), false, 1_500_000);
+        let res2 = process_next_key_during_pending(&mut port2, 0x57, Mods::default(), false, false, 1_500_000);
         assert!(matches!(res2, NextKeyOutcome::Applied { emit_ev_key: true, .. }));
         assert_eq!(port2.inserted_ascii, vec!['A']);
         assert_eq!(port2.read_left_calls, 1);

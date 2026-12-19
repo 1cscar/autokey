@@ -308,7 +308,7 @@ cmp -s "$R/LICENSES/Sparkle-MIT.txt" "$ROOT/LICENSES/Sparkle-MIT.txt" || fail "R
 grep -q 'EXTERNAL LICENSES' "$R/LICENSES/Sparkle-MIT.txt" || fail "Sparkle-MIT.txt lacks the third-party notices"
 # The Ministry of Education's notices of use for the two dictionaries (docs/spec/decoder.md §8.7): the bundled copies are the committed ones, whole.
 # The English table's source notices (docs/spec/english-mixed.md §16.5), whole.
-for f in ESDB-Copyright.txt Linguist-MIT.txt Homebrew-BSD-2-Clause.txt GoogleBooksNgram-CC-BY-3.0.txt; do
+for f in ESDB-Copyright.txt Linguist-MIT.txt Homebrew-BSD-2-Clause.txt GoogleBooksNgram-CC-BY-3.0.txt SymSpell-MIT.txt; do
   cmp -s "$R/LICENSES/$f" "$ROOT/LICENSES/$f" || fail "Resources/LICENSES/$f differs from LICENSES/$f"
 done
 for f in MOE-dict-revised-terms.txt MOE-dict-concised-terms.txt; do

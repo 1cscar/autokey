@@ -1,0 +1,16 @@
+# english-case.txt | CC0 | written for this project: words English always writes with a capital, for the English candidates (docs/spec/mobile-scheme.md §11).
+# A word that is also an ordinary one in lower case (march, may, polish, turkey, china as tableware) is listed only when the capital is far more common.
+I I'm I'll I've I'd
+Monday Tuesday Wednesday Thursday Friday Saturday Sunday
+January February April June July August September October November December
+Christmas Easter Halloween Thanksgiving
+English Chinese Japanese Korean French German Spanish Italian Portuguese Russian Dutch Swedish Norwegian Danish Finnish Greek Latin Arabic Hebrew Hindi
+Thai Vietnamese Indonesian Malay Turkish Ukrainian Czech Hungarian Romanian Persian Mandarin Cantonese Taiwanese
+American British Canadian Australian Mexican Brazilian Indian Irish Scottish Welsh European Asian African Egyptian Swiss Austrian Belgian
+Taiwan China Japan Korea Singapore Malaysia Thailand Vietnam Indonesia Philippines India Pakistan Australia Canada Mexico Brazil Argentina Chile Peru
+Colombia Cuba England Britain Scotland Wales Ireland France Germany Spain Italy Portugal Russia Netherlands Belgium Switzerland Austria Sweden Norway
+Denmark Finland Iceland Poland Ukraine Greece Israel Egypt Iran Iraq Kenya Nigeria Morocco Ethiopia America Europe Asia Africa
+Taipei Kaohsiung Taichung Tainan Hsinchu Tokyo Osaka Kyoto Seoul Beijing Shanghai London Paris Berlin Madrid Rome Vienna Amsterdam Moscow Sydney
+Melbourne Toronto Vancouver Chicago Boston Seattle Houston Dallas Philadelphia Atlanta Miami California Texas Florida Washington Manhattan Brooklyn
+Google Microsoft Facebook Amazon YouTube Twitter Instagram Netflix Wikipedia iPhone iPad Android Windows Linux Bluetooth Internet
+Christian Catholic Jewish Muslim Islam Buddhist Bible

@@ -20,6 +20,7 @@ pub use auto_english::AutoEvent;
 use crate::english_auto::{AutoTable, Params as AutoParams};
 mod digit_layer;
 mod pinyin_mode;
+mod english_typing;
 mod mobile_scheme;
 pub use mobile_scheme::MobileState;
 mod space_behavior;
@@ -981,6 +982,8 @@ pub const MOD_CONTROL: u32 = 2;
 pub const MOD_OPTION: u32 = 4;
 pub const MOD_COMMAND: u32 = 8;
 pub const MOD_CAPSLOCK: u32 = 16;
+/// The shell is in English mode with the English candidates on: a letter opens an English word (docs/spec/mobile-scheme.md §11).
+pub const MOD_ENGLISH: u32 = 32;
 /// Most units (syllables, punctuation, English / digit tokens, space units) a composition holds; the one that makes this many sends
 /// everything (docs/spec/keys-and-composition.md §8.2). 128 since docs/spec/keys-and-composition.md §5: past the small model's window (`TinyLm::ctx`), the head of a
 /// long free stretch is frozen (`cap_refreeze`) so the rerank still sees a stretch that fits.
@@ -2113,6 +2116,9 @@ pub struct Engine {
     key_scheme: u8,
     /// Key scheme 3 (docs/spec/mobile-scheme.md): the row is expanded (S3).
     mob_expanded: bool,
+    /// docs/spec/mobile-scheme.md §11: the English word being typed, and the word the left text ends with.
+    eng: english_typing::EnglishTyping,
+    word_left: String,
     /// Key scheme 3: the tone each unfinished unit (`pend_prev`, then `pend`) was closed with though it is no whole syllable.
     mob_tones: Vec<Option<char>>,
     mob_spans: crate::abbr_lattice::SpanCache,
@@ -3554,6 +3560,8 @@ impl Engine {
             space_english: false,
             key_scheme: 0,
             mob_expanded: false,
+            eng: Default::default(),
+            word_left: String::new(),
             mob_tones: Vec::new(),
             mob_spans: Default::default(),
             user_words: Vec::new(),
@@ -3913,7 +3921,7 @@ impl Engine {
         let cands_ok = self.punct_popup.is_none()
             && match self.layout {
                 Layout::Flypy => self.flypy.en_run.is_empty() && self.cands.as_ref().is_none_or(|c| c.sel == 0 && c.first == 0 && !c.expanded),
-                Layout::Pinyin => self.pinyin.sel == 0 && self.pinyin.has_cands(),
+                Layout::Pinyin => self.pinyin.sel == 0 && !self.pinyin.entered && self.pinyin.has_cands(),
                 _ => self.cands.is_none(),
             };
         if r.generation != self.generation || !cands_ok || self.pred_sel.is_some() {
@@ -4060,6 +4068,7 @@ impl Engine {
         }
         let k = context_key(text);
         self.left = if k == crate::learn::SENTINEL { String::new() } else { k };
+        self.word_left = english_typing::word_before(text);
         (self.left_full, self.left_cut) = match self.tinylm.as_ref().and_then(|m| m.left_len()) {
             Some(l) => (last_chars(text, l), text.chars().nth(l).is_some()),
             None => (english_tail(text).map_or_else(String::new, |(_, kept)| kept), false),
@@ -4080,6 +4089,7 @@ impl Engine {
     /// together (`clear_all`, the rule 22 pass-throughs, a key on an empty composition without a fresh left text); `set_tinylm` clears only `left_full`.
     fn clear_left(&mut self) {
         self.left.clear();
+        self.word_left.clear();
         self.left_full.clear();
         // docs/spec/privacy.md §5.2: the prediction row's kept prefix (`TinyLm::forget_pred_prefix`) goes with the left text.
         if let Some(m) = &self.tinylm {
@@ -4146,6 +4156,7 @@ impl Engine {
             && self.flypy.is_empty()
             && self.pinyin.is_empty()
             && self.punct_popup.is_none()
+            && self.eng.is_empty()
     }
 
     /// Test hook: how many characters `left_full` holds (docs/spec/semantic-rerank.md §10; the text itself is never handed out).
@@ -4830,6 +4841,9 @@ impl Engine {
             self.punct_popup = None;
         }
         self.key_scheme = scheme as u8;
+        if scheme == 3 {
+            self.warm_english(); // the word table is parsed now, not at the first English key
+        }
         if crosses_mobile {
             // The rows differ (docs/spec/mobile-scheme.md §3), and an open window belongs to the other rules.
             self.mob_expanded = false;
@@ -4909,6 +4923,9 @@ impl Engine {
     pub fn page(&mut self, delta: i32) -> Result<Option<Output>, EngineError> {
         if delta != -1 && delta != 1 {
             return Ok(None);
+        }
+        if !self.eng.is_empty() {
+            return Ok(Some(self.english_page(delta)));
         }
         match &mut self.punct_popup {
             Some(PunctPopup::Leader { .. }) => return Ok(Some(self.view(false, String::new()))),
@@ -5249,6 +5266,11 @@ impl Engine {
     /// state. Returns the snapshot (`commit` is what a unit that reaches `MAX_SYLLABLES` sent).
     pub fn set_ascii(&mut self, on: bool) -> Result<Output, EngineError> {
         self.setting_changed();
+        // An English word is open whatever this state is (the shell does not set it for one): the switch sends the word.
+        if !self.eng.is_empty() {
+            self.ascii = on;
+            return Ok(self.english_settle(true));
+        }
         if self.ascii == on {
             return self.handled();
         }
@@ -6671,6 +6693,9 @@ impl Engine {
     /// docs/spec/c-abi.md §1, reset: Commit returns the composition as shown, unfinished symbols included, like Enter (
     /// docs/spec/keys-and-composition.md §7.1; no learning here); CommitFinished drops the unfinished syllable first; all clear everything.
     pub fn reset(&mut self, mode: ResetMode) -> Output {
+        if !self.eng.is_empty() {
+            return self.english_settle(mode != ResetMode::Discard);
+        }
         if self.layout == Layout::Flypy {
             return self.reset_flypy(mode);
         }
@@ -7493,6 +7518,7 @@ impl Engine {
     fn clear_all(&mut self) {
         self.invalidate();
         self.mob_expanded = false;
+        self.eng = Default::default();
         self.clear_left();
         self.syls.clear();
         self.cursor = 0;
@@ -7763,6 +7789,9 @@ impl Engine {
     }
 
     fn view(&self, handled: bool, commit: String) -> Output {
+        if !self.eng.is_empty() {
+            return self.english_view(handled, commit);
+        }
         if self.layout == Layout::Pinyin {
             return self.pinyin_view(handled, commit);
         }
@@ -8289,7 +8318,11 @@ impl Engine {
         }
     }
 
-    fn dispatch(&mut self, k: Key) -> Result<Output, EngineError> {
+    fn dispatch(&mut self, mut k: Key) -> Result<Output, EngineError> {
+        if !self.eng.is_empty() || (k.modifiers & MOD_ENGLISH != 0 && self.composition_empty()) {
+            return Ok(self.english_key(k));
+        }
+        k.modifiers &= !MOD_ENGLISH;
         self.depth += 1;
         let r = match self.layout {
             Layout::Flypy => self.dispatch_flypy(k),
@@ -11806,6 +11839,9 @@ impl Engine {
     /// the window closed, the V3 prediction row's (entered or not). `Ok(None)` when there is neither or `index` is
     /// outside that output (state unchanged).
     pub fn pick(&mut self, index: usize) -> Result<Option<Output>, EngineError> {
+        if !self.eng.is_empty() {
+            return Ok(self.english_pick(index));
+        }
         match &self.punct_popup {
             Some(PunctPopup::Leader { .. }) => return Ok(None),
             Some(PunctPopup::Window { cands, .. }) => {

@@ -8,6 +8,8 @@
 
 > 來源致謝：拼音前端與模式解碼設計改作自 Alston Hsiao 的 [alstonhsiao/BopoMola-pinyin](https://github.com/alstonhsiao/BopoMola-pinyin)（Apache-2.0），並整合進善解統一鍵盤排列（`Layout::Pinyin = 3`）、非同步 TinyLM 重排與 macOS／Windows 雙平台按鍵規則。
 
+按鍵習慣 3（手機式）的按鍵見 `docs/spec/mobile-scheme.md` §10；以下的按鍵表是習慣 0 與 1。
+
 ## 1. 啟用方式
 
 - 透過既有 C ABI 的 `layout = 3` 建立引擎（`shanjie_engine_new`、`shanjie_engine_new_packs`、`shanjie_engine_new_shared`：`0` 標準注音、`1` 倚天注音、`2` 雙拼（預設微軟雙拼）、`3` 漢語拼音；`>= 4` 回 `SHANJIE_ERR_INVALID` = 2）。不另開 `set_pinyin` 介面。

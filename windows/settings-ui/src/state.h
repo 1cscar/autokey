@@ -48,6 +48,7 @@ struct SettingsData {
     uint8_t shift_side = 0;
     bool cjk_spacing = false;
     bool simplified_output = false;
+    bool english_candidates = true;
     bool demote_sensitive = true;
     bool rerank = true;
     uint8_t rerank_level = 1;
@@ -218,6 +219,7 @@ inline AppState LoadInitialState() {
         if (auto* p = s->Get("shift_side")) dst.shift_side = static_cast<uint8_t>(std::min<uint32_t>(p->AsUInt32(0), 2));
         if (auto* p = s->Get("cjk_spacing")) dst.cjk_spacing = p->AsBool(false);
         if (auto* p = s->Get("simplified_output")) dst.simplified_output = p->AsBool(false);
+        if (auto* p = s->Get("english_candidates")) dst.english_candidates = p->AsBool(true);
         if (auto* p = s->Get("demote_sensitive")) dst.demote_sensitive = p->AsBool(true);
         if (auto* p = s->Get("rerank")) dst.rerank = p->AsBool(true);
         if (auto* p = s->Get("rerank_level")) dst.rerank_level = static_cast<uint8_t>(std::min<uint32_t>(p->AsUInt32(1), 2));

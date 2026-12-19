@@ -23,6 +23,7 @@ pub mod digits;
 pub mod engine;
 pub mod english_auto;
 pub mod english_next;
+mod english_words;
 pub mod eval;
 pub mod ffi;
 pub mod flypy;

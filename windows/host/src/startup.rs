@@ -141,6 +141,7 @@ pub fn menu_action_precondition_ok(
         | MenuAction::TogglePrediction
         | MenuAction::OpenSettings
         | MenuAction::OpenClearLearning => true,
+        MenuAction::ToggleEnglishCandidates => cfg.key_scheme == 3,
         MenuAction::ToggleAbbreviation => cfg.prediction && !matches!(cfg.layout, 2 | 3),
         MenuAction::ToggleEnglish => matches!(cfg.layout, 0 | 2),
         MenuAction::ToggleRerank => cfg.demote_sensitive && cfg.rerank_levels_mask != 0,
@@ -202,10 +203,11 @@ pub const fn host_settings_launch_fallback_flags(last_err: u32) -> Option<u32> {
     }
 }
 
-/// Allowed modifier bits from a TSF client (WIN-W4 §1.2, F2): `MOD_SHIFT (1) | MOD_CONTROL (2) | MOD_CAPS (16)`.
+/// Allowed modifier bits from a TSF client (WIN-W4 §1.2, F2): `MOD_SHIFT (1) | MOD_CONTROL (2) | MOD_CAPS (16) | MOD_ENGLISH (32)`
+/// (the last only opens an English word, which reads and writes no learning).
 /// Strips `MOD_OPTION (4)`, `MOD_COMMAND (8)` and all unknown bits so no client can forge `MOD_COMMAND+Backspace`
 /// to bypass `set_learning(0)` and call `forget_entry()`.
-pub const ALLOWED_MODIFIERS: u32 = (1 << 0) | (1 << 1) | (1 << 4);
+pub const ALLOWED_MODIFIERS: u32 = (1 << 0) | (1 << 1) | (1 << 4) | (1 << 5);
 
 pub fn sanitize_modifiers(modifiers: u32) -> u32 {
     modifiers & ALLOWED_MODIFIERS
@@ -314,10 +316,11 @@ mod tests {
         const MOD_OPTION: u32 = 1 << 2;
         const MOD_COMMAND: u32 = 1 << 3;
         const MOD_CAPS: u32 = 1 << 4;
+        const MOD_ENGLISH: u32 = 1 << 5;
         assert_eq!(sanitize_modifiers(MOD_SHIFT | MOD_CONTROL | MOD_CAPS), MOD_SHIFT | MOD_CONTROL | MOD_CAPS);
         assert_eq!(sanitize_modifiers(MOD_COMMAND), 0, "MOD_COMMAND must be stripped");
         assert_eq!(sanitize_modifiers(MOD_OPTION), 0, "MOD_OPTION must be stripped");
-        assert_eq!(sanitize_modifiers(u32::MAX), MOD_SHIFT | MOD_CONTROL | MOD_CAPS, "only allowlisted bits survive");
+        assert_eq!(sanitize_modifiers(u32::MAX), MOD_SHIFT | MOD_CONTROL | MOD_CAPS | MOD_ENGLISH, "only allowlisted bits survive");
     }
 
     #[test]
@@ -406,6 +409,9 @@ mod tests {
         cfg.rerank_levels_mask = 0b111;
         cfg.profile_mode = 0;
         cfg.update_avail = (2, 0, 0);
+
+        assert!(!menu_action_precondition_ok(MenuAction::ToggleEnglishCandidates, &cfg, true, true, false, (1, 0, 0)), "key scheme 3 only");
+        cfg.key_scheme = 3;
 
         // Baseline: all enabled.
         for a in 0..=MenuAction::MAX {

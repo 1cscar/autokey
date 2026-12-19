@@ -48,6 +48,7 @@ pub const VAL_SHIFT_TOGGLE: &str = "ShiftToggle";
 pub const VAL_SHIFT_SIDE: &str = "ShiftSide";
 pub const VAL_CJK_SPACING: &str = "CjkSpacing";
 pub const VAL_SIMPLIFIED_OUTPUT: &str = "SimplifiedOutput";
+pub const VAL_ENGLISH_CANDIDATES: &str = "EnglishCandidates";
 pub const VAL_DEMOTE_SENSITIVE: &str = "DemoteSensitive";
 pub const VAL_RERANK: &str = "Rerank";
 pub const VAL_RERANK_LEVEL: &str = "RerankLevel";
@@ -195,6 +196,8 @@ pub struct Settings {
     pub shift_side: u8,
     pub cjk_spacing: bool,
     pub simplified_output: bool,
+    /// Letters typed in English mode open a word with candidates (key scheme 3, docs/spec/mobile-scheme.md §11).
+    pub english_candidates: bool,
     pub demote_sensitive: bool,
     pub rerank: bool,
     /// 0 conservative / 1 standard / 2 aggressive (default 1).
@@ -258,6 +261,7 @@ impl Default for Settings {
             shift_side: 0,
             cjk_spacing: false,
             simplified_output: false,
+            english_candidates: false,
             demote_sensitive: true,
             rerank: true,
             rerank_level: 1,
@@ -390,7 +394,7 @@ impl Settings {
     pub fn product() -> Self {
         let def = Self::default();
         if cfg!(windows) {
-            Self { key_scheme: 3, abbreviation: true, candidate_vertical: false, asset_mode: ASSET_MODE_MAX, ..def }
+            Self { key_scheme: 3, abbreviation: true, candidate_vertical: false, asset_mode: ASSET_MODE_MAX, english_candidates: true, ..def }
         } else {
             def
         }
@@ -443,6 +447,7 @@ impl Settings {
             shift_side: clamp_enum(get(VAL_SHIFT_SIDE), 2, def.shift_side),
             cjk_spacing: clamp_bool(get(VAL_CJK_SPACING), def.cjk_spacing),
             simplified_output: clamp_bool(get(VAL_SIMPLIFIED_OUTPUT), def.simplified_output),
+            english_candidates: clamp_bool(get(VAL_ENGLISH_CANDIDATES), def.english_candidates),
             demote_sensitive: clamp_bool(get(VAL_DEMOTE_SENSITIVE), def.demote_sensitive),
             rerank: clamp_bool(get(VAL_RERANK), def.rerank),
             rerank_level: clamp_enum(get(VAL_RERANK_LEVEL), 2, def.rerank_level),
@@ -536,6 +541,7 @@ impl Settings {
             ctrl_punct: self.ctrl_punct,
             space_behavior: self.space_behavior.min(SPACE_BEHAVIOR_MAX),
             simplified_output: self.simplified_output,
+            english_candidates: self.english_candidates,
         }
     }
 

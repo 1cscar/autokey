@@ -545,12 +545,12 @@ fn may_eat_matches_the_core_under_key_scheme_3() {
     use crate::keys::{map_key, may_eat, may_eat_either, Mods};
     use shanjie_win_proto::settings::{Settings, HALF_PUNCT_ALL_MASK};
     let vks = all_vks();
-    for layout in [0u8, 1] {
+    for layout in [0u8, 1, 3] {
         for (english, abbreviation, half, ctrl_punct) in [(true, true, false, false), (true, false, true, true), (false, true, true, false)] {
             let s = Settings { key_scheme: 3, layout, english, abbreviation, half_punct: half, half_punct_mask: HALF_PUNCT_ALL_MASK, ctrl_punct, candidate_vertical: false, ..Settings::default() };
             let core = Direct::with_settings(&s);
             let cfg = s.to_client_config(1, 0, shanjie_win_proto::LEARNING_STATUS_UNAVAILABLE);
-            let (tab, sym) = (13, if layout == 1 { 'm' } else { 'a' });
+            let (tab, sym) = (13, if layout != 0 { 'm' } else { 'a' });
             for (name, after) in [("S0", &[][..]), ("S1", &[chr(sym)][..]), ("S2", &[chr(sym), kind(tab)][..]), ("S3", &[chr(sym), kind(DOWN)][..])] {
                 for &vk in &vks {
                     for bits in 0..8u32 {

@@ -54,7 +54,7 @@ pub fn token_allows_left_context(elevated: bool, integrity: u32, is_app_containe
 
 /// Only keys that may start a composition read left context: `KIND_CHAR` with no modifier or Shift alone (contract §1.2).
 pub fn should_read_for_key(k: Key) -> bool {
-    k.kind == keys::KIND_CHAR && (k.modifiers == 0 || k.modifiers == keys::MOD_SHIFT)
+    k.kind == keys::KIND_CHAR && k.modifiers & !(keys::MOD_SHIFT | keys::MOD_ENGLISH) == 0
 }
 
 /// Han character predicate matching `core/src/learn.rs::is_han` verbatim.

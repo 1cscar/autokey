@@ -2,7 +2,7 @@
 
 ## 0. 免註冊測試（不裝、不改系統）
 
-`tools/tsf-harness` 開一個測試視窗，直接載入 DLL，用真正的 RichEdit、TSF 編輯權限與常駐程序跑 20 項檢查，並量整鍵延遲。它不寫登錄檔，也不影響其他 App；只會在 `%LOCALAPPDATA%\jianpin-dev` 留下測試的選字記憶。
+`tools/tsf-harness` 開一個測試視窗，直接載入 DLL，用真正的 RichEdit、TSF 編輯權限與常駐程序跑 27 項檢查；加 `--pinyin` 改跑漢語拼音的 5 項（先把 `HKCU\Software\jianpin-dev` 的 `Layout` 設為 3，跑完刪除），並量整鍵延遲。它不寫登錄檔，也不影響其他 App；只會在 `%LOCALAPPDATA%\jianpin-dev` 留下測試的選字記憶。
 
 1. 建開發版：`cargo build --release -p shanjie-tip -p shanjie-host`。
 2. 把 `shanjie_tip.dll`、`shanjie-host.exe` 與 `data` 的 `lexicon`、`packs`、`lm`、`opencc`、`models.tsv` 放到 repo 外的同一個資料夾。
@@ -45,6 +45,27 @@
 | A28 | 一個 32 位元 App | 行為相同 |
 | A29 | 打字中結束 `shanjie-host.exe` | App 不當掉，之後可恢復輸入 |
 | A30 | 100%、150%、200% 縮放，跨螢幕 | 字清楚，位置正確 |
+
+### 漢語拼音（設定 → 鍵盤排列 → 漢語拼音）
+
+| 編號 | 操作 | 預期 |
+|---|---|---|
+| P01 | `mingtian` 空白 | 送出「明天」 |
+| P02 | `mt` `Tab` 空白 | 送出第二個候選 |
+| P03 | `nihao` `,` | 送出「你好，」 |
+| P04 | `nihao` `Enter` | 送出 nihao |
+
+### 英文（單按 `Shift` 切到英文）
+
+| 編號 | 操作 | 預期 |
+|---|---|---|
+| E01 | `tomor` 空白 | 送出 `tomor` 與一個空格，沒有被改字 |
+| E02 | `tomor` `Tab` 空白 | 送出 `tomorrow` 與一個空格 |
+| E03 | `tomor` `Tab` `2` `.` | 送出 `tomorrow.` |
+| E04 | `teh` | 候選有 `the` |
+| E05 | 單字打到一半按 `Enter` | 單字送出並換行；舊式 App 可能要再按一次 |
+| E06 | 密碼欄、終端機 | 沒有候選窗，直接輸入 |
+| E07 | 工作列選單關閉「英文候選字」 | 英文直接輸入 |
 
 ## 4. App
 

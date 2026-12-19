@@ -137,6 +137,7 @@
       <Component Id="CLicLinguist" Directory="LicensesDir" Guid="*"><File Id="FLicLinguist" Source="$(var.Repo)\LICENSES\Linguist-MIT.txt" KeyPath="yes" /></Component>
       <Component Id="CLicHomebrew" Directory="LicensesDir" Guid="*"><File Id="FLicHomebrew" Source="$(var.Repo)\LICENSES\Homebrew-BSD-2-Clause.txt" KeyPath="yes" /></Component>
       <Component Id="CLicNgram" Directory="LicensesDir" Guid="*"><File Id="FLicNgram" Source="$(var.Repo)\LICENSES\GoogleBooksNgram-CC-BY-3.0.txt" KeyPath="yes" /></Component>
+      <Component Id="CLicSymSpell" Directory="LicensesDir" Guid="*"><File Id="FLicSymSpell" Source="$(var.Repo)\LICENSES\SymSpell-MIT.txt" KeyPath="yes" /></Component>
       <Component Id="CLicMoeRevised" Directory="LicensesDir" Guid="*"><File Id="FLicMoeRevised" Source="$(var.Repo)\LICENSES\MOE-dict-revised-terms.txt" KeyPath="yes" /></Component>
       <Component Id="CLicMoeConcised" Directory="LicensesDir" Guid="*"><File Id="FLicMoeConcised" Source="$(var.Repo)\LICENSES\MOE-dict-concised-terms.txt" KeyPath="yes" /></Component>
       <Component Id="CLicColloquial" Directory="LicensesDir" Guid="*"><File Id="FLicColloquial" Source="$(var.Repo)\data\lm\colloquial-attribution.tsv" KeyPath="yes" /></Component>

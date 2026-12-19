@@ -1,6 +1,6 @@
 //! The user's own words of key scheme 3 (docs/spec/mobile-scheme.md §9): `%LOCALAPPDATA%\<IDS.timing_dir>\user-words.tsv`, read when a composition
 //! starts and the file is not the one read last. Its text is never logged.
-use shanjie_core::ffi::{self as core_ffi, ShanjieEngine, ShanjieKey, ShanjieOutput, ShanjiePredJob, ShanjieRerankJob, ShanjieShared};
+use shanjie_core::ffi::{self as core_ffi, ShanjieEngine};
 use shanjie_win_proto::ids::IDS;
 use std::ffi::CString;
 use std::path::Path;

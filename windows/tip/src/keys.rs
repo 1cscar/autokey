@@ -8,6 +8,8 @@ pub const KIND_KEYPAD: u32 = 16;
 pub const MOD_SHIFT: u32 = 1;
 pub const MOD_CONTROL: u32 = 2;
 pub const MOD_CAPS: u32 = 16;
+/// `MOD_ENGLISH` of core/include/shanjie.h.
+pub const MOD_ENGLISH: u32 = 32;
 
 /// The `ShanjieKey` the host gets (docs/spec/windows-tip.md §5.3).
 pub use shanjie_win_proto::Key;
@@ -280,7 +282,24 @@ const fn max_eat_cfg(key_scheme: u8) -> ClientConfig {
         ctrl_punct: true,
         space_behavior: 0,
         simplified_output: false,
+        english_candidates: false,
     }
+}
+
+/// English candidates (docs/spec/mobile-scheme.md §11): a key that may open a word, with or without Shift and Caps Lock.
+pub const fn is_english_letter(vk: u32, m: Mods) -> bool {
+    vk >= 0x41 && vk <= 0x5A && !m.ctrl && !m.alt && !m.win
+}
+
+/// Caps Lock turned into what it does to this key: the case of a letter, nothing on the rest.
+pub const fn english_mods(vk: u32, m: Mods) -> Mods {
+    Mods { caps: false, shift: if is_english_letter(vk, m) { m.shift != m.caps } else { m.shift }, ..m }
+}
+
+/// Marks a letter typed in English mode, so that the core opens an English word with it.
+pub fn english_key(k: Key) -> Key {
+    let letter = k.kind == KIND_CHAR && char::from_u32(k.ch).is_some_and(|c| c.is_ascii_lowercase()) && k.modifiers & !MOD_SHIFT == 0;
+    if letter { Key { modifiers: k.modifiers | MOD_ENGLISH, ..k } } else { k }
 }
 
 /// Key scheme 3 (docs/spec/mobile-scheme.md §4): whether this key-down is a repeat of the Space that confirmed a composition (`held`). It is
@@ -1191,6 +1210,19 @@ mod tests {
             let routed = route_caps(vk, m, Some(0), false, true);
             assert!(!may_eat(&c0, false, false, key(vk, routed)), "vk {vk:#x}");
         }
+    }
+
+    #[test]
+    fn caps_lock_is_the_case_of_an_english_letter() {
+        for (shift, caps, upper) in [(false, false, false), (true, false, true), (false, true, true), (true, true, false)] {
+            let m = english_mods(0x41, Mods { shift, caps, ..plain() });
+            let k = english_key(key(0x41, m));
+            assert!(k.ch == 'a' as u32 && k.modifiers == MOD_ENGLISH | if upper { MOD_SHIFT } else { 0 });
+        }
+        // Marks keep their Shift and carry no bit; Ctrl opens nothing.
+        let k = english_key(key(0x31, english_mods(0x31, Mods { shift: true, caps: true, ..plain() })));
+        assert!(k.ch == '1' as u32 && k.modifiers == MOD_SHIFT);
+        assert!(!is_english_letter(0x41, Mods { ctrl: true, ..plain() }) && !is_english_letter(0x31, plain()));
     }
 
     #[test]

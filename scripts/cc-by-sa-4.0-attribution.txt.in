@@ -160,6 +160,7 @@ names of GitHub Linguist (Linguist-MIT.txt), the formula names of Homebrew (Home
 notice below), and strings of Wikidata (CC0). The words of the ESDB list were ordered by the Google Books Ngram English 1-gram data (version 20120701,
 Copyright Google Inc., Creative Commons Attribution 3.0, https://creativecommons.org/licenses/by/3.0/ ; Michel et al., Science 331(6014), 2011); no
 count of it is in the table. Details: GoogleBooksNgram-CC-BY-3.0.txt.
+The English candidates use word and word pair counts of the same data, taken from SymSpell (SymSpell-MIT.txt) and compiled into the program.
 
 The program itself is Apache-2.0 (LICENSE); mcbpmf-data.txt is MIT
 (McBopomofo-MIT.txt). Details: data.md.

@@ -339,6 +339,7 @@ const DEFAULT_CLIENT_CONFIG: ClientConfig = ClientConfig {
     ctrl_punct: false,
     space_behavior: 0,
     simplified_output: false,
+    english_candidates: false,
 };
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared {
@@ -384,6 +385,8 @@ const KIND_SPACE: u32 = 2;
 const KIND_ENTER: u32 = 3;
 /// `ShanjieKey.modifiers` bit for Shift (shanjie.h).
 const MOD_SHIFT: u32 = 1;
+/// `ShanjieKey.modifiers` bit of a letter typed in English mode with the candidates on (shanjie.h).
+const MOD_ENGLISH: u32 = 32;
 /// The model is loaded (the pipe exists before it is: until then every `Hello` and `Key` gets `NotReady`).
 static READY: AtomicBool = AtomicBool::new(false);
 /// Lock-free copy of the active `key_scheme` (0 or 1).
@@ -2535,7 +2538,8 @@ fn key_inner(me: Owner, k: Key, policy: ClientPolicy, left_context: &[u16], auth
         let mut applied = false;
         #[cfg(test)]
         let mut applied_len = 0usize;
-        let trim_spaces = !matches!(g.live_layout, 2 | 3) && g.settings.as_ref().is_some_and(|s| s.space_behavior == 1);
+        // The space in front of an English word ends the word before it.
+        let trim_spaces = k.modifiers & MOD_ENGLISH == 0 && !matches!(g.live_layout, 2 | 3) && g.settings.as_ref().is_some_and(|s| s.space_behavior == 1);
         if let Ok(utf8) = String::from_utf16(left_context) {
             let trimmed_len = if trim_spaces {
                 utf8.trim_end_matches(|c: char| {

@@ -4,7 +4,7 @@ Source: https://github.com/Nanako0129/BopoMola
 Comment: The per-file sources and attributions are in /usr/share/doc/bopomola-data/LICENSES/: CC-BY-SA-4.0-attribution.txt
  (the same attribution file as the macOS app's), data.md (every data file, its source and licence), colloquial-attribution.tsv,
  and the notices of the sources: McBopomofo-MIT.txt, name-suggestion-index-BSD-3-Clause.txt, ESDB-Copyright.txt,
- Linguist-MIT.txt, Homebrew-BSD-2-Clause.txt, GoogleBooksNgram-CC-BY-3.0.txt, MOE-dict-revised-terms.txt,
+ Linguist-MIT.txt, Homebrew-BSD-2-Clause.txt, GoogleBooksNgram-CC-BY-3.0.txt, SymSpell-MIT.txt, MOE-dict-revised-terms.txt,
  MOE-dict-concised-terms.txt, libchewing-data-CC-BY-4.0.txt and OpenCC-Apache-2.0.txt. The program licence is LICENSE (Apache-2.0).
 
 Files: *

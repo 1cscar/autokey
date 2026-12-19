@@ -94,6 +94,8 @@ license	LICENSES/ESDB-Copyright.txt
 license	LICENSES/Linguist-MIT.txt
 license	LICENSES/Homebrew-BSD-2-Clause.txt
 license	LICENSES/GoogleBooksNgram-CC-BY-3.0.txt
+# english-row.txt is compiled into the core (docs/spec/mobile-scheme.md §11).
+license	LICENSES/SymSpell-MIT.txt
 # The Ministry of Education's notices of use for its two dictionaries (CC BY-ND 3.0 TW), whole, as their section 二 requires: the dictionaries decide
 # which words get the `colloq` rows of sandhi-add.tsv and overlay-add.tsv (docs/spec/decoder.md §8.7) and readings of overlay-add.tsv and std-exempt.tsv.
 license	LICENSES/MOE-dict-revised-terms.txt

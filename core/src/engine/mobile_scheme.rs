@@ -32,6 +32,47 @@ pub enum MobileState {
     Assoc = 4,
 }
 
+/// The keys that move a selection (S2, S3), the same for Zhuyin, Pinyin and English: the new selection (`None`: back to S1) and whether the list is
+/// expanded. `None` for every other key. `len` is not 0.
+pub(super) fn phone_step(k: Key, sel: usize, len: usize, expanded: bool, vertical: bool) -> Option<(Option<usize>, bool)> {
+    let shift = k.modifiers & MOD_SHIFT != 0;
+    let to = match k.kind {
+        KeyKind::Tab if shift && sel == 0 => return Some((None, false)),
+        KeyKind::Tab if shift => sel - 1,
+        KeyKind::Tab => (sel + 1) % len,
+        KeyKind::Right => (sel + 1).min(len - 1),
+        KeyKind::Left => sel.saturating_sub(1),
+        // The vertical list (docs/spec/mobile-scheme.md §4) has no grid: the arrows go item by item.
+        KeyKind::Down if vertical => (sel + 1).min(len - 1),
+        KeyKind::Up if vertical => sel.saturating_sub(1),
+        KeyKind::Down if !expanded => return Some((Some(sel), true)),
+        KeyKind::Down if sel / PAGE_SIZE * PAGE_SIZE + PAGE_SIZE < len => (sel + PAGE_SIZE).min(len - 1),
+        KeyKind::Up if expanded && sel < PAGE_SIZE => return Some((Some(sel), false)),
+        KeyKind::Up if expanded => sel - PAGE_SIZE,
+        KeyKind::PageDown if expanded => (sel + LIST_MAX).min(len - 1),
+        KeyKind::PageUp if expanded => sel.saturating_sub(LIST_MAX),
+        KeyKind::Down | KeyKind::Up | KeyKind::PageDown | KeyKind::PageUp => sel,
+        KeyKind::Esc if expanded => return Some((Some(sel), false)),
+        KeyKind::Esc | KeyKind::Backspace => return Some((None, false)),
+        _ => return None,
+    };
+    Some((Some(to), expanded))
+}
+
+/// The part of a list an output carries: (first item, items, columns).
+pub(super) fn phone_window(len: usize, sel: Option<usize>, expanded: bool) -> (usize, usize, u32) {
+    let size = if expanded { LIST_MAX } else { PAGE_SIZE };
+    let first = sel.unwrap_or(0) / size * size;
+    (first, (len - first).min(size), if expanded && sel.is_some() { PAGE_SIZE as u32 } else { 0 })
+}
+
+/// The wheel and the page buttons: the first item of the page on or back, the last page followed by the first.
+pub(super) fn phone_page(sel: usize, len: usize, expanded: bool, delta: i32) -> usize {
+    let size = if expanded { LIST_MAX } else { PAGE_SIZE };
+    let pages = len.div_ceil(size);
+    (sel / size + if delta > 0 { 1 } else { pages - 1 }) % pages * size
+}
+
 impl Engine {
     pub(super) fn mobile_on(&self) -> bool {
         self.key_scheme == 3 && matches!(self.layout, Layout::Standard | Layout::Eten)
@@ -40,6 +81,10 @@ impl Engine {
     pub fn mobile_state(&self) -> MobileState {
         if self.composition_empty() {
             MobileState::Idle
+        } else if !self.eng.is_empty() {
+            self.eng.state()
+        } else if self.pinyin_mobile() {
+            self.pinyin_mobile_state()
         } else if self.mob_expanded {
             MobileState::Expanded
         } else if self.pred_sel.is_some() {
@@ -51,7 +96,7 @@ impl Engine {
 
     /// `mobile_state` for the C ABI; 0 under the other schemes.
     pub fn mobile_ui_state(&self) -> u32 {
-        if self.mobile_on() { self.mobile_state() as u32 } else { 0 }
+        if self.mobile_on() || self.pinyin_mobile() || !self.eng.is_empty() { self.mobile_state() as u32 } else { 0 }
     }
 
     /// The item Space would send while nothing is highlighted.
@@ -213,46 +258,21 @@ impl Engine {
     /// S2 and S3. `None`: the key leaves the selection and is handled as in S1.
     fn mobile_selecting(&mut self, k: Key, sel: usize) -> Result<Option<Output>, EngineError> {
         let (len, shift, row) = (self.pred.len(), k.modifiers & MOD_SHIFT != 0, sel / PAGE_SIZE * PAGE_SIZE);
-        let to = match k.kind {
+        match k.kind {
             KeyKind::Char | KeyKind::Keypad if !shift && ('1'..='9').contains(&k.ch) => {
                 let i = row + (k.ch as usize - '1' as usize);
                 return if i < len { self.mobile_choose(i, true).map(Some) } else { self.mobile_noop().map(Some) };
             }
-            KeyKind::Tab if shift && sel == 0 => None,
-            KeyKind::Tab if shift => Some(sel - 1),
-            KeyKind::Tab => Some((sel + 1) % len),
-            KeyKind::Right => Some((sel + 1).min(len - 1)),
-            KeyKind::Left => Some(sel.saturating_sub(1)),
-            // The vertical list (docs/spec/mobile-scheme.md §4) has no grid: the arrows go item by item.
-            KeyKind::Down if self.cand_vertical => Some((sel + 1).min(len - 1)),
-            KeyKind::Up if self.cand_vertical => Some(sel.saturating_sub(1)),
-            KeyKind::Down if !self.mob_expanded => {
-                self.mobile_extend();
-                self.mob_expanded = true;
-                Some(sel)
-            }
-            KeyKind::Down => Some(if row + PAGE_SIZE < len { (sel + PAGE_SIZE).min(len - 1) } else { sel }),
-            KeyKind::Up if !self.mob_expanded => Some(sel),
-            KeyKind::Up if row == 0 => {
-                self.mob_expanded = false;
-                Some(sel)
-            }
-            KeyKind::Up => Some(sel - PAGE_SIZE),
-            KeyKind::PageDown if self.mob_expanded => Some((sel + PAGE_SIZE * GRID_ROWS).min(len - 1)),
-            KeyKind::PageUp if self.mob_expanded => Some(sel.saturating_sub(PAGE_SIZE * GRID_ROWS)),
-            KeyKind::PageDown | KeyKind::PageUp => Some(sel),
             KeyKind::Enter => return self.mobile_choose(sel, false).map(Some),
-            KeyKind::Esc if self.mob_expanded => {
-                self.mob_expanded = false;
-                Some(sel)
-            }
-            KeyKind::Esc | KeyKind::Backspace => None,
             KeyKind::Space => return self.mobile_composing(k).map(Some),
             _ if self.mobile_punct(k).is_some() && !(k.modifiers == 0 && k.ch == self.mobile_first_tone_key()) => return self.mobile_composing(k).map(Some),
-            _ => return Ok(None),
-        };
-        self.pred_sel = to;
-        self.mob_expanded &= to.is_some();
+            _ => {}
+        }
+        let Some((to, expanded)) = phone_step(k, sel, len, self.mob_expanded, self.cand_vertical) else { return Ok(None) };
+        if expanded && !self.mob_expanded {
+            self.mobile_extend();
+        }
+        (self.pred_sel, self.mob_expanded) = (to, expanded);
         self.mark_noop();
         self.handled().map(Some)
     }
@@ -410,18 +430,7 @@ impl Engine {
 
     /// The part of the row an output carries: (first item, items, columns).
     pub(super) fn mobile_window(&self) -> (usize, usize, u32) {
-        let len = self.pred.len();
-        match self.pred_sel {
-            None => (0, len.min(PAGE_SIZE), 0),
-            Some(s) if self.mob_expanded => {
-                let first = s / LIST_MAX * LIST_MAX;
-                (first, (len - first).min(LIST_MAX), PAGE_SIZE as u32)
-            }
-            Some(s) => {
-                let first = s / PAGE_SIZE * PAGE_SIZE;
-                (first, (len - first).min(PAGE_SIZE), 0)
-            }
-        }
+        phone_window(self.pred.len(), self.pred_sel, self.mob_expanded)
     }
 
     fn mobile_units(&self) -> Vec<Unit> {
@@ -523,15 +532,13 @@ impl Engine {
     /// The wheel and the page buttons: a page on or back, the selection on its first item; nothing while no item is highlighted.
     pub(super) fn mobile_page(&mut self, delta: i32) -> Output {
         let Some(sel) = self.pred_sel else { return self.view(false, String::new()) };
-        let size = if self.mob_expanded { LIST_MAX } else { PAGE_SIZE };
-        let (page, pages) = (sel / size, self.pred.len().div_ceil(size));
-        self.pred_sel = Some((page + if delta > 0 { 1 } else { pages - 1 }) % pages * size);
+        self.pred_sel = Some(phone_page(sel, self.pred.len(), self.mob_expanded, delta));
         self.view(true, String::new())
     }
 
     /// The reading of item `i` of the last output's candidates, its syllables apart; only for the vertical list, which shows it.
     pub fn mobile_reading(&self, i: usize) -> Option<String> {
-        if !self.mobile_on() || !self.cand_vertical {
+        if !self.mobile_on() || !self.cand_vertical || !self.eng.is_empty() {
             return None;
         }
         let (first, n, _) = self.mobile_window();

@@ -523,13 +523,14 @@ void MainWindow::UpdateDynamicControls() {
         }
     }
     const bool mobileScheme = (s.key_scheme == 3 && (s.layout == 0 || s.layout == 1));
-    const bool spaceBehEnabled = (s.layout == 0 || s.layout == 1);
+    const bool mobileSpace = (s.key_scheme == 3 && s.layout != 2);
+    const bool spaceBehEnabled = (s.layout == 0 || s.layout == 1 || mobileSpace);
     if (m_ctrls.spaceBehaviorCombo) {
-        const int wantMode = mobileScheme ? 1 : 0;
+        const int wantMode = mobileSpace ? 1 : 0;
         if (m_ctrls.spaceBehaviorComboMode != wantMode) {
             SyncGuard guard(m_syncing);
             m_ctrls.spaceBehaviorCombo.Items().Clear();
-            for (auto name : mobileScheme ? std::initializer_list<const wchar_t*>{L"確定並送出", L"先標一聲，再按一次送出", L"確定後留在組字區"}
+            for (auto name : mobileSpace ? std::initializer_list<const wchar_t*>{L"確定並送出", L"先標一聲，再按一次送出", L"確定後留在組字區"}
                                           : std::initializer_list<const wchar_t*>{L"選字（原有規則）", L"句尾送出並加空格", L"插入空格"}) {
                 m_ctrls.spaceBehaviorCombo.Items().Append(winrt::box_value(name));
             }
@@ -539,9 +540,9 @@ void MainWindow::UpdateDynamicControls() {
         m_ctrls.spaceBehaviorCombo.IsEnabled(spaceBehEnabled);
     }
     if (m_ctrls.spaceBehaviorSubtitle) {
-        if (mobileScheme) {
+        if (mobileSpace) {
             m_ctrls.spaceBehaviorSubtitle.Text(
-                L"「先標一聲」給習慣用空白鍵打一聲的人；「留在組字區」可連續選幾個詞，再按一次空白整段送出。");
+                L"「先標一聲」給習慣用空白鍵打一聲的人（漢語拼音等於「確定並送出」）；「留在組字區」可連續選幾個詞，再按一次空白整段送出。");
         } else if (spaceBehEnabled) {
             m_ctrls.spaceBehaviorSubtitle.Text(
                 L"「句尾送出並加空格」在句尾把整句送出再加空格，句中則插入空格；「插入空格」留在組字區可再編輯（兩者皆改用 ↓ 選字，注音一聲與候選窗照舊）。");
@@ -941,7 +942,7 @@ mux::UIElement MainWindow::BuildPage0General() {
     root.Children().Append(MakeSectionHeader(L"鍵盤"));
     root.Children().Append(MakeSettingCard(
         L"按鍵習慣",
-        L"手機式：打部分注音就出候選，空白鍵送出第一個，Tab 換下一個；一聲用 '（倚天用 5）。雙拼與漢語拼音不適用",
+        L"手機式：打部分注音就出候選，空白鍵送出第一個，Tab 換下一個；一聲用 '（倚天用 5）。漢語拼音也適用，雙拼不適用",
         MakeCombo(201, L"按鍵習慣", {L"手機式", L"微軟注音", L"Mac"}, s.key_scheme == 3 ? 0 : (s.key_scheme == 1 ? 1 : 2), [&s](int idx) {
             s.key_scheme = static_cast<uint8_t>(idx == 0 ? 3 : (idx == 1 ? 1 : 0));
             sj_settings_write_dword("KeyScheme", s.key_scheme);
@@ -1116,7 +1117,7 @@ mux::UIElement MainWindow::BuildPage0General() {
             {L"選字（原有規則）", L"句尾送出並加空格", L"插入空格"},
             s.space_behavior <= 2 ? static_cast<int>(s.space_behavior) : 0,
             [this](int idx) {
-                if (m_syncing || m_state.settings.layout == 2 || m_state.settings.layout == 3) {
+                if (m_syncing || m_state.settings.layout == 2 || (m_state.settings.layout == 3 && m_state.settings.key_scheme != 3)) {
                     return;
                 }
                 const int clamped = std::clamp(idx, 0, 2);
@@ -1834,6 +1835,12 @@ mux::UIElement MainWindow::BuildPage1Candidates() {
         334,
         s.simplified_output,
         "SimplifiedOutput"));
+    root.Children().Append(MakeBoolToggleCard(
+        L"英文候選字",
+        L"切到英文時打字母就列出單字；空白鍵送出打的字，Tab 選下一個。密碼欄與終端機不使用。",
+        335,
+        s.english_candidates,
+        "EnglishCandidates"));
 
     // Section: 候選詞排序與語意
     root.Children().Append(MakeSectionHeader(L"候選詞排序與語意"));

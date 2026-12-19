@@ -3,8 +3,9 @@
 //! Adapted from `alstonhsiao/BopoMola-pinyin` by Alston Hsiao (Apache-2.0), integrated into
 //! BopoMola's `Layout` system with asynchronous TinyLM reranking (`rerank_take` / `rerank_apply`)
 //! and `dispatch_flypy`-parity Mac / Windows MS punctuation rules.
+use super::mobile_scheme::{phone_page, phone_step, phone_window};
 use super::{
-    colloquial, last_chars, ms_ctrl_punct_of, option_char, Engine, EngineError, JobWord, Key, KeyKind, Output, PathWord, PatternWord, PunctPopup,
+    colloquial, last_chars, ms_ctrl_punct_of, option_char, Engine, EngineError, JobWord, Key, KeyKind, Layout, MobileState, Output, PathWord, PatternWord, PunctPopup,
     RerankJob, ResetMode, Stretch, MOD_CAPSLOCK, MOD_COMMAND, MOD_CONTROL, MOD_OPTION, MOD_SHIFT, PAGE_SIZE, SENTINEL, TOPK,
 };
 use crate::learn::{context_key, record_key};
@@ -127,6 +128,9 @@ pub(super) struct PinyinState {
     cands: Vec<Cand>,
     /// Highlighted candidate in `cands` (0 when empty).
     pub(super) sel: usize,
+    /// Key scheme 3 (docs/spec/mobile-scheme.md §10): `sel` is highlighted (S2, S3), and the list is expanded (S3).
+    pub(super) entered: bool,
+    pub(super) expanded: bool,
     /// Latched candidate orientation when `cands` opened (empty -> non-empty); kept until `cands` closes.
     cand_vertical: bool,
     /// Latched key scheme (`key_scheme == 1`) when `cands` opened; kept through the window-closing key.
@@ -210,6 +214,7 @@ impl PinyinState {
         self.prefix_words.clear();
         self.cands.clear();
         self.sel = 0;
+        (self.entered, self.expanded) = (false, false);
         self.cand_vertical = false;
         self.cand_ms = false;
         self.base.clear();
@@ -261,6 +266,11 @@ impl Engine {
             None => {
                 if st.cands.is_empty() {
                     (Vec::new(), None, 0, 0, 0, 0)
+                } else if self.pinyin_mobile() {
+                    let (first, n, columns) = self.pinyin_window();
+                    let list = st.cands[first..first + n].iter().map(|c| c.text.clone()).collect();
+                    let total = if st.entered { st.cands.len() } else { n };
+                    (list, st.entered.then(|| st.sel - first), columns, first as u32, total as u32, if st.cand_vertical { 2 } else { 0 })
                 } else {
                     let first = st.sel / PAGE_SIZE * PAGE_SIZE;
                     let end = (first + PAGE_SIZE).min(st.cands.len());
@@ -397,6 +407,12 @@ impl Engine {
         // While a candidate window is open, keep the key scheme it opened with through the window-closing key (shanjie.h).
         let ms = if st.cands.is_empty() { self.key_scheme == 1 } else { st.cand_ms };
         let eaten = (true, String::new());
+
+        if self.pinyin_mobile() {
+            if let Some(r) = self.pinyin_mobile_key(st, k) {
+                return r;
+            }
+        }
 
         // PageUp / PageDown work only when a vertical candidate window is open without modifiers.
         if matches!(k.kind, KeyKind::PageUp | KeyKind::PageDown) {
@@ -764,6 +780,7 @@ impl Engine {
         st.prefix_words.clear();
         st.cands.clear();
         st.sel = 0;
+        (st.entered, st.expanded) = (false, false);
         if st.letters.is_empty() {
             st.cand_vertical = false;
             st.cand_ms = false;
@@ -928,8 +945,13 @@ impl Engine {
     /// `pick` in `Layout::Pinyin`: `index` is a position in the last output's `candidates` (the page of the highlighted one).
     /// `None` when it is outside that page (state unchanged).
     pub(super) fn pinyin_click(&mut self, index: usize) -> Option<Output> {
-        let first = self.pinyin.sel / PAGE_SIZE * PAGE_SIZE;
-        if index >= PAGE_SIZE || first + index >= self.pinyin.cands.len() {
+        let (first, size) = if self.pinyin_mobile() {
+            let w = self.pinyin_window();
+            (w.0, w.1)
+        } else {
+            (self.pinyin.sel / PAGE_SIZE * PAGE_SIZE, PAGE_SIZE)
+        };
+        if index >= size || first + index >= self.pinyin.cands.len() {
             return None;
         }
         Some(self.with_pinyin(|e, st| e.pinyin_pick(st, first + index).expect("checked above")))
@@ -938,9 +960,14 @@ impl Engine {
     /// `page` in `Layout::Pinyin`: `delta` -1 or 1 moves to the previous or next page (the highlight to its first candidate);
     /// not handled without candidates. Caller (`Engine::page`) already validated `delta == -1 || delta == 1`.
     pub(super) fn pinyin_page(&mut self, delta: i32) -> Output {
+        let mobile = self.pinyin_mobile();
         self.with_pinyin(|_, st| {
-            if st.cands.is_empty() {
+            if st.cands.is_empty() || (mobile && !st.entered) {
                 return (false, String::new());
+            }
+            if mobile {
+                st.sel = phone_page(st.sel, st.cands.len(), st.expanded, delta);
+                return (true, String::new());
             }
             if delta < 0 {
                 st.sel = (st.sel / PAGE_SIZE * PAGE_SIZE).saturating_sub(PAGE_SIZE);
@@ -1041,6 +1068,103 @@ impl Engine {
             e.pinyin_done(st);
             (true, text)
         })
+    }
+}
+
+/// docs/spec/mobile-scheme.md §10: key scheme 3 on the Pinyin layout. The first sentence is preselected and Space sends it.
+impl Engine {
+    pub(super) fn pinyin_mobile(&self) -> bool {
+        self.key_scheme == 3 && self.layout == Layout::Pinyin
+    }
+
+    pub(super) fn pinyin_mobile_state(&self) -> MobileState {
+        match (&self.punct_popup, self.pinyin.entered) {
+            (Some(PunctPopup::Window { .. }), _) => MobileState::Selecting,
+            (None, true) if self.pinyin.expanded => MobileState::Expanded,
+            (None, true) => MobileState::Selecting,
+            _ => MobileState::Composing,
+        }
+    }
+
+    fn pinyin_window(&self) -> (usize, usize, u32) {
+        let st = &self.pinyin;
+        phone_window(st.cands.len(), st.entered.then_some(st.sel), st.expanded)
+    }
+
+    /// Picks item `i`. With `send`, what is complete goes to the app; else it stays as picked text.
+    fn pinyin_mobile_pick(&mut self, st: &mut PinyinState, i: usize, send: bool) -> (bool, String) {
+        let (base, base_full) = (st.base.clone(), st.base_full.clone());
+        let Some((_, text)) = self.pinyin_pick(st, i) else { return (true, String::new()) };
+        if send || text.is_empty() {
+            return (true, text);
+        }
+        self.set_left_context(&format!("{base}{text}"));
+        self.left_fresh = false;
+        (st.base, st.base_full, st.picked, st.picked_word_starts) = (base, base_full, text, vec![0]);
+        (true, String::new())
+    }
+
+    /// The keys whose meaning differs from scheme 0; `None`: go on as there.
+    fn pinyin_mobile_key(&mut self, st: &mut PinyinState, k: Key) -> Option<(bool, String)> {
+        let eaten = Some((true, String::new()));
+        let (len, plain) = (st.cands.len(), k.modifiers == 0);
+        if k.modifiers & !MOD_SHIFT != 0 || self.ascii {
+            return None;
+        }
+        let keep = self.space_behavior == 2;
+        if st.entered {
+            let row = st.sel / PAGE_SIZE * PAGE_SIZE;
+            match k.kind {
+                KeyKind::Char | KeyKind::Keypad if plain && ('1'..='9').contains(&k.ch) => {
+                    return Some(self.pinyin_mobile_pick(st, row + (k.ch as usize - '1' as usize), !keep));
+                }
+                KeyKind::Space => return Some(self.pinyin_mobile_pick(st, st.sel, !keep)),
+                KeyKind::Enter => return Some(self.pinyin_mobile_pick(st, st.sel, false)),
+                KeyKind::Char if plain && matches!(k.ch, '-' | '=') => {
+                    st.sel = phone_page(st.sel, len, st.expanded, if k.ch == '=' { 1 } else { -1 });
+                    return eaten;
+                }
+                KeyKind::Char if !(plain && (k.ch.is_ascii_lowercase() || k.ch == '\'')) && !self.is_flypy_backtick_leader_key(k, false) => {
+                    let mark = self.flypy_punct(k.ch, k.modifiers, false, false).map(Cow::into_owned);
+                    let Some(mark) = mark else { return eaten };
+                    let (_, mut text) = self.pinyin_mobile_pick(st, st.sel, true);
+                    if !st.is_empty() {
+                        text.push_str(&Self::pinyin_best_text(st));
+                        self.pinyin_learn_commit(st);
+                        self.pinyin_done(st);
+                    }
+                    text.push_str(&mark);
+                    return Some((true, text));
+                }
+                _ => {}
+            }
+            if let Some((to, expanded)) = phone_step(k, st.sel, len, st.expanded, st.cand_vertical) {
+                (st.sel, st.entered, st.expanded) = (to.unwrap_or(0), to.is_some(), expanded);
+                return eaten;
+            }
+            (st.sel, st.entered, st.expanded) = (0, false, false); // a letter goes on as in S1
+            return None;
+        }
+        match k.kind {
+            KeyKind::Tab if plain && len > 0 => (st.sel, st.entered) = (1.min(len - 1), true),
+            KeyKind::Down if len > 0 => (st.entered, st.expanded) = (true, !st.cand_vertical),
+            KeyKind::Char if plain && k.ch == '=' && len > PAGE_SIZE => (st.sel, st.entered) = (PAGE_SIZE, true),
+            KeyKind::Space if len > 0 => return Some(self.pinyin_mobile_pick(st, 0, !keep)),
+            KeyKind::Space if st.letters.is_empty() => return None,
+            KeyKind::Char if plain && matches!(k.ch, '-' | '=') => {}
+            // Unfinished letters go first, as in Zhuyin; what is picked stays.
+            KeyKind::Esc if !st.picked.is_empty() && !st.letters.is_empty() => {
+                st.letters.clear();
+                st.rerank_pool.clear();
+                st.prefix_words.clear();
+                st.rebuild_cands();
+                self.invalidate();
+                self.path.clear();
+            }
+            KeyKind::Tab | KeyKind::Left | KeyKind::Right | KeyKind::Up | KeyKind::Down | KeyKind::PageUp | KeyKind::PageDown => {}
+            _ => return None,
+        }
+        eaten
     }
 }
 
