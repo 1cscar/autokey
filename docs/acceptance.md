@@ -1,6 +1,16 @@
 # 驗收清單（Windows x64）
 
-自動測試已涵蓋的不列在這裡。以下要在可還原快照的虛擬機上用真實的 App 做，通過後才裝到實機。
+## 0. 免註冊測試（不裝、不改系統）
+
+`tools/tsf-harness` 開一個測試視窗，直接載入 DLL，用真正的 RichEdit、TSF 編輯權限與常駐程序跑 20 項檢查，並量整鍵延遲。它不寫登錄檔，也不影響其他 App；只會在 `%LOCALAPPDATA%\jianpin-dev` 留下測試的選字記憶。
+
+1. 建開發版：`cargo build --release -p shanjie-tip -p shanjie-host`。
+2. 把 `shanjie_tip.dll`、`shanjie-host.exe` 與 `data` 的 `lexicon`、`packs`、`lm`、`opencc`、`models.tsv` 放到 repo 外的同一個資料夾。
+3. 在 `tools/tsf-harness` 執行 `cargo run --release -- <資料夾>`；`--shot <檔.bmp>` 存畫面，`--soak <鍵數>` 改隨機按鍵數。
+
+涵蓋 A01–A05、A08、A10、A12、A14、A15、A20、A22、A24、A29、A30（單一螢幕與縮放）。測不到的是：Windows 如何選用輸入法與分派按鍵、安裝與移除、32 位元 App，以及各家 App 自己的文字欄。
+
+以下幾節要真的安裝才能做。
 
 ## 1. 安裝
 

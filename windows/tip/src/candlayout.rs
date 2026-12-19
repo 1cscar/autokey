@@ -246,16 +246,14 @@ struct MobileSize {
     block_radius: i32,
     footer_h: i32,
     vertical_min_w: i32,
-    /// The widest horizontal window: nine two-character words with their numbers and the expand button fit.
-    max_w: i32,
 }
 
 /// docs/spec/mobile-scheme.md §8, in px at 100%.
 const MOBILE_SIZES: [MobileSize; 4] = [
-    MobileSize { row: 32, block_h: 28, cell_min_w: 44, grid_col_min_w: 52, font: 14, number_font: 11, cell_pad_x: 8, cell_gap: 4, padding: 4, window_radius: 8, block_radius: 4, footer_h: 28, vertical_min_w: 226, max_w: 640 },
-    MobileSize { row: 36, block_h: 32, cell_min_w: 48, grid_col_min_w: 56, font: 16, number_font: 12, cell_pad_x: 8, cell_gap: 4, padding: 4, window_radius: 8, block_radius: 4, footer_h: 28, vertical_min_w: 256, max_w: 680 },
-    MobileSize { row: 42, block_h: 38, cell_min_w: 60, grid_col_min_w: 68, font: 20, number_font: 14, cell_pad_x: 10, cell_gap: 4, padding: 4, window_radius: 8, block_radius: 6, footer_h: 32, vertical_min_w: 304, max_w: 820 },
-    MobileSize { row: 52, block_h: 48, cell_min_w: 76, grid_col_min_w: 84, font: 26, number_font: 16, cell_pad_x: 12, cell_gap: 6, padding: 6, window_radius: 10, block_radius: 6, footer_h: 36, vertical_min_w: 368, max_w: 1000 },
+    MobileSize { row: 32, block_h: 28, cell_min_w: 44, grid_col_min_w: 52, font: 14, number_font: 11, cell_pad_x: 8, cell_gap: 4, padding: 4, window_radius: 8, block_radius: 4, footer_h: 28, vertical_min_w: 226 },
+    MobileSize { row: 36, block_h: 32, cell_min_w: 48, grid_col_min_w: 56, font: 16, number_font: 12, cell_pad_x: 8, cell_gap: 4, padding: 4, window_radius: 8, block_radius: 4, footer_h: 28, vertical_min_w: 256 },
+    MobileSize { row: 42, block_h: 38, cell_min_w: 60, grid_col_min_w: 68, font: 20, number_font: 14, cell_pad_x: 10, cell_gap: 4, padding: 4, window_radius: 8, block_radius: 6, footer_h: 32, vertical_min_w: 304 },
+    MobileSize { row: 52, block_h: 48, cell_min_w: 76, grid_col_min_w: 84, font: 26, number_font: 16, cell_pad_x: 12, cell_gap: 6, padding: 6, window_radius: 10, block_radius: 6, footer_h: 36, vertical_min_w: 368 },
 ];
 const MOBILE_EDGE_GAP: i32 = 24;
 const MOBILE_TEXT_MAX_W: i32 = 240;
@@ -363,8 +361,7 @@ pub struct Metrics {
     /// Key scheme 3's narrowest cell and widest text (0 and `i32::MAX` under the others).
     pub horiz_min_cell_w: i32,
     pub horiz_max_text_w: i32,
-    /// Key scheme 3: the widest window, what it leaves of the work area's width, and the gap between the line and the window.
-    horiz_max_w: i32,
+    /// Key scheme 3: what the widest window leaves of the work area's width, and the gap between the line and the window.
     edge_gap: i32,
     line_gap: i32,
 }
@@ -416,7 +413,6 @@ impl Metrics {
             mobile: false,
             horiz_min_cell_w: 0,
             horiz_max_text_w: i32::MAX,
-            horiz_max_w: i32::MAX,
             edge_gap: 0,
             line_gap: 0,
         }
@@ -444,7 +440,6 @@ impl Metrics {
             mobile: true,
             horiz_min_cell_w: px(z.cell_min_w),
             horiz_max_text_w: px(MOBILE_TEXT_MAX_W),
-            horiz_max_w: px(z.max_w),
             edge_gap: px(MOBILE_EDGE_GAP),
             line_gap: px(MOBILE_LINE_GAP),
             ..Self::new(dpi)
@@ -458,7 +453,7 @@ impl Metrics {
 
     /// The widest a horizontal window may be on a work area `work_w` wide.
     fn horiz_cap(&self, work_w: i32) -> i32 {
-        let cap = if self.mobile { self.horiz_max_w.min(work_w.saturating_sub(self.edge_gap)) } else { (i64::from(work_w.max(1)) * 3 / 4) as i32 };
+        let cap = if self.mobile { work_w.saturating_sub(self.edge_gap) } else { (i64::from(work_w.max(1)) * 3 / 4) as i32 };
         cap.clamp(1, MAX_FRAME_DIM)
     }
 
@@ -1726,7 +1721,7 @@ mod tests {
         assert_eq!(cells.iter().map(|c| c.label_x.is_some()).collect::<Vec<_>>(), [false, true, false]);
         assert!(h == 46 && w < 680 && cells.iter().all(|c| c.block.right - c.block.left >= 48));
         let (w, _, cells) = layout_horizontal(&m, &[500; 9], true, 1920);
-        assert!(w <= 680 && cells.len() == 9);
+        assert!(w <= 1896 && cells.len() == 9);
         assert!(layout_horizontal(&m, &[500; 9], true, 400).0 <= 376);
     }
 
@@ -1751,13 +1746,13 @@ mod tests {
         assert_eq!(place_anchored(None, SizeClass::Standard, &m, r(1900, 500, 1910, 520), w, row, work).0 .0, 1620);
     }
 
-    /// Nine two-character words, the common case, are never cut: not in the row, not while choosing, not in the grid, at any size.
+    /// Nine items are never cut on a 1920 px screen: two-character words at any size, whole sentences of four up to the large one.
     #[test]
-    fn nine_two_character_words_fit_at_every_size() {
+    fn nine_words_and_nine_sentences_fit() {
         for dpi in [96, 144, 192] {
-            for size in [SizeClass::Small, SizeClass::Standard, SizeClass::Large, SizeClass::Huge] {
+            for (size, chars) in [(SizeClass::Small, 4), (SizeClass::Standard, 4), (SizeClass::Large, 4), (SizeClass::Huge, 2)] {
                 let m = Metrics::for_mobile(dpi, size);
-                let tw = [2 * m.font_px + 1; 45];
+                let tw = [chars * m.font_px + 1; 45];
                 let work = scale(1920, dpi);
                 let footer = FooterSpec::from_parts(Mode::HorizontalCand, 0, 45, 3, true);
                 let row = layout_horizontal(&m, &tw[..9], false, work);
