@@ -5,7 +5,10 @@
 //! thread's own TSF manager with every installed input method left out, and hands it the keys as an app's message loop does. The resident host is the
 //! real one, started by the DLL from its folder. Fixed test keys only.
 //!
-//!   tsf-harness <folder with shanjie_tip.dll, shanjie-host.exe and data> [--shot <file.bmp>] [--soak <keys>]
+//! With `--installed` the folder is the installed product's: Windows itself loads the registered text service into this process alone (the user's
+//! choice of input method stays) and gives it the keys. A 32-bit build of this program checks the 32-bit DLL.
+//!
+//!   tsf-harness <folder with shanjie_tip.dll, shanjie-host.exe and data> [--installed] [--shot <file.bmp>] [--soak <keys>]
 use std::{cell::RefCell, ffi::c_void, path::PathBuf, rc::Rc, time::{Duration, Instant}};
 use windows::{
     core::*,
@@ -15,6 +18,8 @@ use windows::{
     },
 };
 
+const CLSID_INSTALLED: GUID = GUID::from_u128(0xce257edd_b4af_4b81_8ece_17abb9130231);
+const PROFILE_INSTALLED: GUID = GUID::from_u128(0x73d7f8c7_44c0_4ee5_93ee_97a35e169c5d);
 const CLSID_DEV: GUID = GUID::from_u128(0x1b152439_ccea_4b4c_a461_574ecd8b0ee7);
 
 fn wide(s: &str) -> Vec<u16> {
@@ -163,6 +168,8 @@ impl ITfKeystrokeMgr_Impl for Mgr_Impl {
 struct App {
     mgr: ITfThreadMgr,
     sink: Rc<RefCell<Option<ITfKeyEventSink>>>,
+    /// The keys go through Windows' own keystroke manager (`--installed`).
+    installed: Option<ITfKeystrokeMgr>,
     edits: Vec<HWND>,
     at: usize,
     module: HMODULE,
@@ -207,7 +214,10 @@ impl App {
         self.modifiers(shift, false);
         let (w, l) = (WPARAM(vk as usize), Self::lparam(vk, repeat, false));
         let t = Instant::now();
-        let eaten = self.ask(|s, c| unsafe { s.OnTestKeyDown(c, w, l) }) && self.ask(|s, c| unsafe { s.OnKeyDown(c, w, l) });
+        let eaten = match &self.installed {
+            Some(k) => unsafe { k.TestKeyDown(w, l).is_ok_and(|b| b.as_bool()) && k.KeyDown(w, l).is_ok_and(|b| b.as_bool()) },
+            None => self.ask(|s, c| unsafe { s.OnTestKeyDown(c, w, l) }) && self.ask(|s, c| unsafe { s.OnKeyDown(c, w, l) }),
+        };
         if eaten {
             self.times.borrow_mut().push(t.elapsed().as_secs_f64() * 1e3);
         } else {
@@ -227,7 +237,13 @@ impl App {
     fn up(&self, vk: u32) {
         self.modifiers(false, false);
         let (w, l) = (WPARAM(vk as usize), Self::lparam(vk, false, true));
-        if self.ask(|s, c| unsafe { s.OnTestKeyUp(c, w, l) }) {
+        if let Some(k) = &self.installed {
+            unsafe {
+                if k.TestKeyUp(w, l).is_ok_and(|b| b.as_bool()) {
+                    let _ = k.KeyUp(w, l);
+                }
+            }
+        } else if self.ask(|s, c| unsafe { s.OnTestKeyUp(c, w, l) }) {
             self.ask(|s, c| unsafe { s.OnKeyUp(c, w, l) });
         }
         pump(0);
@@ -266,7 +282,7 @@ impl App {
             let out = unsafe { &mut *(l.0 as *mut (HMODULE, Option<RECT>)) };
             let mut r = RECT::default();
             unsafe {
-                if IsWindowVisible(h).as_bool() && GetClassLongPtrW(h, GCLP_HMODULE) == out.0 .0 as usize && GetWindowRect(h, &mut r).is_ok() && r.right - r.left > 40 {
+                if IsWindowVisible(h).as_bool() && class_module(h) == out.0 .0 as usize && GetWindowRect(h, &mut r).is_ok() && r.right - r.left > 40 {
                     out.1 = Some(r);
                 }
             }
@@ -328,6 +344,15 @@ impl App {
     }
 }
 
+#[cfg(target_pointer_width = "64")]
+fn class_module(h: HWND) -> usize {
+    unsafe { GetClassLongPtrW(h, GCLP_HMODULE) }
+}
+#[cfg(target_pointer_width = "32")]
+fn class_module(h: HWND) -> usize {
+    unsafe { GetClassLongW(h, GCLP_HMODULE) as usize }
+}
+
 fn han(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
 }
@@ -371,7 +396,8 @@ fn main() -> Result<()> {
         LoadLibraryW(w!("msftedit.dll"))?;
         let mgr: ITfThreadMgr = CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)?;
         let mut tid = 0;
-        mgr.cast::<ITfThreadMgrEx>()?.ActivateEx(&mut tid, TF_TMAE_NOACTIVATETIP).inspect_err(|e| eprintln!("thread manager: {e}"))?;
+        let installed = args.iter().any(|a| a == "--installed");
+        mgr.cast::<ITfThreadMgrEx>()?.ActivateEx(&mut tid, if installed { 0 } else { TF_TMAE_NOACTIVATETIP }).inspect_err(|e| eprintln!("thread manager: {e}"))?;
         let hi: HINSTANCE = GetModuleHandleW(None)?.into();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hi, lpszClassName: w!("JianpinHarness"), hbrBackground: HBRUSH(6 as _), ..Default::default() });
         let top = CreateWindowExW(WS_EX_TOPMOST, w!("JianpinHarness"), w!("簡拼注音 測試（會自動關閉）"), WS_OVERLAPPEDWINDOW, 120, 120, 900, 560, None, None, Some(hi), None)?;
@@ -382,16 +408,34 @@ fn main() -> Result<()> {
             edits.push(e);
         }
         let _ = ShowWindow(top, SW_SHOWNOACTIVATE);
-        let module = LoadLibraryW(PCWSTR(wide(folder.join("shanjie_tip.dll").to_str().unwrap()).as_ptr()))?;
-        type Get = unsafe extern "system" fn(*const GUID, *const GUID, *mut *mut c_void) -> HRESULT;
-        let get: Get = std::mem::transmute(GetProcAddress(module, s!("DllGetClassObject")).expect("DllGetClassObject"));
-        let mut f: *mut c_void = std::ptr::null_mut();
-        get(&CLSID_DEV, &IClassFactory::IID, &mut f).ok()?;
-        let tip: ITfTextInputProcessorEx = IClassFactory::from_raw(f).CreateInstance(None).inspect_err(|e| eprintln!("class factory: {e}"))?;
         let sink = Rc::new(RefCell::new(None));
-        let ours: ITfThreadMgr = Mgr { real: mgr.clone(), sink: sink.clone() }.into();
-        tip.ActivateEx(&ours, tid, 0).inspect_err(|e| eprintln!("text service: {e}"))?;
-        let mut app = App { mgr: mgr.clone(), sink, edits, at: 0, module, folder, times: RefCell::default(), results: RefCell::default() };
+        let (module, tip) = if installed {
+            let _ = SetFocus(Some(edits[0]));
+            pump(50);
+            let profiles: ITfInputProcessorProfileMgr = CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
+            let flags = TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+            profiles
+                .ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, 0x0404, &CLSID_INSTALLED, &PROFILE_INSTALLED, HKL::default(), flags)
+                .inspect_err(|e| eprintln!("activate the installed profile: {e}"))?;
+            pump(300);
+            let name = if size_of::<usize>() == 8 { w!("shanjie_tip.dll") } else { w!("shanjie_tip32.dll") };
+            let m = GetModuleHandleW(name).inspect_err(|_| eprintln!("Windows did not load the text service"))?;
+            let (mut b, n) = ([0u16; 1024], 0);
+            let n = n + GetModuleFileNameW(Some(m), &mut b) as usize;
+            println!("Windows loaded {}", String::from_utf16_lossy(&b[..n]));
+            (m, None)
+        } else {
+            let module = LoadLibraryW(PCWSTR(wide(folder.join("shanjie_tip.dll").to_str().unwrap()).as_ptr()))?;
+            type Get = unsafe extern "system" fn(*const GUID, *const GUID, *mut *mut c_void) -> HRESULT;
+            let get: Get = std::mem::transmute(GetProcAddress(module, s!("DllGetClassObject")).expect("DllGetClassObject"));
+            let mut f: *mut c_void = std::ptr::null_mut();
+            get(&CLSID_DEV, &IClassFactory::IID, &mut f).ok()?;
+            let tip: ITfTextInputProcessorEx = IClassFactory::from_raw(f).CreateInstance(None).inspect_err(|e| eprintln!("class factory: {e}"))?;
+            let ours: ITfThreadMgr = Mgr { real: mgr.clone(), sink: sink.clone() }.into();
+            tip.ActivateEx(&ours, tid, 0).inspect_err(|e| eprintln!("text service: {e}"))?;
+            (module, Some(tip))
+        };
+        let mut app = App { mgr: mgr.clone(), sink, installed: if installed { Some(mgr.cast()?) } else { None }, edits, at: 0, module, folder, times: RefCell::default(), results: RefCell::default() };
         app.focus(0);
         println!("focus document: {}", mgr.GetFocus().is_ok());
         let ready = app.wait_ready(60);
@@ -401,7 +445,9 @@ fn main() -> Result<()> {
         } else {
             app.check("the host starts and answers", false, app.text());
         }
-        let _ = tip.Deactivate();
+        if let Some(tip) = &tip {
+            let _ = tip.Deactivate();
+        }
         pump(50);
         if let Some((_, h)) = app.host() {
             let _ = TerminateProcess(h, 0);
