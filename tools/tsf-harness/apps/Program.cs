@@ -59,7 +59,7 @@ class Harness : Form {
     readonly RichTextBox rich = new RichTextBox { Bounds = new Rectangle(10, 390, 420, 50) };
     readonly System.Windows.Controls.TextBox wpf = new System.Windows.Controls.TextBox();
     readonly ElementHost host = new ElementHost { Bounds = new Rectangle(450, 350, 420, 40) };
-    readonly string shots; int bad, count; static bool trace; static string only;
+    readonly string shots; int bad, count; static bool trace, modes; static string only;
 
     Harness(string shots) {
         this.shots = shots;
@@ -197,6 +197,44 @@ class Harness : Form {
             return false;
         }
     }
+    [StructLayout(LayoutKind.Sequential)] struct GuiThread { public int size, flags; public IntPtr active, focus, capture, menu, move, caret; public Native.Rect r; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GuiThread g);
+    [DllImport("imm32.dll")] static extern IntPtr ImmGetDefaultIMEWnd(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+    [DllImport("user32.dll")] static extern short GetKeyState(int vk);
+    /// WM_IME_CONTROL to the focused window's input method, as programs that switch Chinese and English from outside do it.
+    static long Ime(int what, long value) {
+        uint pid; var g = new GuiThread { size = Marshal.SizeOf(typeof(GuiThread)) }; var top = Native.GetForegroundWindow();
+        var h = GetGUIThreadInfo(Native.GetWindowThreadProcessId(top, out pid), ref g) && g.focus != IntPtr.Zero ? g.focus : top; IntPtr result;
+        return SendMessageTimeout(ImmGetDefaultIMEWnd(h), 0x283, (IntPtr)what, (IntPtr)value, 2, 500, out result) == IntPtr.Zero ? -1 : (long)result;
+    }
+    static Task<string> State() { return Task.Run(() => { long open = Ime(5, 0), mode = Ime(1, 0); return open < 0 ? "no answer" : open != 0 && (mode & 1) != 0 ? "Chinese" : "English (open " + open + ", mode " + mode + ")"; }); }
+    static Task Switch(bool chinese) { return Task.Run(() => { if (chinese && Ime(5, 0) == 0) Ime(6, 1); long m = Ime(1, 0); Ime(2, chinese ? m | 1 : m & ~1L); }); }
+
+    /// Chinese and English, switched by Shift, from outside, by Caps Lock (which a key remapping program may make a language key) and across a change of
+    /// input method (`--modes`). `use(true)`: 簡拼注音; `use(false)`: Microsoft Bopomofo.
+    async Task Modes(Field f, Action<bool> use) {
+        Func<string, Task<string>> typed = async k => { await f.Clear(); await Type(k); await Task.Delay(250); var s = await f.Text(); await Key(0x1B); await Key(0x1B); await f.Clear(); return s; };
+        Func<string, bool> zhuyin = s => f.Hidden ? s == "" : s == "ㄇㄊ";
+        use(true); await f.Focus(); await Task.Delay(700); await f.Clear();
+        var a = await typed("aw"); Check(f, "starts in Chinese", zhuyin(a), Show(a) + " " + await State());
+        await Switch(false); await Task.Delay(250); a = await typed("aw "); Check(f, "switched to English from outside", a.Replace('\u00A0', ' ') == "aw ", Show(a) + " " + await State());
+        await Switch(true); await Task.Delay(250); a = await typed("aw"); Check(f, "and back to Chinese", zhuyin(a), Show(a) + " " + await State());
+        await Key(0x10); await Task.Delay(200); var e = await State(); Check(f, "Shift to English can be read from outside", e.StartsWith("English"), e);
+        await Switch(true); await Task.Delay(250); a = await typed("aw"); Check(f, "Shift to English, Chinese from outside", zhuyin(a), Show(a) + " " + await State());
+        await Switch(false); await Task.Delay(250); await Key(0x10); await Task.Delay(250); a = await typed("aw"); Check(f, "English from outside, Shift back to Chinese", zhuyin(a), Show(a) + " " + await State());
+        await Switch(false); await Task.Delay(250); await Event(0x11, 0); await Key(0x20); await Event(0x11, 2); await Task.Delay(250); a = await typed("aw"); Check(f, "English from outside, Ctrl+Space back to Chinese", zhuyin(a), Show(a) + " " + await State());
+        await Switch(true); await Task.Delay(200);
+        bool caps = (GetKeyState(0x14) & 1) != 0; await Key(0x14); await Task.Delay(500); var c1 = await State(); a = await typed("aw "); bool now = (GetKeyState(0x14) & 1) != 0;
+        Console.WriteLine("note  " + f.Name + ": Caps Lock once -> " + Show(a) + " " + c1 + " light " + now);
+        await Key(0x14); await Task.Delay(500); a = await typed("aw"); Check(f, "Caps Lock twice is Chinese again", zhuyin(a) && ((GetKeyState(0x14) & 1) != 0) == caps, Show(a) + " " + await State());
+        // English here, then the other input method: each must type Zhuyin.
+        await Switch(true); await Task.Delay(200); await Key(0x10); await Task.Delay(250);
+        use(false); await f.Focus(); await Task.Delay(900); a = await typed("su"); var m1 = await State(); Check(f, "left in English, Microsoft Bopomofo types Zhuyin", !a.Contains("s") && m1 == "Chinese", Show(a) + " " + m1);
+        await Switch(false); await Task.Delay(300); e = await State();
+        use(true); await f.Focus(); await Task.Delay(900); a = await typed("aw"); Check(f, "Microsoft Bopomofo left in English (" + e + "), this one types Zhuyin", zhuyin(a) && await State() == "Chinese", Show(a) + " " + await State());
+        use(false); await Task.Delay(600); await Switch(true); await Task.Delay(200); use(true); await Task.Delay(600);
+    }
     async Task<string> Js(string s) { return await web.CoreWebView2.ExecuteScriptAsync(s); }
     static string Unquote(string j) { var s = new System.Web.Script.Serialization.JavaScriptSerializer(); return s.Deserialize<string>(j) ?? ""; }
     Field Web(string id, string name, bool password = false) {
@@ -235,6 +273,11 @@ class Harness : Form {
                 Local("WinForms TextBox", () => box.Focus(), s => box.Text = s, () => box.Text, true), Local("RichEdit", () => rich.Focus(), s => rich.Text = s, () => WindowText(rich.Handle)),
                 Local("WPF TextBox", () => { host.Focus(); wpf.Focus(); }, s => wpf.Text = s, () => wpf.Text), Web("p", "Chromium password", true) };
             if (trace) { await Trace(fields[0]); return; }
+            if (modes) {
+                Action<bool> use = ours => { Guid a = ours ? Clsid : new Guid("B115690A-EA02-48D5-A231-E3578D2FDF80"), b = ours ? ProfileId : new Guid("B2F9C502-1742-11D4-9790-0080C882687E"); mgr.ActivateProfile(1, 0x0404, ref a, ref b, IntPtr.Zero, session); };
+                foreach (var f in fields.Where(x => !x.Password && (only == null || x.Name.Contains(only))).Where((x, i) => only != null || i == 0 || i > 3)) await Modes(f, use);
+                return;
+            }
             bool first = true; foreach (var f in fields.Where(x => only == null || x.Name.Contains(only))) { await One(f, first); first = false; }
             await chat.Focus(); await Js("window.sent=0"); await Type("aw\n"); await Until(chat, s => s == "ㄇㄊ"); var before = await Js("window.sent");
             await Type("\n"); await Task.Delay(100); var after = await Js("window.sent");
@@ -247,7 +290,7 @@ class Harness : Form {
     [STAThread]
     static int Main(string[] a) {
         Native.SetProcessDpiAwarenessContext((IntPtr)(-4)); Console.OutputEncoding = Encoding.UTF8; Application.EnableVisualStyles();
-        trace = a.Contains("--trace"); only = a.Where(x => x.StartsWith("--only=")).Select(x => x.Substring(7)).FirstOrDefault(); var h = new Harness(a.FirstOrDefault(x => !x.StartsWith("--"))); Application.Run(h);
+        trace = a.Contains("--trace"); modes = a.Contains("--modes"); only = a.Where(x => x.StartsWith("--only=")).Select(x => x.Substring(7)).FirstOrDefault(); var h = new Harness(a.FirstOrDefault(x => !x.StartsWith("--"))); Application.Run(h);
         Console.WriteLine("HARNESS-DONE checks=" + h.count + " failed=" + h.bad); return h.bad > 0 ? 1 : 0;
     }
 }

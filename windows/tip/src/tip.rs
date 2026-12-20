@@ -78,7 +78,7 @@ use windows::Win32::UI::TextServices::{
     ITfCompositionSink_Impl, ITfContext, ITfContextView, ITfDisplayAttributeInfo, ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfDocumentMgr, ITfFnConfigure, ITfFnConfigure_Impl,
     ITfFunction, ITfFunctionProvider, ITfFunctionProvider_Impl, ITfFunction_Impl, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfLangBarItem, ITfLangBarItemButton, ITfLangBarItemMgr,
     ITfSource, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl, ITfTextInputProcessor_Impl, ITfTextLayoutSink, ITfTextLayoutSink_Impl, ITfThreadFocusSink, ITfThreadFocusSink_Impl, ITfThreadMgr,
-    ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfUIElementMgr, TfLayoutCode, GUID_COMPARTMENT_EMPTYCONTEXT, GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
+    ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfUIElementMgr, TfLayoutCode, GUID_COMPARTMENT_EMPTYCONTEXT, GUID_COMPARTMENT_KEYBOARD_DISABLED, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
     GUID_PROP_ATTRIBUTE, TF_LC_CHANGE, TF_LC_DESTROY, TF_MOD_ALT, TF_MOD_CONTROL, TF_MOD_ON_KEYUP, TF_PRESERVEDKEY, TF_TMAE_SECUREMODE,
 };
 #[cfg(windows)]
@@ -516,7 +516,8 @@ pub(crate) fn should_ignore_langbar_ascii_toggle(active: bool, blocked: bool, ha
 pub(crate) const NULL_FOCUS_GRACE_MS: u32 = 35;
 
 /// Process-wide latch set immediately before any `thread_local!` timer static in this module
-/// (`POLLING`, `PRESENT_TIMER`, `INERTIA_TIMER`, `LAYOUT_UNADVISE_TIMER`, `NULL_FOCUS_TIMER`)
+/// (`POLLING`, `PRESENT_TIMER`, `INERTIA_TIMER`, `LAYOUT_UNADVISE_TIMER`, `NULL_FOCUS_TIMER`,
+/// `MODE_TIMER`)
 /// is accessed via `try_with`, preventing `DllCanUnloadNow` from unloading `shanjie_tip.dll`
 /// while a thread-local destructor is registered.
 static TIMER_TLS_TOUCHED: AtomicBool = AtomicBool::new(false);
@@ -709,6 +710,10 @@ fn english_key_applies(ascii_mode: bool, composing: bool, vk: u32, mods: Mods) -
         && !appinfo::process_info().is_some_and(|i| i.is_terminal)
 }
 
+/// `TF_CONVERSIONMODE_NATIVE`: Chinese, not letters.
+#[cfg(windows)]
+const CONVERSION_NATIVE: i32 = 1;
+
 #[cfg(windows)]
 fn ascii_on_last_config() -> bool {
     client::last_config().is_none_or(|c| c.ascii_on())
@@ -768,7 +773,7 @@ pub(crate) fn decide_test_key_down(
     // decide as scheme 1 while idle and connect first; `eat_after_ready` then settles the key under the live scheme,
     // so neither a cold thread nor a stale scheme-0 slot passes Caps keys through when the live host is scheme 1.
     let idle = !has_comp && !window && !has_pending_key;
-    let route_as_s1 = mods.caps && idle && live_cfg.is_none_or(|cfg| cfg.key_scheme != 1);
+    let route_as_s1 = mods.caps && idle && live_cfg.is_none_or(|cfg| !keys::caps_types_zhuyin(Some(cfg.key_scheme)));
     let route_scheme = if route_as_s1 { Some(1) } else { scheme };
     let mods = keys::route_caps(vk, mods, route_scheme, ascii_mode, idle);
     let composing = has_comp || window || has_pending_key;
@@ -821,7 +826,7 @@ pub(crate) fn key_down_needs_ready(
     live_cfg: Option<ClientConfig>,
     page_keys_open: bool,
 ) -> bool {
-    if !raw_mods.caps || !idle || ascii_mode || live_cfg.is_some_and(|c| c.key_scheme == 1) {
+    if !raw_mods.caps || !idle || ascii_mode || live_cfg.is_some_and(|c| keys::caps_types_zhuyin(Some(c.key_scheme))) {
         return false;
     }
     let mods = keys::route_caps(vk, raw_mods, Some(1), false, true);
@@ -1082,6 +1087,12 @@ pub struct TextService {
     /// `ITfSource` of `GUID_COMPARTMENT_KEYBOARD_OPENCLOSE` and its advise cookie (broken in `unadvise()`).
     openclose_source: RefCell<Option<ITfSource>>,
     openclose_cookie: Cell<Option<u32>>,
+    /// The same for `GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION`, whose native bit is the other way Windows and other programs say Chinese or
+    /// English (docs/spec/windows-tip.md §3.14). Here English is `OPENCLOSE` 0, so the bit is put back on and the change taken as one of `OPENCLOSE`.
+    conversion_sink: RefCell<Option<(ITfSource, u32)>>,
+    /// The native bit was taken away by another program and `take_outside_mode` is yet to run.
+    outside_english: Cell<bool>,
+    mode_timer_armed: Cell<bool>,
     /// Re-entrancy guard set while programmatic `OPENCLOSE` writes run (`set_open_val`).
     reconciling_openclose: Cell<bool>,
     /// Last `GUID_COMPARTMENT_KEYBOARD_OPENCLOSE` state observed or written by this instance
@@ -1173,6 +1184,8 @@ thread_local! {
     static LAYOUT_UNADVISE_TIMER: RefCell<Option<(usize, ComObject<TextService>)>> = const { RefCell::new(None) };
     /// UI thread one-shot timer (`NULL_FOCUS_GRACE_MS`) for deferred composition teardown on `OnSetFocus(NULL)`.
     static NULL_FOCUS_TIMER: RefCell<Option<(usize, ComObject<TextService>)>> = const { RefCell::new(None) };
+    /// UI thread one-shot timer for `take_outside_mode`: a compartment cannot be written while its change is being told.
+    static MODE_TIMER: RefCell<Option<(usize, ComObject<TextService>)>> = const { RefCell::new(None) };
 }
 
 /// The poll timer (a thread timer: it runs on this UI thread, from the host app's message loop, never inside a key's exchange). A timer whose instance is
@@ -1321,6 +1334,32 @@ unsafe extern "system" fn null_focus_timer(_hwnd: HWND, _msg: u32, id: usize, _t
     );
 }
 
+#[cfg(windows)]
+unsafe extern "system" fn mode_timer(_hwnd: HWND, _msg: u32, id: usize, _time: u32) {
+    guard::run(
+        (),
+        || {
+            // SAFETY: a timer of this thread.
+            unsafe {
+                let _ = KillTimer(None, id);
+            }
+            mark_timer_tls_touched();
+            let svc = MODE_TIMER
+                .try_with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take_if(|(timer, _)| *timer == id).map(|(_, svc)| svc)))
+                .ok()
+                .flatten();
+            if let Some(svc) = svc {
+                svc.mode_timer_armed.set(false);
+                let _ = svc.guarded(|| {
+                    svc.take_outside_mode();
+                    Ok(())
+                });
+            }
+        },
+        || {},
+    );
+}
+
 /// What one asynchronous edit session of the poll timer sees of TSF and the pipe (`poll::Port`).
 #[cfg(windows)]
 struct PollSession<'a> {
@@ -1431,6 +1470,9 @@ impl TextService {
             focus_cookie: Cell::new(None),
             openclose_source: RefCell::new(None),
             openclose_cookie: Cell::new(None),
+            conversion_sink: RefCell::new(None),
+            outside_english: Cell::new(false),
+            mode_timer_armed: Cell::new(false),
             reconciling_openclose: Cell::new(false),
             last_openclose: Cell::new(true),
             atom: Cell::new(0),
@@ -1638,7 +1680,8 @@ fn packet_char() -> Option<char> {
 #[cfg(windows)]
 fn read_mods() -> Mods {
     // SAFETY: plain query; the low bit of VK_CAPITAL is the toggle.
-    let caps = unsafe { GetKeyState(0x14) } & 1 != 0;
+    // A test must not depend on the light of the keyboard it runs at.
+    let caps = !cfg!(test) && unsafe { GetKeyState(0x14) } & 1 != 0;
     Mods { shift: down(0x10), ctrl: down(0x11), alt: down(0x12), win: down(0x5B) || down(0x5C), caps }
 }
 
@@ -2284,6 +2327,73 @@ impl TextService_Impl {
                 }
             }
         });
+    }
+
+    fn kill_mode_timer(&self) {
+        if !self.mode_timer_armed.replace(false) {
+            return;
+        }
+        mark_timer_tls_touched();
+        let _ = MODE_TIMER.try_with(|cell| {
+            if let Some((id, _)) = cell.try_borrow_mut().ok().and_then(|mut slot| slot.take()) {
+                // SAFETY: a thread timer set by this thread.
+                unsafe {
+                    let _ = KillTimer(None, id);
+                }
+            }
+        });
+    }
+
+    fn arm_mode_timer(&self) {
+        mark_timer_tls_touched();
+        let _ = MODE_TIMER.try_with(|cell| {
+            let Ok(mut slot) = cell.try_borrow_mut() else { return };
+            let existing = slot.as_ref().map_or(0, |(id, _)| *id);
+            // SAFETY: thread timer; the procedure is guarded and the DLL stays loaded (`tip::attempted()`).
+            let id = unsafe { SetTimer(None, existing, USER_TIMER_MINIMUM, Some(mode_timer)) };
+            if id != 0 {
+                *slot = Some((id, self.to_object()));
+                self.mode_timer_armed.set(true);
+            }
+        });
+    }
+
+    /// Whether the conversion mode has its native bit; `None` when nobody has set the mode.
+    fn native_mode(&self) -> Option<bool> {
+        let cm = self.thread_mgr.borrow().as_ref().and_then(|m| m.cast::<ITfCompartmentMgr>().ok())?;
+        // SAFETY: live interfaces.
+        let v: VARIANT = unsafe { cm.GetCompartment(&GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION).ok()?.GetValue().ok()? };
+        i32::try_from(&v).ok().map(|n| n & CONVERSION_NATIVE != 0)
+    }
+
+    /// Puts the native bit on, the other bits as they are. Never inside a compartment's `OnChange`.
+    fn keep_native_mode(&self, mgr: &ITfThreadMgr) {
+        let Ok(cm) = mgr.cast::<ITfCompartmentMgr>() else { return };
+        let was = self.reconciling_openclose.replace(true);
+        // SAFETY: live interfaces; a failure leaves the compartment as it was.
+        unsafe {
+            if let Ok(c) = cm.GetCompartment(&GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION) {
+                let mode = c.GetValue().ok().and_then(|v| i32::try_from(&v).ok()).unwrap_or(0);
+                if mode & CONVERSION_NATIVE == 0 {
+                    let _ = c.SetValue(self.tid.get(), &VARIANT::from(mode | CONVERSION_NATIVE));
+                }
+            }
+        }
+        self.reconciling_openclose.set(was);
+    }
+
+    /// Another program took the native bit away: English here, as a tap of Shift makes it, and the bit goes back on, so that `OPENCLOSE` alone says
+    /// which it is and Ctrl+Space, Shift and the other program all turn it back in one step.
+    fn take_outside_mode(&self) {
+        let english = self.outside_english.replace(false);
+        if !self.active.get() || self.native_mode() != Some(false) {
+            return;
+        }
+        let Some(mgr) = self.thread_mgr.borrow().clone() else { return };
+        self.keep_native_mode(&mgr);
+        if english && self.keyboard_open() && !self.thread_unfocused.get() && !keyboard_elsewhere_now() && !self.focused_dim().is_some_and(|d| self.is_ascii_dim(&d)) {
+            self.toggle_ascii_from_langbar();
+        }
     }
 
     fn schedule_layout_unadvise(&self) {
@@ -3589,6 +3699,7 @@ impl TextService_Impl {
             // The keyboard is "open"; while this compartment reads closed, the key sinks pass keys through.
             Self::set_open(mgr, tid);
             self.last_openclose.set(true);
+            self.keep_native_mode(mgr);
             // Subscribe to OPENCLOSE changes on the compartment's own ITfSource (fail-soft).
             if let Ok(cm) = mgr.cast::<ITfCompartmentMgr>() {
                 if let Ok(comp) = cm.GetCompartment(&GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) {
@@ -3598,6 +3709,13 @@ impl TextService_Impl {
                                 *self.openclose_source.borrow_mut() = Some(oc_src);
                                 self.openclose_cookie.set(Some(cookie));
                             }
+                        }
+                    }
+                }
+                if let Ok(src) = cm.GetCompartment(&GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION).and_then(|c| c.cast::<ITfSource>()) {
+                    if let Ok(sink) = self.to_interface::<ITfCompartmentEventSink>().cast::<IUnknown>() {
+                        if let Ok(cookie) = src.AdviseSink(&ITfCompartmentEventSink::IID, &sink) {
+                            *self.conversion_sink.borrow_mut() = Some((src, cookie));
                         }
                     }
                 }
@@ -3641,6 +3759,7 @@ impl TextService_Impl {
             self.last_openclose.set(open);
             self.unattributed_close.set(false);
         }
+        self.keep_native_mode(mgr);
         was_closed
     }
 
@@ -3718,6 +3837,13 @@ impl TextService_Impl {
         let oc_cookie = self.openclose_cookie.take();
         if let (Some(src), Some(cookie)) = (oc_src, oc_cookie) {
             // SAFETY: live `ITfSource` on `GUID_COMPARTMENT_KEYBOARD_OPENCLOSE`; zero `RefCell` borrows held.
+            unsafe {
+                let _ = src.UnadviseSink(cookie);
+            }
+        }
+        let conversion = self.conversion_sink.borrow_mut().take();
+        if let Some((src, cookie)) = conversion {
+            // SAFETY: live `ITfSource` of the conversion mode; zero `RefCell` borrows held.
             unsafe {
                 let _ = src.UnadviseSink(cookie);
             }
@@ -3804,6 +3930,8 @@ impl TextService_Impl {
             self.kill_present_timer();
             self.kill_inertia_timer();
             self.kill_layout_unadvise_timer();
+            self.kill_mode_timer();
+            self.outside_english.set(false);
             modehint::destroy();
             self.unadvise();
             client::close();
@@ -5259,10 +5387,14 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
             }
             // SAFETY: checked non-null; TSF passes a valid GUID pointer.
             let guid = unsafe { *rguid };
-            if guid != GUID_COMPARTMENT_KEYBOARD_OPENCLOSE {
+            if !self.active.get() || self.reconciling_openclose.get() {
                 return Ok(());
             }
-            if !self.active.get() || self.reconciling_openclose.get() {
+            if guid == GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION && self.native_mode() == Some(false) {
+                self.outside_english.set(true);
+                self.arm_mode_timer();
+            }
+            if guid != GUID_COMPARTMENT_KEYBOARD_OPENCLOSE {
                 return Ok(());
             }
             let open = self.keyboard_open();
@@ -6579,6 +6711,13 @@ mod tests {
         assert!(f(0x41, caps, true, false, Some(s0)));
         // Live scheme 1 already routes correctly.
         assert!(!f(0x41, caps, true, false, Some(s1)));
+        // So does live scheme 3, which takes the same keys as without Caps, marks included.
+        let s3 = ClientConfig { key_scheme: 3, ..ClientConfig::default() };
+        assert!(!f(0x41, caps, true, false, Some(s3)));
+        for vk in [0x41u32, 0x57, 0xDE, 0xDB, 0xDC, 0xBC] {
+            assert!(eat_after_ready(vk, caps, &s3, false, false) && eat_after_ready(vk, Mods::default(), &s3, false, false), "vk {vk:#x}");
+            assert!(decide_test_key_down(vk, caps, false, false, false, false, false, false, Some(s3), Some(3)) == TestKeyDecision::NeedReadyCheck, "vk {vk:#x}");
+        }
         // Keys the core never takes do not wake the host: F1, idle Space, Shift+letter.
         assert!(!f(0x70, caps, true, false, None));
         assert!(!f(0x20, caps, true, false, None));

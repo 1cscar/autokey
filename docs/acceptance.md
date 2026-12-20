@@ -16,6 +16,8 @@
 
 `tools/tsf-harness/apps/run.ps1 -Out <資料夾>` 開一個自己的視窗，用真正的鍵盤事件在 Chromium（WebView2，與 Edge、Chrome 同一套引擎）、WinForms、RichEdit 與 WPF 的文字欄打字，由 Windows 選用輸入法。每個鍵送出前都確認自己在最前面，否則停止；電腦 20 秒沒人使用才開始，結束後還原輸入法。`-Trace` 列出網頁實際收到的標點按鍵，可看出有沒有改鍵工具介入。
 
+`-Modes` 改測中英文狀態：單按 `Shift`、`Ctrl+空白`、由別的程式切換（`WM_IME_CONTROL`）、`Caps Lock`，以及和微軟注音互換之後兩邊都能打注音。它會按兩次 `Caps Lock`，結束時燈和原來一樣。
+
 測不到的是各家 App 自己的編輯器（Word、LINE、Google 文件、VS Code）。
 
 ## 1. 安裝

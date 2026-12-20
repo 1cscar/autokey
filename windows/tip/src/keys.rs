@@ -406,7 +406,13 @@ pub fn passthrough_ascii(vk: u32, m: Mods) -> Option<char> {
     None
 }
 
-/// Caps Lock on, key scheme 1 (the Windows default), Chinese mode (`!effective_ascii`), without Ctrl: clears `caps` so
+/// The key schemes in which Caps Lock does not stop Zhuyin, as in Microsoft Bopomofo: 1, and 3 (docs/spec/mobile-scheme.md §4), whose English has its own
+/// mode. A program that makes Caps Lock a language key can leave its light on without anyone having asked for capitals.
+pub const fn caps_types_zhuyin(scheme: Option<u8>) -> bool {
+    matches!(scheme, Some(1 | 3))
+}
+
+/// Caps Lock on, key scheme 1 (the Windows default) or 3, Chinese mode (`!effective_ascii`), without Ctrl: clears `caps` so
 /// plain Zhuyin keys compose and un-claimed keys (such as `Shift+` symbols and `Space`) pass through to Windows as with
 /// Caps off, matching Microsoft Bopomofo's default half-width behaviour. Every other case (scheme 0/2 or `None`, English mode,
 /// or Ctrl) returns `raw` untouched so `may_eat` keeps refusing `MOD_CAPS` (rule 1).
@@ -416,7 +422,7 @@ pub fn passthrough_ascii(vk: u32, m: Mods) -> Option<char> {
 /// core's rule 2n handles it (an upper-case letter; Microsoft Bopomofo gives lower case there, which needs a core change).
 pub fn route_caps(vk: u32, raw: Mods, scheme: Option<u8>, effective_ascii: bool, idle: bool) -> Mods {
     let shift_letter = idle && raw.shift && (0x41..=0x5A).contains(&vk);
-    if raw.caps && scheme == Some(1) && !effective_ascii && !raw.ctrl && !shift_letter {
+    if raw.caps && caps_types_zhuyin(scheme) && !effective_ascii && !raw.ctrl && !shift_letter {
         Mods { caps: false, ..raw }
     } else {
         raw
@@ -1215,6 +1221,8 @@ mod tests {
         ] {
             assert!(route_caps(0xBC, m, scheme, ascii, true) == m, "scheme {scheme:?} ascii {ascii}");
         }
+        // Scheme 3 as scheme 1.
+        assert!(route_caps(0x41, caps, Some(3), false, true) == cleared(caps) && route_caps(0x41, caps, Some(3), true, true) == caps);
         // Caps off: untouched whatever the scheme.
         assert!(route_caps(0x41, Mods { shift: true, ..plain() }, Some(1), false, true) == Mods { shift: true, ..plain() });
     }
