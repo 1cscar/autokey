@@ -419,3 +419,7 @@ gh workflow run latency-gate.yml --ref main -f a_tree=<完整 SHA> -f a_release_
 
 - `python3 scripts/ci/latency_gate.py --self-test`（`make test-python` 與 workflow 的 `inputs` job 都跑）：各個解析器、輸入檢查（合格的三種組合；長度不對、大寫、分支名、結尾換行、資產名含 `/`、空白或引號、一組只給一部分、base 等於 head、輪數超出範圍、兩組都沒給，各自被拒）、判定（新舊都不過 128 音節測試時不判並附註；舊的過而新的不過時 FAIL；長前文 p95 到 300 ms 時 FAIL；每鍵差超過 1 ms 時 FAIL；只給一組時表上只有那一組的列）。
 - 改 workflow 後跑 `actionlint -shellcheck="" .github/workflows/ci.yml`（不得有訊息；預設帶 `shellcheck` 時有 3 條既有 `info` 提示）與 `actionlint .github/workflows/latency-gate.yml`（不認得 `xcode-27` 標籤，其餘不得有訊息）。
+
+## 本專案的 Windows 建置
+
+`build-msi.ps1 binaries -Pgo`（只限 x64）先建一份會記錄的核心，跑 `core/examples/pgo_train.rs` 在公開文字上打字，再用這份紀錄編譯 `shanjie-host.exe`。需要 `rustup component add llvm-tools`，多花幾分鐘；紀錄不進版控。2026-12-20 在同一台電腦上，省略聲調的核心每鍵 P95 由 8.3 ms 降到 4.8 ms；完整 LTO 加 `codegen-units = 1` 沒有可分辨的差別，所以沒有採用。

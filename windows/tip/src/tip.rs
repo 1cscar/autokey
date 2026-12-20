@@ -3864,6 +3864,9 @@ impl TextService_Impl {
             timing::diag(if open { timing::EV_TEST_CONTEXT } else { timing::EV_TEST_CLOSED });
             return Ok(false);
         }
+        if self.packet_ends_composition(ctx, vk) {
+            return Ok(false);
+        }
         let mods = read_mods();
         if clears_simplified_hotkey_held_on_down(vk, mods, shift_tap::is_repeat_lparam(lparam.0)) {
             self.simplified_hotkey_held.set(None);
@@ -4033,7 +4036,15 @@ impl TextService_Impl {
         self.handle_shift_up(pic, wparam, lparam)
     }
 
-    fn key_down(&self, pic: Ref<'_, ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<bool> {
+    /// docs/spec/mobile-scheme.md §4: `keys::before_packet`, done in whichever of the two key calls comes first. True: the character goes to the app.
+    fn packet_ends_composition(&self, ctx: &ITfContext, vk: u32) -> bool {
+        let composing = self.comp.borrow().is_some() || self.sel_open.get() || client::has_pending_key();
+        let Some(end) = keys::before_packet(vk, last_key_scheme(), composing, self.is_ascii_mode(ctx)) else { return false };
+        let _ = self.key_down(Some(ctx), WPARAM(end as usize), LPARAM(1));
+        self.space_held.set(false);
+        true
+    }
+    fn key_down(&self, pic: Option<&ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<bool> {
         let vk = wparam.0 as u32;
         if self.observe_shift_or_interrupt_down(vk, lparam) {
             self.simplified_hotkey_held.set(None);
@@ -4052,7 +4063,7 @@ impl TextService_Impl {
             timing::diag(timing::EV_KD_UNUSABLE);
             return Ok(false);
         }
-        let Ok(ctx) = pic.ok() else {
+        let Some(ctx) = pic else {
             self.simplified_hotkey_held.set(None);
             return Ok(false);
         };
@@ -4066,6 +4077,9 @@ impl TextService_Impl {
         if !Self::context_usable(&ctx) {
             self.last_char_kind.set(LastCharKind::Unknown);
             timing::diag(if open { timing::EV_KD_CONTEXT } else { timing::EV_KD_CLOSED });
+            return Ok(false);
+        }
+        if self.packet_ends_composition(&ctx, vk) {
             return Ok(false);
         }
         if keys::is_held_space(vk, shift_tap::is_repeat_lparam(lparam.0), self.space_held.get()) {
@@ -4988,7 +5002,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         self.guarded_key(|| self.test_key_up(pic, wparam, lparam))
     }
     fn OnKeyDown(&self, pic: Ref<'_, ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
-        self.guarded_key(|| self.key_down(pic, wparam, lparam))
+        self.guarded_key(|| self.key_down(pic.as_ref(), wparam, lparam))
     }
     fn OnKeyUp(&self, pic: Ref<'_, ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         self.guarded_key(|| self.key_up(pic, wparam, lparam))

@@ -4122,6 +4122,7 @@ impl Engine {
         self.pinyin.trim_caches(self.layout != Layout::Pinyin);
         // Drop rebuildable lazy caches.
         self.en_index = None;
+        self.mob_spans = Default::default();
         if self.drun.is_none() {
             self.d_reuse = Default::default();
         }

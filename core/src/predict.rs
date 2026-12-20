@@ -2490,12 +2490,45 @@ pub(crate) struct SegWord {
     pub(crate) wid: Option<u32>,
 }
 
-/// The `limit` likeliest words of exactly one syllable per unit, without a context: the lattice scores them in theirs.
-pub(crate) fn segment_words(idx: &Index, units: &[Unit], limit: usize) -> Vec<SegWord> {
-    // Tier 2 is this call's alone in `Mode::MX`: a bucket is in order of `lp`, so the scan stops when it is full.
-    tiered(idx, units, Mode::MX, limit, None, |_, max_tier| max_tier > 0, |Hit(e, _), max_tier| (max_tier > 0).then_some((2, e.lp)))
-        .into_iter()
-        .map(|(h, lp, _)| SegWord { word: idx.hword(h).to_string(), reading: idx.reading_names(h), lp, wid: (h.0.wid != u32::MAX).then_some(h.0.wid) })
+/// The entries of one bucket apart by word length, each list in the bucket's order (by `lp`). A bucket has tens of thousands of entries and few of
+/// them are long, so a span of many units would read nearly all of it to find no word.
+pub(crate) struct ByLength(Vec<Vec<Pos>>);
+
+/// `max` is the longest word kept. `None` without a bucket.
+pub(crate) fn by_length(idx: &Index, first: &[char], max: usize) -> Option<ByLength> {
+    let mut bucket = idx.bucket(first)?;
+    let mut of = vec![Vec::new(); max + 1];
+    while let Some(p) = bucket.next_pos() {
+        if let Some(v) = of.get_mut(bucket.hit_scan(p).0.wlen as usize) {
+            v.push(p);
+        }
+    }
+    of.iter_mut().for_each(Vec::shrink_to_fit);
+    Some(ByLength(of))
+}
+
+/// The `limit` likeliest words of exactly one syllable and one character per unit, without a context: the lattice scores them in theirs.
+/// `of` is `by_length` of the first unit's symbols.
+pub(crate) fn segment_words(idx: &Index, of: &ByLength, units: &[Unit], limit: usize) -> Vec<SegWord> {
+    let Some((bucket, list)) = units.first().and_then(|u| idx.bucket(u.chars.as_slice())).zip(of.0.get(units.len())) else { return Vec::new() };
+    let mut seen: Vec<u32> = Vec::with_capacity(limit);
+    let mut out: Vec<(f64, Pos)> = Vec::with_capacity(limit);
+    for &p in list {
+        let h = bucket.hit(p);
+        if compat_in(units, Mode::MX, &bucket.syl_ids(&h), |s| idx.syl(s)) && !bucket.excluded(&h) && !seen.contains(&h.0.wix) {
+            seen.push(h.0.wix);
+            out.push((h.0.lp, p));
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    out.sort_by(|a, b| hit_order(idx, &bucket, a, b));
+    out.into_iter()
+        .map(|(lp, p)| {
+            let h = bucket.hit(p);
+            SegWord { word: idx.hword(h).to_string(), reading: idx.reading_names(h), lp, wid: (h.0.wid != u32::MAX).then_some(h.0.wid) }
+        })
         .collect()
 }
 
@@ -2569,6 +2602,14 @@ pub(crate) fn predict_next_word(
 /// that needs it pays), each tier ordered by (-score, word length, reading, word) and cut to `limit`, the tiers
 /// in order, at most `limit` in all: (entry, score, tier). When `max_chars` is `Some(mc)`, words longer than `mc` characters are skipped
 /// during the scan before `limit`. Shared by `predict`, `predict_digits` and `predict_english`.
+/// Best score first. Equal in score, word length and reading: the word's bytes (the `wix` order is the byte order inside the core's part only).
+fn hit_order(idx: &Index, bucket: &Merge<'_>, a: &(f64, Pos), b: &(f64, Pos)) -> Ordering {
+    b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal).then_with(|| {
+        let (x, y) = (bucket.hit(a.1), bucket.hit(b.1));
+        x.0.wlen.cmp(&y.0.wlen).then_with(|| idx.rk(x).cmp(&idx.rk(y))).then_with(|| if !x.1 && !y.1 { x.0.wix.cmp(&y.0.wix) } else { idx.hword(x).cmp(&idx.hword(y)) })
+    })
+}
+
 fn tiered<'i>(
     idx: &'i Index,
     units: &[Unit],
@@ -2654,13 +2695,7 @@ fn tiered<'i>(
     }
     let mut out: Vec<(Hit, f64, usize)> = Vec::new();
     for (t, tier) in tiers.iter_mut().enumerate() {
-        // Equal in score, word length and reading: the word's bytes (the `wix` order is the byte order inside the core's part only).
-        let order = |a: &(f64, Pos), b: &(f64, Pos)| {
-            b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal).then_with(|| {
-                let (x, y) = (bucket.hit(a.1), bucket.hit(b.1));
-                x.0.wlen.cmp(&y.0.wlen).then_with(|| idx.rk(x).cmp(&idx.rk(y))).then_with(|| if !x.1 && !y.1 { x.0.wix.cmp(&y.0.wix) } else { idx.hword(x).cmp(&idx.hword(y)) })
-            })
-        };
+        let order = |a: &(f64, Pos), b: &(f64, Pos)| hit_order(idx, &bucket, a, b);
         if tier.len() > limit && limit > 0 {
             tier.select_nth_unstable_by(limit - 1, order);
             tier.truncate(limit);

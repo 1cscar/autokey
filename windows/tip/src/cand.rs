@@ -2032,6 +2032,7 @@ fn show_inner(v: &Show, on_action: Option<ActionCb>) -> bool {
         set_shown(true);
     }
     announce(hwnd, if was_shown { EVENT_OBJECT_IME_CHANGE } else { EVENT_OBJECT_IME_SHOW });
+    crate::narrate::candidate(hwnd, v.items.get(v.selected.unwrap_or(0)));
     timing::record(timing::EV_CAND_UPDATE, v.t_out, timing::now_us());
     // Event 68: the composition rectangle and the window's corner, six lines of one number each (i32 as u32, so a monitor left of or above the primary one fits).
     for n in [v_rect.left, v_rect.top, v_rect.right, v_rect.bottom, x, y] {
@@ -2503,6 +2504,27 @@ mod tests {
             assert!(log.borrow().is_empty(), "hidden window must ignore clicks and wheel");
         }
         destroy();
+    }
+
+    /// What drawing key scheme 3's windows costs, by hand.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "run by hand: times the candidate windows"]
+    fn time_mobile_windows() {
+        let (d2d, dw) = factories().expect("Direct2D and DirectWrite");
+        let items: Vec<Vec<u16>> = (0..45).map(|i| "明天每天媒體碼頭馬桶木頭某天饅頭麵條".chars().skip(i % 17).take(2).collect::<String>().encode_utf16().collect()).collect();
+        let m = Metrics::for_mobile(144, candlayout::SizeClass::Standard);
+        for (mode, n, sel) in [(Mode::HorizontalPred, 9, None), (Mode::HorizontalPred, 9, Some(1)), (Mode::HorizontalCandExpand, 45, Some(12))] {
+            let mut t: Vec<f64> = (0..300)
+                .map(|_| {
+                    let at = std::time::Instant::now();
+                    draw_mode(&d2d, &dw, &m, mode, &items[..n], &[], sel, None, FooterSpec::from_parts(mode, 0, n as u32, 3, true), true, 1920, 1040).expect("a frame");
+                    at.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            t.sort_by(f64::total_cmp);
+            println!("{n} items, selected {sel:?}: p50 {:.2} ms, p95 {:.2} ms", t[150], t[285]);
+        }
     }
 
     /// docs/spec/mobile-scheme.md §8, by eye: draws key scheme 3's windows off screen into one picture (`SHANJIE_SHEET`, a .bmp path). Fixed words only.

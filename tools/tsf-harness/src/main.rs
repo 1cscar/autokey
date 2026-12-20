@@ -8,7 +8,7 @@
 //! With `--installed` the folder is the installed product's: Windows itself loads the registered text service into this process alone (the user's
 //! choice of input method stays) and gives it the keys. A 32-bit build of this program checks the 32-bit DLL.
 //!
-//!   tsf-harness <folder with shanjie_tip.dll, shanjie-host.exe and data> [--installed] [--shot <file.bmp>] [--soak <keys>]
+//!   tsf-harness <folder with shanjie_tip.dll, shanjie-host.exe and data> [--installed] [--shot <file.bmp>] [--soak <keys>] [--pinyin | --idle]
 use std::{cell::RefCell, ffi::c_void, path::PathBuf, rc::Rc, time::{Duration, Instant}};
 use windows::{
     core::*,
@@ -211,7 +211,10 @@ impl App {
     }
     /// One key-down as a message loop gives it; whether the text service ate it. A key it leaves goes to the control.
     fn down(&self, vk: u32, shift: bool, repeat: bool) -> bool {
-        self.modifiers(shift, false);
+        self.down_with(vk, shift, false, repeat)
+    }
+    fn down_with(&self, vk: u32, shift: bool, ctrl: bool, repeat: bool) -> bool {
+        self.modifiers(shift, ctrl);
         let (w, l) = (WPARAM(vk as usize), Self::lparam(vk, repeat, false));
         let t = Instant::now();
         let eaten = match &self.installed {
@@ -442,7 +445,9 @@ fn main() -> Result<()> {
         let ready = app.wait_ready(if args.iter().any(|a| a == "--pinyin") { "a" } else { "ㄇ" }, 60);
         println!("host answered after {ready:?}");
         if ready.is_some() {
-            if args.iter().any(|a| a == "--pinyin") {
+            if args.iter().any(|a| a == "--idle") {
+                idle(&mut app);
+            } else if args.iter().any(|a| a == "--pinyin") {
                 pinyin(&mut app);
             } else {
             run(&mut app, top, opt("--shot"), opt("--soak").and_then(|n| n.parse().ok()).unwrap_or(2000));
@@ -506,6 +511,28 @@ fn english(app: &mut App) {
     app.clear();
 }
 
+/// The first keys after a pause long enough for the host to give its memory back (`IDLE_TRIM_AFTER_SECS`, looked at every 30 s).
+fn idle(app: &mut App) {
+    for round in 0..3 {
+        app.ty("jaaw ");
+        app.clear();
+        let mem = |app: &App| app.host().map(|(_, h)| unsafe {
+            let mut c = PROCESS_MEMORY_COUNTERS::default();
+            let _ = K32GetProcessMemoryInfo(h, &mut c, size_of::<PROCESS_MEMORY_COUNTERS>() as u32);
+            let _ = CloseHandle(h);
+            c.WorkingSetSize / (1 << 20)
+        });
+        let before = mem(app);
+        pump(100_000);
+        let after = mem(app);
+        app.times.borrow_mut().clear();
+        app.ty("jaaw ");
+        let t: Vec<String> = app.times.borrow().iter().map(|x| format!("{x:.1}")).collect();
+        app.check("after a pause the first key is answered in 50 ms", app.times.borrow().first().is_some_and(|&x| x <= 50.0), (round, before, after, t.join(" ")));
+        app.clear();
+    }
+}
+
 /// docs/spec/mobile-scheme.md §10, with `Layout` 3 set for the host that was started.
 fn pinyin(app: &mut App) {
     let t = |s: &str| {
@@ -557,6 +584,22 @@ fn run(app: &mut App, top: HWND, picture: Option<String>, soak: usize) {
     app.up(0xBC);
     let m = app.text();
     app.check("A10 a mark sends the word, then itself", m.strip_suffix('，').is_some_and(|w| han(w) && w.chars().count() == 2), &m);
+    let marks: Vec<(u32, bool, char)> = vec![(0xBC, false, '，'), (0xBE, false, '。'), (0xBA, false, '；'), (0xDE, false, '、'), (0xBF, true, '？'), (0x31, true, '！')];
+    let wrong: Vec<String> = marks
+        .into_iter()
+        .filter_map(|(vk, shift, mark)| {
+            t("aw");
+            app.down_with(vk, shift, true, false);
+            app.up(vk);
+            let m = app.text();
+            (!m.strip_suffix(mark).is_some_and(|w| han(w) && w.chars().count() == 2)).then_some(m)
+        })
+        .collect();
+    app.check("the Ctrl marks of Microsoft Bopomofo, which Mac-style key programs send", wrong.is_empty(), wrong);
+    t("aw");
+    let eaten = app.down(0xE7, false, false); // a character another program puts in: this harness types none, only what comes before it shows
+    let m = app.text();
+    app.check("a character put in by a program comes after the word, not inside it", !eaten && han(&m) && m.chars().count() == 2 && app.window().is_none(), (eaten, m));
     t("aw");
     app.down(0x20, false, false);
     for _ in 0..15 {

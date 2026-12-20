@@ -1,6 +1,7 @@
 //! Hit rates of key scheme 3 (docs/spec/mobile-scheme.md §7) on the words of `shanjie-eval --abbr A|C --abbr-engine-dump`:
 //!   cargo run --release -p core --example mobile_eval -- <dump.tsv> [more]
 //! With `--time` first: the time of each key of the same units typed on without a break, ten at a time, by how many units are unfinished.
+//! The data is mapped whole, as the Windows host has it.
 //! Reads columns 2 (the word in front), 4 (the units) and 5 (the answer); types the units after that word and looks the answer up in the list.
 use core::engine::*;
 use std::path::Path;
@@ -8,7 +9,7 @@ use std::path::Path;
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let packs = root.join("data/packs");
-    let mut e = Engine::new_with_packs(&root.join("data/lexicon"), Layout::Standard, Some((&packs, PACK_ACG | PACK_IT | PACK_MEME | PACK_BEAUTY))).unwrap();
+    let mut e = Engine::new_with_mode(&root.join("data/lexicon"), Layout::Standard, Some((&packs, PACK_ACG | PACK_IT | PACK_MEME | PACK_BEAUTY)), AssetMode::SpeedFirst).unwrap();
     e.load_lm(&root.join("data/lm/bigram.sjlm")).unwrap();
     e.set_learning(false);
     e.set_abbreviation(true).unwrap();

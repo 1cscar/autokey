@@ -516,3 +516,27 @@ fn random_english_keys_hold_the_invariants() {
         open = o.preedit;
     }
 }
+
+/// docs/spec/mobile-scheme.md §4: the Ctrl marks of Microsoft Bopomofo, idle, with a word open and with an item chosen; other Ctrl keys are the app's.
+#[test]
+fn the_ctrl_marks_of_microsoft_bopomofo_work() {
+    const CTRL: u32 = 2;
+    let marks = [(',', CTRL, '，'), ('.', CTRL, '。'), (';', CTRL, '；'), ('\'', CTRL, '、'), ('[', CTRL, '【'), (']', CTRL, '】'), ('1', CTRL | 1, '！'), ('/', CTRL | 1, '？'), (';', CTRL | 1, '：')];
+    for (layout, open) in [(Layout::Standard, "aw"), (Layout::Pinyin, "mingtian")] {
+        let mut e = engine(layout);
+        for (ch, m, mark) in marks {
+            assert_eq!(e.key(Key::ch(ch, m)).unwrap().commit, mark.to_string(), "{open} idle {ch}");
+            let first = ty(&mut e, open).candidates[0].clone();
+            assert_eq!(e.key(Key::ch(ch, m)).unwrap().commit, format!("{first}{mark}"), "{open} open {ch}");
+            ty(&mut e, open);
+            let o = key(&mut e, KeyKind::Tab);
+            let second = o.candidates[o.selected.unwrap()].clone();
+            assert_eq!(e.key(Key::ch(ch, m)).unwrap().commit, format!("{second}{mark}"), "{open} chosen {ch}");
+        }
+        assert!(!e.key(Key::ch('c', CTRL)).unwrap().handled);
+        ty(&mut e, open);
+        let o = e.key(Key::ch('c', CTRL)).unwrap();
+        assert!(o.commit.is_empty() && !o.preedit.is_empty(), "{open}: Ctrl+C leaves the word open");
+        clear(&mut e);
+    }
+}

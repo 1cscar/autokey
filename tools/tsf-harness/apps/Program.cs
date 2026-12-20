@@ -1,0 +1,234 @@
+// Types with real key events (SendInput) into text fields this program owns: Chromium (WebView2: the engine of Edge and Chrome), WPF and WinForms.
+// Windows picks the text service and hands it the keys, as in any app. Every key is sent only while this program's window is in front; otherwise the
+// run stops. Fixed test text only. The user's input method is put back at the end. Build and run: apps/run.ps1.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using System.Windows.Forms.Integration;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+[ComImport, Guid("71c6e74c-0f28-11d8-a82a-00065b84435c"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IProfileMgr {
+    void ActivateProfile(uint type, ushort lang, ref Guid clsid, ref Guid profile, IntPtr hkl, uint flags);
+    void DeactivateProfile(uint type, ushort lang, ref Guid clsid, ref Guid profile, IntPtr hkl, uint flags);
+    void GetProfile(uint type, ushort lang, ref Guid clsid, ref Guid profile, IntPtr hkl, out Profile p);
+    void EnumProfiles(ushort lang, out IntPtr e);
+    void ReleaseInputProcessor(ref Guid clsid, uint flags);
+    void RegisterProfile();
+    void UnregisterProfile();
+    void GetActiveProfile(ref Guid category, out Profile p);
+}
+[StructLayout(LayoutKind.Sequential)]
+struct Profile { public uint type; public ushort lang; public Guid clsid, profile, category; public IntPtr substitute; public uint caps; public IntPtr hkl; public uint flags; }
+
+static class Native {
+    [StructLayout(LayoutKind.Explicit, Size = 40)] public struct Input { [FieldOffset(0)] public uint type; [FieldOffset(8)] public ushort vk; [FieldOffset(10)] public ushort scan; [FieldOffset(12)] public uint flags; }
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int l, t, r, b; }
+    [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, Input[] i, int size);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint vk, uint kind);
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
+    public delegate bool Each(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(Each f, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+}
+
+class Stop : Exception { public Stop(string m) : base(m) { } }
+
+class Field {
+    public string Name; public bool Password, /* the open word is drawn, not part of the text */ Hidden;
+    public Func<Task> Focus, Clear; public Func<Task<string>> Text;
+}
+
+class Harness : Form {
+    static readonly Guid Clsid = new Guid("ce257edd-b4af-4b81-8ece-17abb9130231"), ProfileId = new Guid("73d7f8c7-44c0-4ee5-93ee-97a35e169c5d");
+    readonly WebView2 web = new WebView2 { Bounds = new Rectangle(10, 10, 860, 330) };
+    readonly TextBox box = new TextBox { Bounds = new Rectangle(10, 350, 420, 30) };
+    readonly RichTextBox rich = new RichTextBox { Bounds = new Rectangle(10, 390, 420, 50) };
+    readonly System.Windows.Controls.TextBox wpf = new System.Windows.Controls.TextBox();
+    readonly ElementHost host = new ElementHost { Bounds = new Rectangle(450, 350, 420, 40) };
+    readonly string shots; int bad, count; static bool trace; static string only;
+
+    Harness(string shots) {
+        this.shots = shots;
+        Text = "簡拼注音 瀏覽器測試（會自動關閉）"; Size = new Size(900, 560); StartPosition = FormStartPosition.Manual; Location = new Point(120, 120); TopMost = true;
+        host.Child = wpf; Controls.Add(web); Controls.Add(box); Controls.Add(rich); Controls.Add(host);
+        Load += async (s, e) => { try { await Run(); } catch (Exception x) { Console.WriteLine("STOPPED " + x.Message); bad++; } Close(); };
+    }
+
+    void Front() { if (Native.GetForegroundWindow() != Handle) throw new Stop("another window is in front; no key was sent to it"); }
+    async Task Key(ushort vk, bool shift = false) {
+        Front();
+        if (shift) await Event(0x10, 0);
+        await Event(vk, 0); await Event(vk, 2);
+        if (shift) await Event(0x10, 2);
+        await Task.Delay(35); // a fast typist
+    }
+    /// One key event, as a keyboard sends it: never in one batch, because programs that remap keys answer each event with events of their own.
+    async Task Event(ushort vk, uint flags) {
+        Front();
+        var i = new Native.Input { type = 1, vk = vk, scan = (ushort)Native.MapVirtualKey(vk, 0), flags = flags };
+        if (Native.SendInput(1, new[] { i }, Marshal.SizeOf(typeof(Native.Input))) != 1) throw new Stop("Windows refused the key");
+        await Task.Delay(8);
+    }
+    [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint size, time; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput i);
+    /// Waits until nobody has used the keyboard or the mouse for 20 seconds.
+    static async Task Idle() {
+        for (int n = 0; ; n++) {
+            var i = new LastInput { size = 8 }; GetLastInputInfo(ref i);
+            if (unchecked((uint)Environment.TickCount - i.time) > 20000) return;
+            if (n == 600) throw new Stop("the computer is in use");
+            await Task.Delay(1000);
+        }
+    }
+    static ushort Vk(char c) {
+        if (c >= 'a' && c <= 'z') return (ushort)(c - 32);
+        if (c >= '0' && c <= '9') return c;
+        switch (c) { case ' ': return 0x20; case '\t': return 9; case '\n': return 13; case '\'': return 0xDE; case '/': return 0xBF; case '.': return 0xBE; case ',': return 0xBC; case ';': return 0xBA; case '-': return 0xBD; }
+        throw new Stop("no key for " + c);
+    }
+    async Task Type(string s) { foreach (var c in s) await Key(Vk(c)); }
+
+    /// The text once it satisfies `want`, or whatever it is after 3 seconds.
+    static async Task<string> Until(Field f, Func<string, bool> want) {
+        var t = Stopwatch.StartNew(); string s;
+        do { s = await f.Text(); if (want(s)) return s; await Task.Delay(15); } while (t.ElapsedMilliseconds < 3000);
+        return s;
+    }
+    static bool Han(string s) { return s.Length > 0 && s.All(c => c >= 0x4E00 && c <= 0x9FFF); }
+    static string Show(string s) { return "\"" + s.Replace("\r", "\\r").Replace("\n", "\\n") + "\""; }
+
+    void Check(Field f, string name, bool ok, string got) { count++; if (!ok) bad++; Console.WriteLine((ok ? "ok    " : "FAIL  ") + f.Name + ": " + name + "  " + got); }
+
+    /// The candidate window: a visible window that came up since `before`, in this program's or the browser's process.
+    static Dictionary<IntPtr, Native.Rect> Windows() {
+        var d = new Dictionary<IntPtr, Native.Rect>();
+        Native.EnumWindows((h, l) => {
+            Native.Rect r; var n = new StringBuilder(200);
+            if (Native.IsWindowVisible(h) && Native.GetWindowRect(h, out r) && r.r - r.l > 40 && r.b - r.t > 15) { Native.GetClassName(h, n, 200); if (n.ToString().StartsWith("Shanjie") && n.ToString().EndsWith("Candidate")) d[h] = r; }
+            return true;
+        }, IntPtr.Zero);
+        return d;
+    }
+    static async Task<Native.Rect?> Candidates(bool want, int ms = 1500) {
+        var t = Stopwatch.StartNew();
+        while (t.ElapsedMilliseconds < ms) { var w = Windows(); if (w.Count > 0 == want) return want ? w.Values.First() : (Native.Rect?)null; await Task.Delay(15); }
+        var last = Windows(); return last.Count > 0 ? last.Values.First() : (Native.Rect?)null;
+    }
+    void Shot(string name) {
+        if (shots == null) return;
+        Front();
+        using (var b = new Bitmap(Width, Height + 160)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(Left, Top, 0, 0, new Size(Width, Height)); b.Save(Path.Combine(shots, name + ".png")); }
+    }
+
+    /// Nothing open, then nothing in the field. Esc alone does nothing in any of these fields.
+    async Task Reset(Field f) { for (int i = 0; i < 3 && (await Candidates(false, 60) != null || i == 0); i++) await Key(0x1B); await f.Clear(); }
+
+    async Task One(Field f, bool first) {
+        await f.Focus(); await Reset(f);
+        if (f.Password) {
+            await Type("aw"); var p = await Until(f, s => s == "aw");
+            Check(f, "a password field gets its keys, no candidates", p == "aw" && await Candidates(false) == null, Show(p)); await Reset(f); return;
+        }
+        if (first) { // the host may still be starting, and the profile change is asynchronous
+            var t = Stopwatch.StartNew();
+            while (t.ElapsedMilliseconds < 20000) { await Type("a"); var s = await Until(f, x => x == "ㄇ"); await Key(0x1B); await Reset(f); if (s == "ㄇ") break; if (t.ElapsedMilliseconds > 19000) throw new Stop("簡拼注音 is not answering"); }
+            Console.WriteLine("ready after " + t.ElapsedMilliseconds + " ms");
+        }
+        await Type("aw"); var sym = await Until(f, s => s == "ㄇㄊ"); var w = await Candidates(true);
+        Check(f, "the first key is not lost and candidates show", (sym == "ㄇㄊ" || f.Hidden && sym == "") && w != null, Show(sym) + (w == null ? " no window" : " window " + w.Value.l + "," + w.Value.t));
+        Shot(f.Name.Replace(' ', '-'));
+        await Type(" "); var a = await Until(f, s => Han(s) && s.Length == 2);
+        Check(f, "Space sends the first candidate once", Han(a) && a.Length == 2 && await Candidates(false) == null, Show(a)); await Reset(f);
+        await Type("au/6wu0' "); a = await Until(f, s => s == "明天"); Check(f, "full Zhuyin", a == "明天", Show(a)); await Reset(f);
+        await Type("jaaw "); a = await Until(f, s => Han(s) && s.Length == 4); Check(f, "a sentence over four initials", Han(a) && a.Length == 4, Show(a)); await Reset(f);
+        await Type("aw\t2"); a = await Until(f, s => Han(s) && s.Length >= 1); Check(f, "Tab and a digit pick", Han(a), Show(a)); await Reset(f);
+        await Type("aw"); await Key(0xBC, true); a = await Until(f, s => s.EndsWith("，")); Check(f, "a mark sends the word, then itself", a.Length == 3 && a.EndsWith("，") && Han(a.Substring(0, 2)), Show(a)); await Reset(f);
+        await Type("aw"); await Key(0x39, true); a = await Until(f, s => s.EndsWith("（")); Check(f, "a bracket follows the word", a.Length == 3 && a.EndsWith("（") && Han(a.Substring(0, 2)), Show(a)); await Reset(f);
+        await Type("aw"); await Key(8); a = await Until(f, s => s == "ㄇ"); Check(f, "Backspace takes one symbol", (a == "ㄇ" || f.Hidden && a == ""), Show(a)); await Key(0x1B); a = await Until(f, s => s == ""); Check(f, "Esc clears it", a == "", Show(a)); await Reset(f);
+        await Type("aw\n"); a = await Until(f, s => s == "ㄇㄊ"); await Task.Delay(100); a = await f.Text(); Check(f, "Enter sends the symbols and no line break", a == "ㄇㄊ", Show(a)); await Reset(f);
+        await Type("aw "); await Until(f, s => Han(s) && s.Length == 2); await Type("au/6wu0' "); a = await Until(f, s => Han(s) && s.Length == 4); Check(f, "words one after another", Han(a) && a.EndsWith("明天"), Show(a));
+        await Key(0x25); await Key(8); a = await Until(f, s => s.Length == 3); Check(f, "the app has the arrows and Backspace again", a.Length == 3 && a.EndsWith("天"), Show(a)); await Reset(f);
+        await Key(0x10); await Type("tomor\t "); a = await Until(f, s => s.TrimEnd(' ', '\u00A0') == "tomorrow" && s.Length == 9); Check(f, "English: Tab and Space send the second candidate", a.Replace('\u00A0', ' ') == "tomorrow ", Show(a)); await Reset(f);
+        await Type("hello "); a = await Until(f, s => s.Replace('\u00A0', ' ') == "hello "); Check(f, "English: Space sends what was typed", a.Replace('\u00A0', ' ') == "hello ", Show(a)); await Key(0x10); await Reset(f);
+        for (int i = 0; i < 12; i++) await Type("aw "); a = await Until(f, s => s.Length == 24); Check(f, "36 keys in a row lose nothing", Han(a) && a.Length == 24, a.Length + " characters"); await Reset(f);
+    }
+
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+    /// What the page sees for Shift with each punctuation key (`--trace`): another program may have changed the keys on the way.
+    async Task Trace(Field f) {
+        await Js("window.log=[];for(const n of ['keydown','keyup','compositionstart','compositionend','input'])document.addEventListener(n,e=>log.push(n+':'+(e.key||e.data||'')+(e.shiftKey?'+S':'')),true)");
+        foreach (var lead in new[] { "", "aw" }) foreach (var k in new ushort[] { 0xBC, 0xBE, 0xBF, 0xBA, 0xDE, 0xDB, 0xDD, 0xDC, 0x31, 0x39, 0x30, 0xBD, 0xC0 }) {
+            await f.Focus(); await f.Clear(); await Type(lead); await Task.Delay(150); await Js("log.length=0");
+            await Key(k, true); await Task.Delay(400);
+            Console.WriteLine("Shift+" + k.ToString("X") + " after " + Show(lead) + " -> " + Show(await f.Text()) + "  held " + (GetAsyncKeyState(0x10) < 0) + "  " + await Js("log.join(' ')"));
+            await Key(0x1B); await Key(0x1B);
+        }
+    }
+    async Task<string> Js(string s) { return await web.CoreWebView2.ExecuteScriptAsync(s); }
+    static string Unquote(string j) { var s = new System.Web.Script.Serialization.JavaScriptSerializer(); return s.Deserialize<string>(j) ?? ""; }
+    Field Web(string id, string name, bool password = false) {
+        string e = "document.getElementById('" + id + "')", get = e + ".isContentEditable?" + e + ".innerText.replace(/\\n$/,''):" + e + ".value";
+        return new Field {
+            Name = name, Password = password,
+            Focus = async () => { web.Focus(); await Js(e + ".focus()"); await Task.Delay(150); },
+            Clear = async () => { await Js("{let x=" + e + "; if(x.isContentEditable) x.innerHTML=''; else x.value='';}"); await Task.Delay(40); },
+            Text = async () => Unquote(await Js(get)),
+        };
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    /// Not `RichTextBox.Text`: it streams the contents out, which ends the composition.
+    static string WindowText(IntPtr h) { var b = new StringBuilder(4096); GetWindowText(h, b, 4096); return b.ToString(); }
+    static Field Local(string name, Action focus, Action<string> set, Func<string> get, bool hidden = false) {
+        return new Field { Name = name, Hidden = hidden, Focus = async () => { focus(); await Task.Delay(150); }, Clear = async () => { set(""); await Task.Delay(40); }, Text = () => Task.FromResult(get()) };
+    }
+
+    async Task Run() {
+        var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Path.GetTempPath(), "jianpin-webview-test"));
+        await web.EnsureCoreWebView2Async(env);
+        var done = new TaskCompletionSource<bool>(); web.NavigationCompleted += (s, e) => done.TrySetResult(true);
+        // `frame`: an editor that redraws its own contents on each input, as web editors do. `search`: Enter sends, as a chat box does.
+        web.NavigateToString("<meta charset=utf-8><body style='font:18px sans-serif'><input id=i size=40><br><textarea id=t cols=40 rows=2></textarea><div id=c contenteditable style='border:1px solid;min-height:28px;width:420px'></div>" +
+            "<input id=chat size=40 placeholder=chat><input id=p type=password><script>window.sent=0;chat.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229)window.sent++}</script>");
+        await done.Task;
+        await Idle(); Activate(); Native.SetForegroundWindow(Handle); await Task.Delay(300); Front();
+        Console.WriteLine("browser engine " + env.BrowserVersionString);
+        var mgr = (IProfileMgr)Activator.CreateInstance(System.Type.GetTypeFromCLSID(new Guid("33C53A50-F456-4884-B049-85FD643ECFED")));
+        var keyboard = new Guid("34745C63-B2F0-4784-8B67-5E12C8701A31"); Profile old; mgr.GetActiveProfile(ref keyboard, out old);
+        Guid c = Clsid, p = ProfileId; const uint session = 0x20000004;
+        mgr.ActivateProfile(1, 0x0404, ref c, ref p, IntPtr.Zero, session);
+        try {
+            var chat = Web("chat", "Chromium chat box");
+            var fields = new[] { Web("i", "Chromium input"), Web("t", "Chromium textarea"), Web("c", "Chromium contenteditable"), chat,
+                Local("WinForms TextBox", () => box.Focus(), s => box.Text = s, () => box.Text, true), Local("RichEdit", () => rich.Focus(), s => rich.Text = s, () => WindowText(rich.Handle)),
+                Local("WPF TextBox", () => { host.Focus(); wpf.Focus(); }, s => wpf.Text = s, () => wpf.Text), Web("p", "Chromium password", true) };
+            if (trace) { await Trace(fields[0]); return; }
+            bool first = true; foreach (var f in fields.Where(x => only == null || x.Name.Contains(only))) { await One(f, first); first = false; }
+            await chat.Focus(); await Js("window.sent=0"); await Type("aw\n"); await Until(chat, s => s == "ㄇㄊ"); var before = await Js("window.sent");
+            await Type("\n"); await Task.Delay(100); var after = await Js("window.sent");
+            Check(chat, "Enter while composing does not send the message; the next Enter does", before == "0" && after == "1", before + " then " + after);
+        } finally {
+            if (GetAsyncKeyState(0x10) < 0) { var up = new Native.Input { type = 1, vk = 0x10, scan = 0x2A, flags = 2 }; Native.SendInput(1, new[] { up }, 40); Console.WriteLine("Shift was left held"); }
+            c = old.clsid; p = old.profile; try { mgr.ActivateProfile(old.type, old.lang, ref c, ref p, old.hkl, session); } catch (Exception x) { Console.WriteLine("the former input method was not put back: " + x.Message); bad++; } }
+    }
+
+    [STAThread]
+    static int Main(string[] a) {
+        Native.SetProcessDpiAwarenessContext((IntPtr)(-4)); Console.OutputEncoding = Encoding.UTF8; Application.EnableVisualStyles();
+        trace = a.Contains("--trace"); only = a.Where(x => x.StartsWith("--only=")).Select(x => x.Substring(7)).FirstOrDefault(); var h = new Harness(a.FirstOrDefault(x => !x.StartsWith("--"))); Application.Run(h);
+        Console.WriteLine("HARNESS-DONE checks=" + h.count + " failed=" + h.bad); return h.bad > 0 ? 1 : 0;
+    }
+}

@@ -204,8 +204,10 @@ pub fn may_eat(cfg: &ClientConfig, composing: bool, window: bool, k: Key) -> boo
         return false;
     };
     let ms = cfg.key_scheme == 1;
-    // Key scheme 3 reads neither `half_punct_mask` nor `ctrl_punct` (core/src/engine/mobile_scheme.rs); on Flypy and Pinyin it is scheme 0.
-    let mobile = cfg.key_scheme == 3 && cfg.layout <= 1;
+    // Key scheme 3 reads neither `half_punct_mask` nor `ctrl_punct` (core/src/engine/mobile_scheme.rs): it always has the Ctrl marks, on Zhuyin and
+    // Pinyin. On Flypy it is scheme 0.
+    let phone = cfg.key_scheme == 3 && cfg.layout != 2;
+    let mobile = phone && cfg.layout <= 1;
     let eten = cfg.layout == 1;
     let flypy_or_pinyin = matches!(cfg.layout, 2 | 3);
     let shift_en_run_on = cfg.english && cfg.ascii_on();
@@ -241,15 +243,15 @@ pub fn may_eat(cfg: &ClientConfig, composing: bool, window: bool, k: Key) -> boo
             SHIFT_PUNCT.contains(&ch) || (cfg.punct_layout == 1 && ('2'..='8').contains(&ch))
         }
         MOD_CONTROL => {
-            if mobile {
-                false
-            } else if ms {
+            if ms || mobile {
                 MS_CTRL_PUNCT.contains(&ch)
+            } else if phone {
+                ch == '\\' || MS_CTRL_PUNCT.contains(&ch)
             } else {
                 ch == '\\' || (cfg.ctrl_punct && MS_CTRL_PUNCT.contains(&ch))
             }
         }
-        m if m == (MOD_CONTROL | MOD_SHIFT) => !mobile && (ms || cfg.ctrl_punct) && MS_CTRL_SHIFT_PUNCT.contains(&ch),
+        m if m == (MOD_CONTROL | MOD_SHIFT) => (ms || phone || cfg.ctrl_punct) && MS_CTRL_SHIFT_PUNCT.contains(&ch),
         _ => false,
     }
 }
@@ -300,6 +302,19 @@ pub const fn english_mods(vk: u32, m: Mods) -> Mods {
 pub fn english_key(k: Key) -> Key {
     let letter = k.kind == KIND_CHAR && char::from_u32(k.ch).is_some_and(|c| c.is_ascii_lowercase()) && k.modifiers & !MOD_SHIFT == 0;
     if letter { Key { modifiers: k.modifiers | MOD_ENGLISH, ..k } } else { k }
+}
+
+/// `VK_PACKET`: a character another program puts in (`KEYEVENTF_UNICODE`), not a key.
+pub const VK_PACKET: u32 = 0xE7;
+
+/// Key scheme 3 (docs/spec/mobile-scheme.md §4): what ends an open composition before a character another program puts in, which would otherwise
+/// land inside it. Space sends the item it would send; an English word goes as it is, so Enter.
+pub const fn before_packet(vk: u32, key_scheme: Option<u8>, composing: bool, english: bool) -> Option<u32> {
+    // The high word of the key of a packet is the character in text services that ask for it.
+    if vk & 0xFFFF != VK_PACKET || !composing || !matches!(key_scheme, Some(3)) {
+        return None;
+    }
+    Some(if english { 0x0D } else { 0x20 })
 }
 
 /// Key scheme 3 (docs/spec/mobile-scheme.md §4): whether this key-down is a repeat of the Space that confirmed a composition (`held`). It is
@@ -675,6 +690,30 @@ mod tests {
             assert!(may_eat(&c, true, false, key(0x41, Mods { shift: true, ..plain() })));
             assert!(may_eat(&c, false, true, key(0xBC, Mods { ctrl: true, ..plain() })));
         }
+    }
+
+    #[test]
+    fn scheme_3_takes_the_ctrl_marks_of_microsoft_bopomofo() {
+        for layout in [0u8, 1, 3] {
+            let c = ClientConfig { layout, ctrl_punct: false, ..cfg(3) };
+            for vk in [0xBC, 0xBE, 0xBA, 0xDE, 0xDB, 0xDD] {
+                assert!(may_eat(&c, false, false, key(vk, Mods { ctrl: true, ..plain() })), "layout {layout} Ctrl+vk {vk:#x}");
+            }
+            for vk in [0x31, 0xBF, 0xBA, 0xDB, 0xDD] {
+                assert!(may_eat(&c, false, false, key(vk, Mods { ctrl: true, shift: true, ..plain() })), "layout {layout} Ctrl+Shift+vk {vk:#x}");
+            }
+            for vk in [0x41, 0x43, 0x56, 0x5A, 0x20, 0xBD, 0xBB, 0x30] {
+                assert!(!may_eat(&c, false, false, key(vk, Mods { ctrl: true, ..plain() })), "layout {layout} Ctrl+vk {vk:#x} is the app's");
+            }
+        }
+    }
+
+    #[test]
+    fn a_character_put_in_by_a_program_ends_the_composition_first() {
+        assert_eq!(before_packet(0xE7, Some(3), true, false), Some(0x20));
+        assert_eq!(before_packet(0xFF08_00E7, Some(3), true, false), Some(0x20));
+        assert_eq!(before_packet(0xE7, Some(3), true, true), Some(0x0D));
+        assert_eq!((before_packet(0xE7, Some(3), false, false), before_packet(0xE7, Some(1), true, false), before_packet(0x41, Some(3), true, false)), (None, None, None));
     }
 
     #[test]

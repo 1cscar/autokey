@@ -4,7 +4,7 @@ Builds the Windows installer (windows/installer/shanjie.wxs and windows/setup) i
 in the workflow that calls this script (ci.yml's windows-msi job and release.yml's 6-job SignPath pipeline). Signing steps themselves are not
 in this script.
 
-  build-msi.ps1 binaries -Out <dir> [-Arch x64|arm64] [-CargoTargetDir <dir>] [-Timing]
+  build-msi.ps1 binaries -Out <dir> [-Arch x64|arm64] [-CargoTargetDir <dir>] [-Timing] [-Pgo]
       cargo builds shanjie-tip, shanjie-host, shanjie-maintain and shanjie-installer-ca plus shanjie-settings (--lib staticlib)
       with the release identity (`release-ids`; `-Timing` adds `timing`, for the marker check only, never for a package) in
       `-CargoTargetDir` (default `<dir>\cargo`; `--target aarch64-pc-windows-msvc` when `-Arch arm64`; for `-Arch arm64`, `shanjie-tip` is built twice as
@@ -16,6 +16,9 @@ in this script.
       <dir>\bin holds all six PEs on both x64 and arm64: shanjie_tip.dll, shanjie_tip32.dll, shanjie-host.exe,
       shanjie-settings.exe, shanjie-maintain.exe, installer-ca.dll.
       SHANJIE_BUILD_ID, when the caller sets it, goes into the build hash.
+      -Pgo (x64 only) builds shanjie-host.exe guided by a profile: an instrumented core types public text (core/examples/pgo_train.rs), and the host
+      is compiled with what that run recorded. It needs the models in data\lm and the llvm-tools component (rustup component add llvm-tools), and
+      takes a few minutes more. Nothing of the profile is kept in the repository.
       It also builds the evaluation CLI (shanjie-eval, native x64 host build in the repository's own target folder, where check-msi.ps1 finds the same binary) and with it
       <dir>\bin\lexicon-core.sjlx from data\lexicon (docs/spec/lexicon-binary.md §7) and, from that lexicon and data\lm\bigram.sjlm (checked against
       data\bigram.sjlm.sha256 first), <dir>\bin\predidx-core.sjpi (docs/spec/prediction-index-binary.md §5) and, from that model, <dir>\bin\bigram.sjli
@@ -60,6 +63,7 @@ param(
     [string]$Arm64Def,
     [string]$EcDef,
     [switch]$Timing,
+    [switch]$Pgo,
     [switch]$TestFail,
     [switch]$SkipValidation
 )
@@ -71,6 +75,29 @@ $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 function Invoke-Checked([string]$Exe, [string[]]$Arguments) {
     & $Exe @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Exe exited with $LASTEXITCODE" }
+}
+
+# Builds shanjie-host.exe guided by a profile of core/examples/pgo_train.rs and returns its path below <CargoDir>\release. The flags go through
+# --config, which adds to .cargo/config.toml's, where RUSTFLAGS would replace them.
+function Build-PgoHost([string]$CargoDir, [string]$Features) {
+    $triple = 'x86_64-pc-windows-msvc'
+    $profdata = Join-Path (& rustc --print sysroot) "lib\rustlib\$triple\bin\llvm-profdata.exe"
+    if (-not (Test-Path -LiteralPath $profdata)) { throw 'llvm-profdata is missing: rustup component add llvm-tools' }
+    $work = Join-Path $CargoDir 'pgo'
+    $raw = Join-Path $work 'raw'
+    if (Test-Path -LiteralPath $raw) { Remove-Item -LiteralPath $raw -Recurse -Force }
+    New-Item -ItemType Directory -Force $raw | Out-Null
+    $flag = { param($f) "target.$triple.rustflags=['$f']" }
+    $train = @('build', '--release', '--locked', '-p', 'core', '--example', 'pgo_train', '--target-dir', (Join-Path $work 'gen'), '--config', (& $flag "-Cprofile-generate=$raw"))
+    Invoke-Checked 'cargo' $train | Out-Host
+    # Only the training run counts, not what build steps may have written.
+    Get-ChildItem -LiteralPath $raw | Remove-Item -Force
+    Invoke-Checked (Join-Path $work 'gen\release\examples\pgo_train.exe') @() | Out-Host
+    $merged = Join-Path $work 'host.profdata'
+    Invoke-Checked $profdata (@('merge', '-o', $merged) + @(Get-ChildItem -LiteralPath $raw -Filter *.profraw | ForEach-Object FullName)) | Out-Host
+    $use = @('build', '--release', '--locked', '-p', 'shanjie-host', '--features', $Features, '--target-dir', (Join-Path $work 'use'), '--config', (& $flag "-Cprofile-use=$merged"))
+    Invoke-Checked 'cargo' $use | Out-Host
+    '..\pgo\use\release\shanjie-host.exe'
 }
 
 function Get-Sha256([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
@@ -276,6 +303,7 @@ if ($Stage -eq 'binaries') {
     $cargoDir = if ($CargoTargetDir) { [IO.Path]::GetFullPath($CargoTargetDir, (Get-Location).Path) } else { Join-Path $outDir 'cargo' }
     $features = if ($Timing) { 'release-ids,timing' } else { 'release-ids' }
     Write-Host "SHANJIE_VERSION=$version SHANJIE_PRODUCT_NAME=$($env:SHANJIE_PRODUCT_NAME) SHANJIE_BUILD_ID=$($env:SHANJIE_BUILD_ID) arch=$Arch features=$features target-dir=$cargoDir"
+    if ($Pgo -and $Arch -ne 'x64') { throw '-Pgo is for x64: the instrumented program must run on this machine' }
     $binDir = Join-Path $outDir 'bin'
     New-Item -ItemType Directory -Force $binDir | Out-Null
     $cargoBase = @('build', '--release', '--locked', '--target-dir', $cargoDir)
@@ -353,9 +381,10 @@ if ($Stage -eq 'binaries') {
         Invoke-Checked 'cargo' ($cargoBase + @('-p', 'shanjie-tip', '-p', 'shanjie-host', '-p', 'shanjie-maintain', '-p', 'shanjie-installer-ca', '--features', $features))
         Invoke-Checked 'cargo' ($cargoBase + @('-p', 'shanjie-settings', '--lib', '--features', $features))
         $release = Join-Path $cargoDir 'release'
+        $hostExe = if ($Pgo) { Build-PgoHost $cargoDir $features } else { 'shanjie-host.exe' }
         $copyPairs = @(
             @('shanjie_tip.dll', 'shanjie_tip.dll'),
-            @('shanjie-host.exe', 'shanjie-host.exe'),
+            @($hostExe, 'shanjie-host.exe'),
             @('shanjie-maintain.exe', 'shanjie-maintain.exe'),
             @('installer_ca.dll', 'installer-ca.dll')
         )

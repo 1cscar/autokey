@@ -28,6 +28,8 @@ mod dll;
 #[cfg(windows)]
 mod display;
 #[cfg(windows)]
+mod narrate;
+#[cfg(windows)]
 mod doc;
 #[cfg(windows)]
 mod guard;

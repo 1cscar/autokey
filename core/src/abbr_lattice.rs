@@ -2,7 +2,7 @@
 //! and words over the first few units only. A lattice over the units (an edge is a word of exactly as many syllables as it spans) and a beam search,
 //! left to right. The bound is a number of lookups, never a time, so the same keys give the same row on every machine.
 use crate::lm::{Lm, Scoring};
-use crate::predict::{segment_words, Index, SegWord, Unit};
+use crate::predict::{by_length, segment_words, ByLength, Index, Unit};
 use crate::trigram::TriMemo;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,33 +29,52 @@ pub(crate) struct Sentence {
     pub(crate) parts: Vec<usize>,
 }
 
+/// A word and its reading, shared by every path through it.
+type Word = Arc<(String, Vec<String>)>;
+
+/// One word of a looked-up span, as the paths use it.
+struct Edge {
+    word: Word,
+    wid: Option<u32>,
+    lp: f64,
+}
+
+/// The end of a path: its last word, and the path before it (`beams[node][at]`). Nothing is copied when a path grows.
+#[derive(Clone)]
+struct Step {
+    score: f64,
+    /// Ids of the last two words, for the next word's condition.
+    u: Option<u32>,
+    v: Option<u32>,
+    node: usize,
+    at: usize,
+    word: Option<Word>,
+}
+
 /// The spans looked up so far, by the units' text. A symbol more only adds the spans that end at the last unit; Backspace finds the old ones here.
+/// `beams[j]` are the best paths over the first `j` units of `units`, for the same reason: what comes before the last unit is not computed again.
 #[derive(Default)]
 pub(crate) struct SpanCache {
     of: usize,
-    spans: HashMap<String, Arc<Vec<SegWord>>>,
+    spans: HashMap<String, Arc<Vec<Edge>>>,
+    /// `by_length` of the first units seen.
+    lengths: HashMap<Vec<char>, Option<ByLength>>,
+    scored: Option<(Scoring, Option<u32>)>,
+    units: Vec<String>,
+    beams: Vec<Vec<Step>>,
 }
 
 impl SpanCache {
     /// `of` names the index (its address): another lexicon or model starts over.
     fn at(&mut self, of: usize) {
         if self.of != of || self.spans.len() > CACHE_MAX {
-            self.spans.clear();
-            self.of = of;
+            *self = SpanCache { of, ..SpanCache::default() };
         }
     }
 }
 
 fn span_key(units: &[Unit]) -> String {
     crate::predict::units_str(units)
-}
-
-struct Path {
-    score: f64,
-    /// Ids of the last two words, for the next word's condition.
-    u: Option<u32>,
-    v: Option<u32>,
-    words: Vec<Arc<(String, Vec<String>)>>,
 }
 
 /// `v` is the word before the units (`lm::history`). Sentences come best first; prefixes longest first, then best first.
@@ -65,58 +84,98 @@ pub(crate) fn search(idx: &Index, lm: &Lm, cfg: Scoring, v: Option<u32>, units: 
         return (Vec::new(), Vec::new());
     }
     cache.at(std::ptr::from_ref(idx) as usize);
-    let mut left = LOOKUPS;
-    let mut memo = TriMemo::default();
-    let mut nodes: Vec<Vec<Path>> = (0..=n).map(|_| Vec::new()).collect();
-    nodes[0].push(Path { score: 0.0, u: None, v, words: Vec::new() });
-    let mut prefixes: Vec<(usize, f64, Sentence)> = Vec::new();
+    let names: Vec<String> = units.iter().map(|u| span_key(std::slice::from_ref(u))).collect();
+    if cache.scored != Some((cfg, v)) {
+        cache.beams.clear();
+    }
+    let same = cache.units.iter().zip(&names).take_while(|(a, b)| a == b).count();
+    cache.beams.truncate(same.min(n - 1) + 1); // the last node is computed in full: its sentences come from every path, not from the best only
+    if cache.beams.is_empty() {
+        cache.beams.push(vec![Step { score: 0.0, u: None, v, node: 0, at: 0, word: None }]);
+    }
+    let known = cache.beams.len() - 1;
+    // The spans, in order of their first unit, so that the bound leaves out the latest starts.
+    let (mut left, mut skipped) = (LOOKUPS, false);
+    let mut spans: HashMap<(usize, usize), Arc<Vec<Edge>>> = HashMap::new();
     for i in 0..n {
-        let mut from = std::mem::take(&mut nodes[i]);
-        from.sort_by(|a, b| b.score.total_cmp(&a.score));
-        from.truncate(BEAM);
-        if from.is_empty() {
-            continue;
-        }
         for j in i + 1..=n.min(i + WORD_MAX) {
-            let key = span_key(&units[i..j]);
+            if j <= known && i > 0 {
+                continue;
+            }
+            let key = names[i..j].join(" ");
             let words = match cache.spans.get(&key) {
                 Some(w) => w.clone(),
-                None if left == 0 => continue,
+                None if left == 0 => {
+                    skipped = true;
+                    continue;
+                }
                 None => {
                     left -= 1;
-                    let w = Arc::new(segment_words(idx, &units[i..j], SPAN_WORDS));
+                    // A word of another length than its reading could not be taken apart again (`Engine::mobile_sentence`).
+                    let w: Vec<Edge> = (cache.lengths.entry(units[i].chars.clone()).or_insert_with(|| by_length(idx, &units[i].chars, WORD_MAX)).iter())
+                        .flat_map(|of| segment_words(idx, of, &units[i..j], SPAN_WORDS))
+                        .filter(|w| w.word.chars().count() == w.reading.len())
+                        .map(|w| Edge { word: Arc::new((w.word, w.reading)), wid: w.wid, lp: w.lp })
+                        .collect();
+                    let w = Arc::new(w);
                     cache.spans.insert(key, w.clone());
                     w
                 }
             };
-            // A word of another length than its reading could not be taken apart again (`Engine::mobile_sentence`).
-            for w in words.iter().filter(|w| w.word.chars().count() == w.reading.len()) {
-                let cost = if j == i + 1 && !units[i].done { SINGLE_COST } else { 0.0 };
-                let item = Arc::new((w.word.clone(), w.reading.clone()));
-                for p in &from {
-                    let score = p.score + lm.word3_in(&mut memo, cfg, p.u, p.v, w.wid, w.lp) - cost;
-                    if i == 0 && j < n {
-                        prefixes.push((j, score, Sentence { word: w.word.clone(), reading: w.reading.clone(), parts: vec![w.reading.len()] }));
-                    }
-                    let mut path = p.words.clone();
-                    path.push(item.clone());
-                    nodes[j].push(Path { score, u: p.v, v: w.wid, words: path });
+            spans.insert((i, j), words);
+        }
+    }
+    let mut memo = TriMemo::default();
+    let cost = |i: usize, j: usize| if j == i + 1 && !units[i].done { SINGLE_COST } else { 0.0 };
+    let by_score = |a: &Step, b: &Step| b.score.total_cmp(&a.score);
+    let mut whole: Vec<Step> = Vec::new();
+    for j in known + 1..=n {
+        let mut to: Vec<Step> = Vec::new();
+        for i in j.saturating_sub(WORD_MAX)..j {
+            let Some(edges) = spans.get(&(i, j)) else { continue };
+            for e in edges.iter() {
+                for (at, p) in cache.beams[i].iter().enumerate() {
+                    let score = p.score + lm.word3_in(&mut memo, cfg, p.u, p.v, e.wid, e.lp) - cost(i, j);
+                    to.push(Step { score, u: p.v, v: e.wid, node: i, at, word: Some(e.word.clone()) });
                 }
             }
         }
+        to.sort_by(by_score);
+        if j == n {
+            whole = to;
+        } else {
+            to.truncate(BEAM);
+            cache.beams.push(to);
+        }
     }
-    let mut whole = std::mem::take(&mut nodes[n]);
-    whole.sort_by(|a, b| b.score.total_cmp(&a.score));
+    // Words over the first units only, in the context in front.
+    let mut prefixes: Vec<(usize, f64, Sentence)> = Vec::new();
+    for j in 1..n {
+        for e in spans.get(&(0, j)).into_iter().flat_map(|e| e.iter()) {
+            let score = lm.word3_in(&mut memo, cfg, None, v, e.wid, e.lp) - cost(0, j);
+            prefixes.push((j, score, Sentence { word: e.word.0.clone(), reading: e.word.1.clone(), parts: vec![e.word.1.len()] }));
+        }
+    }
     let mut sentences: Vec<Sentence> = Vec::new();
-    for p in whole.iter().filter(|p| p.words.len() > 1) {
-        let word: String = p.words.iter().map(|w| w.0.as_str()).collect();
+    for last in whole.iter().filter(|p| p.node > 0) {
+        let (mut words, mut p) = (Vec::new(), last);
+        while let Some(w) = &p.word {
+            words.push(w);
+            p = &cache.beams[p.node][p.at];
+        }
+        words.reverse();
+        let word: String = words.iter().map(|w| w.0.as_str()).collect();
         if sentences.iter().all(|s| s.word != word) {
-            sentences.push(Sentence { word, reading: p.words.iter().flat_map(|w| w.1.iter().cloned()).collect(), parts: p.words.iter().map(|w| w.1.len()).collect() });
+            sentences.push(Sentence { word, reading: words.iter().flat_map(|w| w.1.iter().cloned()).collect(), parts: words.iter().map(|w| w.1.len()).collect() });
             if sentences.len() == SENTENCES {
                 break;
             }
         }
     }
+    if skipped {
+        cache.beams.clear(); // a later key finds the spans left out now, so these paths are not the ones it would compute
+    }
+    (cache.scored, cache.units) = (Some((cfg, v)), names);
     prefixes.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
     // One or two of each length, so that a long list of one length does not hide the shorter ones.
     let mut per = HashMap::new();

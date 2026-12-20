@@ -213,12 +213,13 @@ impl Engine {
         match k.modifiers {
             MOD_SHIFT => self.punct_of(&SHIFT_PUNCT_2, &SHIFT_PUNCT_1, &SHIFT_PUNCT, k.ch),
             0 if !self.is_zhuyin_or_tone(k.ch) => self.punct_of(&PLAIN_PUNCT_2, &PLAIN_PUNCT_1, &PLAIN_PUNCT, k.ch),
-            _ => None,
+            // The marks of Microsoft Bopomofo, which people and key remapping programs send (docs/spec/mobile-scheme.md §4).
+            m => ms_ctrl_punct_of(k.ch, m),
         }
     }
 
     pub(super) fn mobile_key(&mut self, k: Key) -> Result<Output, EngineError> {
-        if k.modifiers & !MOD_SHIFT != 0 {
+        if k.modifiers & !MOD_SHIFT != 0 && self.mobile_punct(k).is_none() {
             return self.passthrough(String::new());
         }
         if self.composition_empty() {

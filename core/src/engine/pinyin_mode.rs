@@ -355,7 +355,7 @@ impl Engine {
         }
 
         // Key scheme 1 rule 1m: Ctrl+<symbol> and Ctrl+Shift+<symbol> full-width punctuation; under key scheme 0 with `ctrl_punct` too.
-        if (ms || self.ctrl_punct) && is_char {
+        if (ms || self.ctrl_punct || self.pinyin_mobile()) && is_char {
             if let Some(p) = ms_ctrl_punct_of(k.ch, m) {
                 self.clear_left();
                 return (true, p.to_string());
@@ -428,7 +428,7 @@ impl Engine {
         }
 
         // Key scheme 1 rule 1m: Ctrl+<symbol> and Ctrl+Shift+<symbol> commit best sentence + full-width mark; under key scheme 0 with `ctrl_punct` too.
-        if (ms || self.ctrl_punct) && is_char && !self.ascii {
+        if (ms || self.ctrl_punct || self.pinyin_mobile()) && is_char && !self.ascii {
             if let Some(p) = ms_ctrl_punct_of(k.ch, m) {
                 let mut text = Self::pinyin_best_text(st);
                 text.push(p);
@@ -1108,7 +1108,8 @@ impl Engine {
     fn pinyin_mobile_key(&mut self, st: &mut PinyinState, k: Key) -> Option<(bool, String)> {
         let eaten = Some((true, String::new()));
         let (len, plain) = (st.cands.len(), k.modifiers == 0);
-        if k.modifiers & !MOD_SHIFT != 0 || self.ascii {
+        let ctrl_mark = if k.kind == KeyKind::Char { ms_ctrl_punct_of(k.ch, k.modifiers) } else { None };
+        if (k.modifiers & !MOD_SHIFT != 0 && !(st.entered && ctrl_mark.is_some())) || self.ascii {
             return None;
         }
         let keep = self.space_behavior == 2;
@@ -1125,7 +1126,7 @@ impl Engine {
                     return eaten;
                 }
                 KeyKind::Char if !(plain && (k.ch.is_ascii_lowercase() || k.ch == '\'')) && !self.is_flypy_backtick_leader_key(k, false) => {
-                    let mark = self.flypy_punct(k.ch, k.modifiers, false, false).map(Cow::into_owned);
+                    let mark = ctrl_mark.map(String::from).or_else(|| self.flypy_punct(k.ch, k.modifiers, false, false).map(Cow::into_owned));
                     let Some(mark) = mark else { return eaten };
                     let (_, mut text) = self.pinyin_mobile_pick(st, st.sel, true);
                     if !st.is_empty() {

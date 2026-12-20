@@ -2507,6 +2507,21 @@ mux::UIElement MainWindow::BuildPage6Status() {
         root.Children().Append(MakeSettingCard(L"單按 Shift 切換中英", L"", right, &m_ctrls.statusModeKeys));
     }
 
+    root.Children().Append(MakeSectionHeader(L"怎麼打字"));
+    {
+        muxc::TextBlock tb;
+        muxa::AutomationProperties::SetAutomationId(tb, L"808");
+        tb.TextWrapping(mux::TextWrapping::Wrap);
+        tb.FontFamily(FontText());
+        tb.LineHeight(26.0);
+        tb.Text(L"1. 切到簡拼注音，每個字只打第一個注音，例如打 ㄇㄊ 就有「明天」。\n"
+                L"2. 按空白鍵送出第一個候選字。\n"
+                L"3. 想要別的就按 Tab 往後移，或按 ↓ 展開更多，再按數字鍵選。\n"
+                L"4. 候選太多時補上韻母或聲調；一聲按單引號鍵 '。\n"
+                L"5. 打英文時單按 Shift 切換，同樣有候選字。");
+        root.Children().Append(MakeCard(tb));
+    }
+
     root.Children().Append(MakeSectionHeader(L"試打"));
     {
         muxc::TextBox box;

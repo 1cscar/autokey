@@ -2,7 +2,7 @@
 
 ## 0. 免註冊測試（不裝、不改系統）
 
-`tools/tsf-harness` 開一個測試視窗，直接載入 DLL，用真正的 RichEdit、TSF 編輯權限與常駐程序跑 27 項檢查；加 `--pinyin` 改跑漢語拼音的 5 項（先把 `HKCU\Software\jianpin-dev` 的 `Layout` 設為 3，跑完刪除），並量整鍵延遲。它不寫登錄檔，也不影響其他 App；只會在 `%LOCALAPPDATA%\jianpin-dev` 留下測試的選字記憶。
+`tools/tsf-harness` 開一個測試視窗，直接載入 DLL，用真正的 RichEdit、TSF 編輯權限與常駐程序跑 29 項檢查；加 `--pinyin` 改跑漢語拼音的 5 項（先把 `HKCU\Software\jianpin-dev` 的 `Layout` 設為 3，跑完刪除），並量整鍵延遲；`--idle` 量停打 100 秒後的第一個鍵。它不寫登錄檔，也不影響其他 App；只會在 `%LOCALAPPDATA%\jianpin-dev` 留下測試的選字記憶。
 
 1. 建開發版：`cargo build --release -p shanjie-tip -p shanjie-host`。
 2. 把 `shanjie_tip.dll`、`shanjie-host.exe` 與 `data` 的 `lexicon`、`packs`、`lm`、`opencc`、`models.tsv` 放到 repo 外的同一個資料夾。
@@ -11,6 +11,12 @@
 涵蓋 A01–A05、A08、A10、A12、A14、A15、A20、A22、A24、A29、A30（單一螢幕與縮放）。測不到的是：Windows 如何選用輸入法與分派按鍵、安裝與移除、32 位元 App，以及各家 App 自己的文字欄。
 
 以下幾節要真的安裝才能做。
+
+### 真實按鍵測試（已安裝）
+
+`tools/tsf-harness/apps/run.ps1 -Out <資料夾>` 開一個自己的視窗，用真正的鍵盤事件在 Chromium（WebView2，與 Edge、Chrome 同一套引擎）、WinForms、RichEdit 與 WPF 的文字欄打字，由 Windows 選用輸入法。每個鍵送出前都確認自己在最前面，否則停止；電腦 20 秒沒人使用才開始，結束後還原輸入法。`-Trace` 列出網頁實際收到的標點按鍵，可看出有沒有改鍵工具介入。
+
+測不到的是各家 App 自己的編輯器（Word、LINE、Google 文件、VS Code）。
 
 ## 1. 安裝
 
@@ -49,6 +55,7 @@
 | A08 | `j` `a` `a` `w` | 有四個字的整句，往後捲有「我們」 |
 | A09 | 上題選「我們」 | 「我們」留在組字區，其餘繼續 |
 | A10 | `a` `w` `Shift+,` | 候選與「，」依序送出 |
+| A11 | `a` `w` `Ctrl+,`（微軟注音的標點鍵，改鍵工具也會送） | 候選與「，」依序送出 |
 | A12 | 組字中長按空白 | 只送出一次，沒有多餘空格 |
 | A15 | `a` `w` `↓` | 展開網格，視窗不跳到另一側 |
 | A17 | 點任一候選 | 與按該編號相同 |
@@ -58,6 +65,7 @@
 | A27 | `Win+空白`、`Ctrl+空白` | 由系統處理 |
 | A28 | 一個 32 位元 App | 行為相同 |
 | A29 | 打字中結束 `shanjie-host.exe` | App 不當掉，之後可恢復輸入 |
+| A31 | 開朗讀程式，打 `a` `w` `Tab` | 念出目前的候選字 |
 | A30 | 100%、150%、200% 縮放，跨螢幕 | 字清楚，位置正確 |
 
 ### 漢語拼音（設定 → 鍵盤排列 → 漢語拼音）
@@ -88,7 +96,7 @@
 ## 5. 效能
 
 1. 用帶 `timing` 的建置（`build-msi.ps1 binaries -Timing`）打 5 分鐘測試文字。計時檔會透露打字節奏，量完刪除。
-2. 事件 3（整鍵）P95 不超過 16 ms，最慢不超過 50 ms；另記錄事件 60（管線往返）與 66（候選窗更新）。
+2. 安裝檔的 `shanjie-host.exe` 用 `-Pgo` 建置。事件 3（整鍵）P95 不超過 16 ms，最慢不超過 50 ms；另記錄事件 60（管線往返）與 66（候選窗更新）。
 
 ## 6. 試用
 
