@@ -78,8 +78,9 @@ function Invoke-Checked([string]$Exe, [string[]]$Arguments) {
 }
 
 # Builds shanjie-host.exe guided by a profile of core/examples/pgo_train.rs and returns its path below <CargoDir>\release. The flags go through
-# --config, which adds to .cargo/config.toml's, where RUSTFLAGS would replace them.
-function Build-PgoHost([string]$CargoDir, [string]$Features) {
+# --config, which adds to .cargo/config.toml's, where RUSTFLAGS would replace them. The training reads the data as it is installed, with the three
+# prebuilt files of $BinDir: without them the engine builds those tables itself and the code that reads the files is never trained.
+function Build-PgoHost([string]$CargoDir, [string]$Features, [string]$BinDir) {
     $triple = 'x86_64-pc-windows-msvc'
     $profdata = Join-Path (& rustc --print sysroot) "lib\rustlib\$triple\bin\llvm-profdata.exe"
     if (-not (Test-Path -LiteralPath $profdata)) { throw 'llvm-profdata is missing: rustup component add llvm-tools' }
@@ -92,7 +93,14 @@ function Build-PgoHost([string]$CargoDir, [string]$Features) {
     Invoke-Checked 'cargo' $train | Out-Host
     # Only the training run counts, not what build steps may have written.
     Get-ChildItem -LiteralPath $raw | Remove-Item -Force
-    Invoke-Checked (Join-Path $work 'gen\release\examples\pgo_train.exe') @() | Out-Host
+    $data = Join-Path $work 'data'
+    if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force }
+    New-Item -ItemType Directory -Force $data | Out-Null
+    foreach ($d in 'lexicon', 'packs', 'lm') { Copy-Item -LiteralPath (Join-Path $Repo "data\$d") -Destination $data -Recurse }
+    foreach ($f in 'lexicon-core.sjlx', 'predidx-core.sjpi') { Copy-Item -LiteralPath (Join-Path $BinDir $f) -Destination (Join-Path $data 'lexicon') }
+    Copy-Item -LiteralPath (Join-Path $BinDir 'bigram.sjli') -Destination (Join-Path $data 'lm')
+    Invoke-Checked (Join-Path $work 'gen\release\examples\pgo_train.exe') @($data) | Out-Host
+    Remove-Item -LiteralPath $data -Recurse -Force
     $merged = Join-Path $work 'host.profdata'
     Invoke-Checked $profdata (@('merge', '-o', $merged) + @(Get-ChildItem -LiteralPath $raw -Filter *.profraw | ForEach-Object FullName)) | Out-Host
     $use = @('build', '--release', '--locked', '-p', 'shanjie-host', '--features', $Features, '--target-dir', (Join-Path $work 'use'), '--config', (& $flag "-Cprofile-use=$merged"))
@@ -306,6 +314,29 @@ if ($Stage -eq 'binaries') {
     if ($Pgo -and $Arch -ne 'x64') { throw '-Pgo is for x64: the instrumented program must run on this machine' }
     $binDir = Join-Path $outDir 'bin'
     New-Item -ItemType Directory -Force $binDir | Out-Null
+    # The precompiled always-on lexicon (docs/spec/lexicon-binary.md §7), built by the same code as the engine's text route; check-msi.ps1 rebuilds it to compare.
+    Invoke-Checked 'cargo' @('build', '--release', '--locked', '--manifest-path', (Join-Path $Repo 'Cargo.toml'), '-p', 'cli', '--bin', 'shanjie-eval')
+    Invoke-Checked (Get-EvalCli $Repo) @('lexbin', 'build', '--lexicon', (Join-Path $Repo 'data\lexicon'), '--out', (Join-Path $binDir 'lexicon-core.sjlx'))
+    '{0}  {1}' -f (Get-Sha256 (Join-Path $binDir 'lexicon-core.sjlx')), 'lexicon-core.sjlx'
+    # The prediction index of that lexicon (docs/spec/prediction-index-binary.md §5), bound to the .sjlx just built and to data\lm\bigram.sjlm, so the model is checked
+    # against its recorded hash first (a missing or wrong one stops the build: an index bound to another model is refused at load time on the user's machine, and a
+    # package without the file silently builds the index at run time). `predidx build` reads a folder holding the lexicon texts and the .sjlx: data\lexicon copied
+    # beside the .sjlx (the repository's data\lexicon must not hold one, the engine would map it). check-msi.ps1 rebuilds the file to compare.
+    $bigram = Join-Path $Repo 'data\lm\bigram.sjlm'
+    if (-not (Test-Path -LiteralPath $bigram -PathType Leaf)) { throw 'data\lm\bigram.sjlm is missing (scripts/fetch-models.sh)' }
+    $bigramWant = ([IO.File]::ReadAllText((Join-Path $Repo 'data\bigram.sjlm.sha256')).Trim() -split '\s+')[0].ToLowerInvariant()
+    if ((Get-Sha256 $bigram) -ne $bigramWant) { throw 'data\lm\bigram.sjlm does not match data\bigram.sjlm.sha256' }
+    $predSrc = Join-Path $outDir 'predidx-src'
+    if (Test-Path -LiteralPath $predSrc) { Remove-Item -LiteralPath $predSrc -Recurse -Force }
+    Copy-Item -LiteralPath (Join-Path $Repo 'data\lexicon') -Destination $predSrc -Recurse
+    Copy-Item -LiteralPath (Join-Path $binDir 'lexicon-core.sjlx') -Destination $predSrc -Force
+    Invoke-Checked (Get-EvalCli $Repo) @('predidx', 'build', '--lexicon', $predSrc, '--lm', $bigram, '--out', (Join-Path $binDir 'predidx-core.sjpi'))
+    Remove-Item -LiteralPath $predSrc -Recurse -Force
+    '{0}  {1}' -f (Get-Sha256 (Join-Path $binDir 'predidx-core.sjpi')), 'predidx-core.sjpi'
+    # The word offsets and back-off weights of that model (docs/spec/models.md §2.4), installed beside it: without the file the host builds the two tables on the heap
+    # at load time, and nothing says so. Built from the model just checked against its recorded hash; check-msi.ps1 rebuilds the file to compare.
+    Invoke-Checked (Get-EvalCli $Repo) @('lmidx', 'build', '--lm', $bigram, '--out', (Join-Path $binDir 'bigram.sjli'))
+    '{0}  {1}' -f (Get-Sha256 (Join-Path $binDir 'bigram.sjli')), 'bigram.sjli'
     $cargoBase = @('build', '--release', '--locked', '--target-dir', $cargoDir)
     if ($Arch -eq 'arm64') {
         Assert-RustcMinVersion ([version]'1.98.0')
@@ -381,7 +412,7 @@ if ($Stage -eq 'binaries') {
         Invoke-Checked 'cargo' ($cargoBase + @('-p', 'shanjie-tip', '-p', 'shanjie-host', '-p', 'shanjie-maintain', '-p', 'shanjie-installer-ca', '--features', $features))
         Invoke-Checked 'cargo' ($cargoBase + @('-p', 'shanjie-settings', '--lib', '--features', $features))
         $release = Join-Path $cargoDir 'release'
-        $hostExe = if ($Pgo) { Build-PgoHost $cargoDir $features } else { 'shanjie-host.exe' }
+        $hostExe = if ($Pgo) { Build-PgoHost $cargoDir $features $binDir } else { 'shanjie-host.exe' }
         $copyPairs = @(
             @('shanjie_tip.dll', 'shanjie_tip.dll'),
             @($hostExe, 'shanjie-host.exe'),
@@ -419,29 +450,6 @@ if ($Stage -eq 'binaries') {
         throw "build-winui.ps1 did not produce non-empty $winuiAppPri"
     }
     '{0}  {1}' -f (Get-Sha256 $settingsExe), 'shanjie-settings.exe'
-    # The precompiled always-on lexicon (docs/spec/lexicon-binary.md §7), built by the same code as the engine's text route; check-msi.ps1 rebuilds it to compare.
-    Invoke-Checked 'cargo' @('build', '--release', '--locked', '--manifest-path', (Join-Path $Repo 'Cargo.toml'), '-p', 'cli', '--bin', 'shanjie-eval')
-    Invoke-Checked (Get-EvalCli $Repo) @('lexbin', 'build', '--lexicon', (Join-Path $Repo 'data\lexicon'), '--out', (Join-Path $binDir 'lexicon-core.sjlx'))
-    '{0}  {1}' -f (Get-Sha256 (Join-Path $binDir 'lexicon-core.sjlx')), 'lexicon-core.sjlx'
-    # The prediction index of that lexicon (docs/spec/prediction-index-binary.md §5), bound to the .sjlx just built and to data\lm\bigram.sjlm, so the model is checked
-    # against its recorded hash first (a missing or wrong one stops the build: an index bound to another model is refused at load time on the user's machine, and a
-    # package without the file silently builds the index at run time). `predidx build` reads a folder holding the lexicon texts and the .sjlx: data\lexicon copied
-    # beside the .sjlx (the repository's data\lexicon must not hold one, the engine would map it). check-msi.ps1 rebuilds the file to compare.
-    $bigram = Join-Path $Repo 'data\lm\bigram.sjlm'
-    if (-not (Test-Path -LiteralPath $bigram -PathType Leaf)) { throw 'data\lm\bigram.sjlm is missing (scripts/fetch-models.sh)' }
-    $bigramWant = ([IO.File]::ReadAllText((Join-Path $Repo 'data\bigram.sjlm.sha256')).Trim() -split '\s+')[0].ToLowerInvariant()
-    if ((Get-Sha256 $bigram) -ne $bigramWant) { throw 'data\lm\bigram.sjlm does not match data\bigram.sjlm.sha256' }
-    $predSrc = Join-Path $outDir 'predidx-src'
-    if (Test-Path -LiteralPath $predSrc) { Remove-Item -LiteralPath $predSrc -Recurse -Force }
-    Copy-Item -LiteralPath (Join-Path $Repo 'data\lexicon') -Destination $predSrc -Recurse
-    Copy-Item -LiteralPath (Join-Path $binDir 'lexicon-core.sjlx') -Destination $predSrc -Force
-    Invoke-Checked (Get-EvalCli $Repo) @('predidx', 'build', '--lexicon', $predSrc, '--lm', $bigram, '--out', (Join-Path $binDir 'predidx-core.sjpi'))
-    Remove-Item -LiteralPath $predSrc -Recurse -Force
-    '{0}  {1}' -f (Get-Sha256 (Join-Path $binDir 'predidx-core.sjpi')), 'predidx-core.sjpi'
-    # The word offsets and back-off weights of that model (docs/spec/models.md §2.4), installed beside it: without the file the host builds the two tables on the heap
-    # at load time, and nothing says so. Built from the model just checked against its recorded hash; check-msi.ps1 rebuilds the file to compare.
-    Invoke-Checked (Get-EvalCli $Repo) @('lmidx', 'build', '--lm', $bigram, '--out', (Join-Path $binDir 'bigram.sjli'))
-    '{0}  {1}' -f (Get-Sha256 (Join-Path $binDir 'bigram.sjli')), 'bigram.sjli'
     return
 }
 

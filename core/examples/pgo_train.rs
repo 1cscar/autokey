@@ -1,11 +1,13 @@
 //! What a profile-guided build of the Windows host learns from (docs/spec/release-and-ci.md, scripts/windows/build-msi.ps1 `-Pgo`): the keys of key
 //! scheme 3 on public text, in the proportions people type them. An instrumented build of this program writes the profile; its output means nothing.
-//!   cargo run --release -p core --example pgo_train
+//!   cargo run --release -p core --example pgo_train -- [<data folder>]
+//! The folder holds `lexicon`, `packs` and `lm`, with the prebuilt files as installed; without it the repository's `data` is read.
 use core::engine::*;
 use std::path::Path;
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let data = std::env::args_os().nth(1).map_or_else(|| root.join("data"), Into::into);
     let text = std::fs::read_to_string(root.join("eval/dev/user-typing.txt")).unwrap();
     // `context|text|reading`, the syllables apart.
     let rows: Vec<(&str, Vec<&str>)> = text.lines().filter_map(|l| {
@@ -15,9 +17,10 @@ fn main() {
     }).collect();
     let mut n = 0usize;
     for (pass, layout) in [Layout::Standard, Layout::Pinyin].into_iter().enumerate() {
-        let packs = root.join("data/packs");
-        let mut e = Engine::new_with_mode(&root.join("data/lexicon"), layout, Some((&packs, PACK_ACG | PACK_IT | PACK_MEME | PACK_BEAUTY)), AssetMode::SpeedFirst).unwrap();
-        e.load_lm(&root.join("data/lm/bigram.sjlm")).unwrap();
+        let packs = data.join("packs");
+        let mut e = Engine::new_with_mode(&data.join("lexicon"), layout, Some((&packs, PACK_ACG | PACK_IT | PACK_MEME | PACK_BEAUTY)), AssetMode::SpeedFirst).unwrap();
+        e.load_lm(&data.join("lm/bigram.sjlm")).unwrap();
+        assert!(data == root.join("data") || e.predidx_source() == "mmap", "the prebuilt files are not read");
         e.set_abbreviation(true).unwrap();
         e.set_key_scheme(3).unwrap().unwrap();
         let mut press = |e: &mut Engine, k: Key| n += e.key(k).unwrap().candidates.len();

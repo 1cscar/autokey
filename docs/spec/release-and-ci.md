@@ -422,4 +422,4 @@ gh workflow run latency-gate.yml --ref main -f a_tree=<完整 SHA> -f a_release_
 
 ## 本專案的 Windows 建置
 
-`build-msi.ps1 binaries -Pgo`（只限 x64）先建一份會記錄的核心，跑 `core/examples/pgo_train.rs` 在公開文字上打字，再用這份紀錄編譯 `shanjie-host.exe`。需要 `rustup component add llvm-tools`，多花幾分鐘；紀錄不進版控。2026-12-20 在同一台電腦上，省略聲調的核心每鍵 P95 由 8.3 ms 降到 4.8 ms；完整 LTO 加 `codegen-units = 1` 沒有可分辨的差別，所以沒有採用。
+`build-msi.ps1 binaries -Pgo`（只限 x64）先建一份會記錄的核心，讓 `core/examples/pgo_train.rs` 讀和安裝後相同的資料檔（含三個預先建好的檔），在公開文字上打字，再用這份紀錄編譯 `shanjie-host.exe`。需要 `rustup component add llvm-tools`，多花幾分鐘；紀錄不進版控。2026-12-20 在同一台電腦上，省略聲調的核心每鍵 P95 由 8.3 ms 降到 4.8 ms；完整 LTO 加 `codegen-units = 1` 沒有可分辨的差別，所以沒有採用。

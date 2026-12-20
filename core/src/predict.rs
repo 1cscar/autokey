@@ -482,7 +482,11 @@ impl Ents {
             Ents::Built(v) => EntsView::Native(v),
             Ents::Mapped { image, off, n } => match &**image {
                 Image::Owned(b) => EntsView::Le(b[*off..off + n * ENT_BYTES].as_chunks::<ENT_BYTES>().0),
-                Image::Cached(file) => EntsView::Cached { file, off: *off, n: *n },
+                // Speed first: the file is mapped whole, so the entries are read where they lie, with no copy through a window.
+                Image::Cached(file) => match file.mapped_slice() {
+                    Some(b) => EntsView::Le(b[*off..off + n * ENT_BYTES].as_chunks::<ENT_BYTES>().0),
+                    None => EntsView::Cached { file, off: *off, n: *n },
+                },
             },
         }
     }
@@ -560,12 +564,13 @@ impl U32s {
             U32s::Mapped { image, off, n } => {
                 assert!(at.checked_add(len).is_some_and(|e| e <= *n), "a range past the end");
                 let byte_off = at.checked_mul(4).and_then(|d| off.checked_add(d)).expect("u32 offset overflow");
+                let byte_end = len.checked_mul(4).and_then(|d| byte_off.checked_add(d)).expect("u32 end overflow");
                 match &**image {
-                    Image::Owned(b) => {
-                        let byte_end = len.checked_mul(4).and_then(|d| byte_off.checked_add(d)).expect("u32 end overflow");
-                        U32View::Le(b[byte_off..byte_end].as_chunks::<4>().0)
-                    }
-                    Image::Cached(file) => U32View::Cached { file, off: byte_off, n: len },
+                    Image::Owned(b) => U32View::Le(b[byte_off..byte_end].as_chunks::<4>().0),
+                    Image::Cached(file) => match file.mapped_slice() {
+                        Some(b) => U32View::Le(b[byte_off..byte_end].as_chunks::<4>().0),
+                        None => U32View::Cached { file, off: byte_off, n: len },
+                    },
                 }
             }
         }
