@@ -100,7 +100,11 @@ mod tests {
     fn a_client_hears_the_candidate() {
         let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "narrate::tests::child_client_hears", "--ignored", "--nocapture"]).output().unwrap();
         let out = String::from_utf8_lossy(&o.stdout);
-        assert!(o.status.success() && out.contains("1 passed"), "{out}{}", String::from_utf8_lossy(&o.stderr));
+        let ok = o.status.success() && out.contains("1 passed");
+        if !ok {
+            println!("{out}{}", String::from_utf8_lossy(&o.stderr)); // another test here silences the panic message (`guard`)
+        }
+        assert!(ok);
     }
 
     /// A UI Automation client, as a screen reader is one, hears the item.
@@ -117,6 +121,8 @@ mod tests {
             let client = std::thread::spawn(move || {
                 CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
                 let uia: IUIAutomation5 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).unwrap();
+                // The default, 2 s, is short for a first load on a busy machine.
+                uia.SetConnectionTimeout(15_000).unwrap();
                 let el = uia.ElementFromHandle(HWND(raw as *mut _)).unwrap();
                 let h: IUIAutomationNotificationEventHandler = Heard(log).into();
                 uia.AddNotificationEventHandler(&el, TreeScope_Element, None, &h).unwrap();
