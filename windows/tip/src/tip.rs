@@ -1625,6 +1625,16 @@ fn down(vk: i32) -> bool {
     unsafe { GetKeyState(vk) < 0 }
 }
 
+/// The character of the `VK_PACKET` message being handled; `None` for half of a surrogate pair, a control character or when Windows gives none.
+#[cfg(windows)]
+fn packet_char() -> Option<char> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::ToUnicode;
+    let mut b = [0u16; 4];
+    // SAFETY: plain query with live buffers; flag 4 leaves the keyboard state (dead keys) as it is.
+    let n = unsafe { ToUnicode(keys::VK_PACKET, 0, Some(&[0u8; 256]), &mut b, 4) };
+    (n == 1).then(|| char::from_u32(u32::from(b[0]))).flatten().filter(|c| !c.is_control())
+}
+
 #[cfg(windows)]
 fn read_mods() -> Mods {
     // SAFETY: plain query; the low bit of VK_CAPITAL is the toggle.
@@ -3864,8 +3874,8 @@ impl TextService_Impl {
             timing::diag(if open { timing::EV_TEST_CONTEXT } else { timing::EV_TEST_CLOSED });
             return Ok(false);
         }
-        if self.packet_ends_composition(ctx, vk) {
-            return Ok(false);
+        if let Some(eat) = self.packet(ctx, vk, true) {
+            return Ok(eat);
         }
         let mods = read_mods();
         if clears_simplified_hotkey_held_on_down(vk, mods, shift_tap::is_repeat_lparam(lparam.0)) {
@@ -4036,13 +4046,27 @@ impl TextService_Impl {
         self.handle_shift_up(pic, wparam, lparam)
     }
 
-    /// docs/spec/mobile-scheme.md §4: `keys::before_packet`, done in whichever of the two key calls comes first. True: the character goes to the app.
-    fn packet_ends_composition(&self, ctx: &ITfContext, vk: u32) -> bool {
+    /// docs/spec/mobile-scheme.md §4, `keys::before_packet`: the composition ends, then the character goes in, both from here, because an IMM32 host
+    /// would put the character in before the text. `None`: not such a key. A character that cannot be read is left to the app, after the text.
+    fn packet(&self, ctx: &ITfContext, vk: u32, test: bool) -> Option<bool> {
         let composing = self.comp.borrow().is_some() || self.sel_open.get() || client::has_pending_key();
-        let Some(end) = keys::before_packet(vk, last_key_scheme(), composing, self.is_ascii_mode(ctx)) else { return false };
+        let end = keys::before_packet(vk, last_key_scheme(), composing, self.is_ascii_mode(ctx))?;
+        let ch = packet_char();
+        if test && ch.is_some() {
+            return Some(true);
+        }
         let _ = self.key_down(Some(ctx), WPARAM(end as usize), LPARAM(1));
         self.space_held.set(false);
-        true
+        let Some(ch) = ch else { return Some(false) };
+        let (ctx2, done) = (ctx.clone(), Rc::new(Cell::new(false)));
+        let d2 = done.clone();
+        let granted = doc::request(ctx, self.tid.get(), doc::SYNC_WRITE, move |ec| {
+            let r = doc::insert_plain_ascii(ec, &ctx2, ch);
+            d2.set(r.is_ok());
+            r
+        });
+        self.last_char_kind.set(LastCharKind::Unknown);
+        Some(granted.is_ok() && done.get())
     }
     fn key_down(&self, pic: Option<&ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<bool> {
         let vk = wparam.0 as u32;
@@ -4079,8 +4103,8 @@ impl TextService_Impl {
             timing::diag(if open { timing::EV_KD_CONTEXT } else { timing::EV_KD_CLOSED });
             return Ok(false);
         }
-        if self.packet_ends_composition(&ctx, vk) {
-            return Ok(false);
+        if let Some(eaten) = self.packet(&ctx, vk, false) {
+            return Ok(eaten);
         }
         if keys::is_held_space(vk, shift_tap::is_repeat_lparam(lparam.0), self.space_held.get()) {
             return Ok(true);

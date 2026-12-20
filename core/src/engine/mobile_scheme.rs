@@ -293,6 +293,11 @@ impl Engine {
                 return self.mobile_tone(t);
             }
         }
+        // A program that gives the keyboard Mac punctuation sends both the first-tone key and the key of 、 as Ctrl+': after a syllable typed in full
+        // it is the first tone, and the mark when pressed again.
+        if k.kind == KeyKind::Char && k.ch == '\'' && k.modifiers == MOD_CONTROL && self.mobile_first_tone_key() == '\'' && self.pred_sel.is_none() && self.mobile_last_is_syllable() {
+            return self.mobile_tone(0);
+        }
         if k.kind == KeyKind::Space && plain {
             // docs/spec/mobile-scheme.md §4, the Space setting (`set_space_behavior`): 1 the first Space is the first tone, 2 a choice stays in.
             if self.space_behavior == 1 && self.pred_sel.is_none() && unfinished && self.pend_prev.is_empty() && self.mob_tones.is_empty() {
@@ -415,6 +420,11 @@ impl Engine {
     }
 
     /// Whether some Han character is read `syl` (the lexicon also lists each symbol under itself: `ㄇ` is no syllable).
+    /// The unit being typed is a whole syllable, not only its first symbol.
+    fn mobile_last_is_syllable(&self) -> bool {
+        self.pend.iter().flatten().count() > 1 && self.mobile_syllable(&self.pend.iter().flatten().collect())
+    }
+
     fn mobile_syllable(&self, syl: &String) -> bool {
         self.lex.entries(std::slice::from_ref(syl)).iter().any(|(w, _)| w.chars().all(is_han))
     }

@@ -177,6 +177,25 @@ class Harness : Form {
             Console.WriteLine("Shift+" + k.ToString("X") + " after " + Show(lead) + " -> " + Show(await f.Text()) + "  held " + (GetAsyncKeyState(0x10) < 0) + "  " + await Js("log.join(' ')"));
             await Key(0x1B); await Key(0x1B);
         }
+        foreach (var lead in new[] { "", "aw", "wu0" }) foreach (var k in new ushort[] { 0xDE, 0xBF, 0xDB, 0xDD, 0xDC, 0xBB, 0xC0 }) {
+            await f.Focus(); await f.Clear(); await Type(lead); await Task.Delay(150); await Js("log.length=0");
+            await Key(k); await Task.Delay(400);
+            Console.WriteLine("plain " + k.ToString("X") + " after " + Show(lead) + " -> " + Show(await f.Text()) + "  " + await Js("log.join(' ')"));
+            await Key(0x1B); await Key(0x1B);
+        }
+        // What a window is told of a character another program puts in.
+        Application.AddMessageFilter(new Packets()); box.Focus(); await Task.Delay(150);
+        foreach (var c in "（あA") { Front(); var i = new Native.Input { type = 1, vk = 0, scan = c, flags = 4 }; Native.SendInput(1, new[] { i }, 40); await Task.Delay(100); i.flags = 6; Native.SendInput(1, new[] { i }, 40); await Task.Delay(100); }
+    }
+    class Packets : IMessageFilter {
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ToUnicode(uint vk, uint scan, byte[] state, StringBuilder b, int n, uint flags);
+        public bool PreFilterMessage(ref Message m) {
+            if (m.Msg == 0x100 && ((long)m.WParam & 0xFFFF) == 0xE7) {
+                var b = new StringBuilder(8); int n = ToUnicode(0xE7, (uint)(((long)m.LParam >> 16) & 0xFF), new byte[256], b, 8, 4);
+                Console.WriteLine("packet wParam " + ((long)m.WParam).ToString("X") + " lParam " + ((long)m.LParam).ToString("X") + " ToUnicode " + n + " " + b);
+            }
+            return false;
+        }
     }
     async Task<string> Js(string s) { return await web.CoreWebView2.ExecuteScriptAsync(s); }
     static string Unquote(string j) { var s = new System.Web.Script.Serialization.JavaScriptSerializer(); return s.Deserialize<string>(j) ?? ""; }

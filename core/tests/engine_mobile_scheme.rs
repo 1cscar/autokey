@@ -540,3 +540,20 @@ fn the_ctrl_marks_of_microsoft_bopomofo_work() {
         clear(&mut e);
     }
 }
+
+/// Ctrl+' is what a Mac punctuation program makes of both the first-tone key and the key of 、.
+#[test]
+fn ctrl_quote_is_the_first_tone_after_a_whole_syllable() {
+    let mut e = engine(Layout::Standard);
+    let quote = |e: &mut Engine| e.key(Key::ch('\'', 2)).unwrap();
+    ty(&mut e, "au/6wu0");
+    let o = quote(&mut e);
+    assert_eq!((o.commit.as_str(), o.candidates[0].as_str()), ("", "明天"));
+    assert_eq!(quote(&mut e).commit, "明天、");
+    let first = ty(&mut e, "aw").candidates[0].clone();
+    assert_eq!(quote(&mut e).commit, format!("{first}、"));
+    let o = ty(&mut e, "wu0\t");
+    let chosen = o.candidates[o.selected.unwrap()].clone();
+    assert_eq!(quote(&mut e).commit, format!("{chosen}、"));
+    assert_eq!(quote(&mut e).commit, "、");
+}
