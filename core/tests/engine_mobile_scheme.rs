@@ -557,3 +557,37 @@ fn ctrl_quote_is_the_first_tone_after_a_whole_syllable() {
     assert_eq!(quote(&mut e).commit, format!("{chosen}、"));
     assert_eq!(quote(&mut e).commit, "、");
 }
+
+/// docs/spec/mobile-scheme.md §5: the small model orders what nobody chose before by the text in front; a choice stays first, and the items are the
+/// same ones as without it.
+#[test]
+fn the_text_in_front_orders_the_words() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut e = engine(Layout::Standard);
+    e.load_tinylm(&root.join("data/lm/tinylm.sjtl")).unwrap();
+    let row = |e: &mut Engine, left: &str, keys: &str| {
+        e.reset(ResetMode::Discard);
+        e.set_left_context(left);
+        ty(e, keys).candidates
+    };
+    let plain: Vec<Vec<String>> = ["aw", "au/wu0", "jaaw"].iter().map(|k| row(&mut e, "他說後天不行，那就改成", k)).collect();
+    e.set_rerank(true).unwrap();
+    for pool in [None, core::tinylm::rowpool::get_or_build()] {
+        e.set_rerank_pool(pool);
+        let ranked: Vec<Vec<String>> = ["aw", "au/wu0", "jaaw"].iter().map(|k| row(&mut e, "他說後天不行，那就改成", k)).collect();
+        assert_eq!(ranked[0][0], "明天");
+        let sorted = |v: &[String]| { let mut v = v.to_vec(); v.sort(); v };
+        assert_eq!(sorted(&plain[0]), sorted(&ranked[0]), "one word over two initials: the same nine");
+        assert!(ranked[2].len() > 1);
+    }
+    // Chosen once by hand: first, whatever the model thinks.
+    e.set_learning(true);
+    let word = plain[0].last().unwrap().clone();
+    let o = { e.reset(ResetMode::Discard); e.set_left_context("他說後天不行，那就改成"); ty(&mut e, "aw") };
+    let at = o.candidates.iter().position(|w| *w == word).unwrap();
+    e.pick(at).unwrap().unwrap();
+    assert_eq!(row(&mut e, "他說後天不行，那就改成", "aw")[0], word);
+    // Off with the setting.
+    e.set_rerank(false).unwrap();
+    assert_eq!(row(&mut e, "他說後天不行，那就改成", "au/wu0"), plain[1]);
+}

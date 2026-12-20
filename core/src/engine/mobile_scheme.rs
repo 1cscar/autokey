@@ -20,6 +20,13 @@ pub(super) const CUTS: usize = 4;
 /// How many finished syllables before the unfinished units a word may start in.
 const MIXED_BACK: usize = 2;
 const USER_WORDS_MAX: usize = 2000;
+/// The most sentences in a list.
+const SENTENCES: usize = 3;
+/// `mobile_rank`: how many items the small model orders, and how many characters in front it reads.
+const RANK_MAX: usize = PAGE_SIZE;
+/// The characters after the first of all those items together: what its time grows with.
+const RANK_CHARS: usize = 16;
+const FRONT_MAX: usize = 10;
 
 /// docs/spec/mobile-scheme.md §2. `Assoc` (S4) is not entered yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +126,13 @@ impl Engine {
         }
         if self.mobile_unfinished() {
             self.mobile_unfinished_row();
+            self.mobile_rank();
+            // More sentences were asked for than are listed, for the model to choose from.
+            let mut sentences = 0;
+            self.pred.retain(|p| {
+                sentences += usize::from(p.key.starts_with(SENTENCE));
+                !p.key.starts_with(SENTENCE) || sentences <= SENTENCES
+            });
             return self.mobile_user_words(0);
         }
         if self.syls.is_empty() {
@@ -241,6 +255,7 @@ impl Engine {
         self.mob_expanded = false;
         if k.kind == KeyKind::Char && k.modifiers == 0 {
             if let Some((col, sym)) = self.layout.symbol_of(k.ch) {
+                self.mobile_warm();
                 self.start_syllable(k.ch, col, sym);
                 return self.handled();
             }
@@ -516,7 +531,7 @@ impl Engine {
         let (key, v) = self.mobile_context(n, &st);
         let mut spans = std::mem::take(&mut self.mob_spans);
         let (sentences, prefixes) =
-            abbr_lattice::search(st.capped.predict_index(&st.lm), &st.lm, st.lm.scoring(self.profile), st.lm.word_id(&v), &units, &mut spans);
+            abbr_lattice::search(st.capped.predict_index(&st.lm), &st.lm, st.lm.scoring(self.profile), st.lm.word_id(&v), &units, &mut spans, if self.mobile_model().is_some() { RANK_MAX } else { SENTENCES });
         self.mob_spans = spans;
         let item = |s: abbr_lattice::Sentence, key: &str| Pred { word: s.word, reading: s.reading, start: n, key: key.to_string(), weight: 0.0, from_next: false };
         self.mobile_push(sentences.into_iter().map(|s| {
@@ -524,6 +539,66 @@ impl Engine {
             item(s, &format!("{SENTENCE}{}", parts.join(",")))
         }));
         self.mobile_push(prefixes.into_iter().map(|s| item(s, &key)));
+    }
+
+    /// The small model, when the semantic correction is on.
+    fn mobile_model(&self) -> Option<Arc<TinyLm>> {
+        self.tinylm.clone().filter(|_| self.rerank_on)
+    }
+
+    /// What the small model reads in front of the words it compares. More changes nothing (docs/spec/mobile-scheme.md §5) and takes longer to read.
+    fn mobile_front(&self, m: &TinyLm, shown: &str, n: usize) -> String {
+        let left = if m.left_len().is_some() { &self.left_full } else { &self.left };
+        m.key_for_pred(&last_chars(&format!("{left}{shown}"), FRONT_MAX), n)
+    }
+
+    /// Reads the text in front while the first key is answered: the keys after it find it read.
+    fn mobile_warm(&mut self) {
+        let Some(m) = self.mobile_model().filter(|_| self.predict_on) else { return };
+        let (key, epoch, pool) = (self.mobile_front(&m, "", 1), m.pred_epoch(), self.rerank_pool);
+        // A thread that does not start leaves the work to the key that needs it.
+        self.mob_warm = std::thread::Builder::new().spawn(move || {
+            let _ = crate::tinylm::rowpool::scope(pool, || m.ll_pred_at(&["\u{7684}"], &key, epoch));
+        }).ok();
+    }
+
+    /// docs/spec/mobile-scheme.md §5: the words and sentences over every unfinished unit that nobody chose before, at most `RANK_MAX`, are ordered by
+    /// the small model, which reads more of the text in front than the word in front. They keep the places they have between them. One symbol alone
+    /// says too little.
+    fn mobile_rank(&mut self) {
+        let units = self.mobile_units();
+        if units.iter().map(|u| u.chars.len()).sum::<usize>() < 2 {
+            return;
+        }
+        let Some(m) = self.mobile_model() else { return };
+        let (n, len) = (self.syls.len(), units.len());
+        let at: Vec<usize> = self.pred.iter().enumerate()
+            .filter(|(_, p)| p.weight <= 0.0 && p.start == n && p.word.chars().count() == len && p.word.chars().all(is_han))
+            .map(|(i, _)| i).take(RANK_MAX.min(RANK_CHARS / (len - 1).max(1))).collect();
+        if at.len() < 2 {
+            return;
+        }
+        if let Some(t) = self.mob_warm.take() {
+            let _ = t.join();
+        }
+        let key = self.mobile_front(&m, &self.display, len);
+        if self.mob_scores.0 != key {
+            self.mob_scores = (key.clone(), HashMap::new());
+        }
+        // A word's score does not depend on the words it is asked with, and most of them were on the row of the key before.
+        let known = &mut self.mob_scores.1;
+        let words: Vec<&str> = at.iter().map(|&i| self.pred[i].word.as_str()).filter(|w| !known.contains_key(*w)).collect();
+        if !words.is_empty() {
+            let Some(Ok(ll)) = crate::tinylm::rowpool::scope(self.rerank_pool, || m.ll_pred(&words, &key)) else { return };
+            known.extend(words.iter().map(|w| w.to_string()).zip(ll));
+        }
+        let ll: Vec<f64> = at.iter().map(|&i| known[&self.pred[i].word]).collect();
+        let mut order: Vec<usize> = (0..at.len()).collect();
+        order.sort_by(|&a, &b| ll[b].total_cmp(&ll[a]));
+        let mut from: Vec<usize> = (0..self.pred.len()).collect();
+        at.iter().zip(&order).for_each(|(&i, &j)| from[i] = at[j]);
+        let mut items: Vec<Option<Pred>> = std::mem::take(&mut self.pred).into_iter().map(Some).collect();
+        self.pred = from.into_iter().filter_map(|i| items[i].take()).collect();
     }
 
     /// S3 lists up to `LIST_MAX` items: more words over the units, or the other words read as the last one is.

@@ -1,7 +1,7 @@
 //! Hit rates of key scheme 3 (docs/spec/mobile-scheme.md §7) on the words of `shanjie-eval --abbr A|C --abbr-engine-dump`:
 //!   cargo run --release -p core --example mobile_eval -- <dump.tsv> [more]
 //! With `--time` first: the time of each key of the same units typed on without a break, ten at a time, by how many units are unfinished.
-//! The data is mapped whole, as the Windows host has it. `--data <folder>` in front reads another folder of `lexicon`, `packs` and `lm`, for the
+//! The data is mapped whole, as the Windows host has it. `--data <folder>` and then `--no-model` in front reads another folder of `lexicon`, `packs` and `lm`, for the
 //! times of the prebuilt files.
 //! Reads columns 2 (the word in front), 4 (the units) and 5 (the answer); types the units after that word and looks the answer up in the list.
 use core::engine::*;
@@ -14,6 +14,14 @@ fn main() {
     let packs = data.join("packs");
     let mut e = Engine::new_with_mode(&data.join("lexicon"), Layout::Standard, Some((&packs, PACK_ACG | PACK_IT | PACK_MEME | PACK_BEAUTY)), AssetMode::SpeedFirst).unwrap();
     e.load_lm(&data.join("lm/bigram.sjlm")).unwrap();
+    e.load_tinylm(&data.join("lm/tinylm.sjtl")).unwrap();
+    // `--no-model`: without the small model's order (docs/spec/mobile-scheme.md §5).
+    let model = args.first().is_none_or(|a| a != "--no-model");
+    if !model {
+        args.remove(0);
+    }
+    e.set_rerank(model).unwrap();
+    e.set_rerank_pool(core::tinylm::rowpool::get_or_build());
     e.set_learning(false);
     e.set_abbreviation(true).unwrap();
     e.set_key_scheme(3).unwrap().unwrap();

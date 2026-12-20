@@ -20,6 +20,9 @@ fn main() {
         let packs = data.join("packs");
         let mut e = Engine::new_with_mode(&data.join("lexicon"), layout, Some((&packs, PACK_ACG | PACK_IT | PACK_MEME | PACK_BEAUTY)), AssetMode::SpeedFirst).unwrap();
         e.load_lm(&data.join("lm/bigram.sjlm")).unwrap();
+        e.load_tinylm(&data.join("lm/tinylm.sjtl")).unwrap();
+        e.set_rerank(true).unwrap();
+        e.set_rerank_pool(core::tinylm::rowpool::get_or_build());
         assert!(data == root.join("data") || e.predidx_source() == "mmap", "the prebuilt files are not read");
         e.set_abbreviation(true).unwrap();
         e.set_key_scheme(3).unwrap().unwrap();

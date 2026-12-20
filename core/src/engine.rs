@@ -2118,6 +2118,10 @@ pub struct Engine {
     mob_expanded: bool,
     /// docs/spec/mobile-scheme.md §11: the English word being typed, and the word the left text ends with.
     eng: english_typing::EnglishTyping,
+    /// docs/spec/mobile-scheme.md §5: the small model reading the text in front (`mobile_warm`).
+    mob_warm: Option<std::thread::JoinHandle<()>>,
+    /// What the small model said of the words of this composition (`mobile_rank`): the text in front they were scored behind, and their scores.
+    mob_scores: (String, HashMap<String, f64>),
     word_left: String,
     /// Key scheme 3: the tone each unfinished unit (`pend_prev`, then `pend`) was closed with though it is no whole syllable.
     mob_tones: Vec<Option<char>>,
@@ -3561,6 +3565,8 @@ impl Engine {
             key_scheme: 0,
             mob_expanded: false,
             eng: Default::default(),
+            mob_warm: None,
+            mob_scores: Default::default(),
             word_left: String::new(),
             mob_tones: Vec::new(),
             mob_spans: Default::default(),
@@ -7519,6 +7525,7 @@ impl Engine {
     fn clear_all(&mut self) {
         self.invalidate();
         self.mob_expanded = false;
+        self.mob_scores = Default::default();
         self.eng = Default::default();
         self.clear_left();
         self.syls.clear();

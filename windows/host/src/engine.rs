@@ -1305,6 +1305,13 @@ pub unsafe fn apply_windows_punctuation_raw(e: *mut ShanjieEngine) -> bool {
 /// # Safety
 /// `e` is a live, uniquely owned `ShanjieEngine` handle not yet installed.
 unsafe fn configure_engine_raw(e: *mut ShanjieEngine, settings: &Settings) -> bool {
+    // docs/spec/mobile-scheme.md §5: on 4 or more cores the small model works on 4 threads (the same numbers sooner). It stays on one when the
+    // threads do not start, so the code is no reason to fail.
+    #[cfg(windows)]
+    if std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4) {
+        // SAFETY: caller contract.
+        let _ = unsafe { core_ffi::shanjie_engine_set_rerank_threads(e, 4) };
+    }
     // SAFETY: caller contract; snapshots returned by setters are freed immediately by `snap`.
     unsafe {
         core_ffi::shanjie_engine_set_pred_async(e, 1) == 0

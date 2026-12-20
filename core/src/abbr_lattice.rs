@@ -7,10 +7,9 @@ use crate::trigram::TriMemo;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Words kept per span, paths kept per node, sentences and prefixes offered, and the longest word (units).
+/// Words kept per span, paths kept per node, prefixes offered, and the longest word (units).
 const SPAN_WORDS: usize = 8;
 const BEAM: usize = 16;
-const SENTENCES: usize = 3;
 const PREFIXES: usize = 6;
 const WORD_MAX: usize = 10;
 /// Spans looked up for one key. Past it the row has the whole words and the prefixes found so far.
@@ -78,7 +77,7 @@ fn span_key(units: &[Unit]) -> String {
 }
 
 /// `v` is the word before the units (`lm::history`). Sentences come best first; prefixes longest first, then best first.
-pub(crate) fn search(idx: &Index, lm: &Lm, cfg: Scoring, v: Option<u32>, units: &[Unit], cache: &mut SpanCache) -> (Vec<Sentence>, Vec<Sentence>) {
+pub(crate) fn search(idx: &Index, lm: &Lm, cfg: Scoring, v: Option<u32>, units: &[Unit], cache: &mut SpanCache, most: usize) -> (Vec<Sentence>, Vec<Sentence>) {
     let n = units.len();
     if n < 2 {
         return (Vec::new(), Vec::new());
@@ -167,7 +166,7 @@ pub(crate) fn search(idx: &Index, lm: &Lm, cfg: Scoring, v: Option<u32>, units: 
         let word: String = words.iter().map(|w| w.0.as_str()).collect();
         if sentences.iter().all(|s| s.word != word) {
             sentences.push(Sentence { word, reading: words.iter().flat_map(|w| w.1.iter().cloned()).collect(), parts: words.iter().map(|w| w.1.len()).collect() });
-            if sentences.len() == SENTENCES {
+            if sentences.len() == most {
                 break;
             }
         }

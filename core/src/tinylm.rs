@@ -805,9 +805,27 @@ fn restore_rows(q: &[u8], scales: &[f32], cols: usize, out: &mut [f32]) {
     if cols == 0 {
         return;
     }
+    // With a few rows of a to multiply, this is most of the product's time. One multiplication per element: the same bits whatever the width.
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the CPU has AVX2.
+        return unsafe { restore_rows_avx2(q, scales, cols, out) };
+    }
+    restore_rows_plain(q, scales, cols, out);
+}
+
+#[inline(always)]
+fn restore_rows_plain(q: &[u8], scales: &[f32], cols: usize, out: &mut [f32]) {
     for ((row, o), s) in q.chunks_exact(cols).zip(out.chunks_exact_mut(cols)).zip(scales) {
         o.iter_mut().zip(row).for_each(|(o, &x)| *o = x as i8 as f32 * s);
     }
+}
+
+/// `restore_rows_plain` compiled for AVX2 (the build's own target has only SSE2).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn restore_rows_avx2(q: &[u8], scales: &[f32], cols: usize, out: &mut [f32]) {
+    restore_rows_plain(q, scales, cols, out);
 }
 
 /// docs/spec/semantic-rerank.md §2.4: the portable product with an int8 b (the matrices are never expanded whole). A few rows of b at a time are
@@ -841,6 +859,59 @@ fn gemm_q8(kernel: Kernel, a: &[f32], bq: &[u8], b_scale: &[f32], c: &mut [f32],
     true
 }
 
+/// Columns `col0..col0 + cur` of `gemm_q8`'s product: `out` is those columns of c, one slice per row. An element of c is made by the same
+/// operations in the same order as in `gemm_q8` (no kernel mixes the columns of c), so the bits are the same.
+#[allow(clippy::too_many_arguments)]
+fn gemm_q8_cols(kernel: Kernel, a: &[f32], bq: &[u8], b_scale: &[f32], out: &mut [&mut [f32]], (m, k, n): (usize, usize, usize), trans_b: bool, (col0, cur): (usize, usize)) -> bool {
+    assert!(
+        m.checked_mul(k) == Some(a.len())
+            && k.checked_mul(n) == Some(bq.len())
+            && out.len() == m
+            && out.iter().all(|o| o.len() == cur)
+            && b_scale.len() == if trans_b { n } else { k }
+            && col0.checked_add(cur).is_some_and(|e| e <= n),
+        "gemm: matrix lengths do not match"
+    );
+    if cur == 0 {
+        return true;
+    }
+    // As `gemm_q8`: (rows of b per tile, length of a row of the tile, rows of b). Narrow columns take more rows of b at a time, or the calls cost more
+    // than the products; the kernels go through them four by four in order all the same.
+    let (per, len, rows) = if trans_b { ((32_768 / k.max(1)).clamp(1, 32), k, cur) } else { ((4096 / cur / 4 * 4).clamp(4, 64), cur, k) };
+    let mut tile = vec![0f32; per * len];
+    for r0 in (0..rows).step_by(per) {
+        let r1 = (r0 + per).min(rows);
+        let t = &mut tile[..(r1 - r0) * len];
+        if trans_b {
+            restore_rows(&bq[(col0 + r0) * k..(col0 + r1) * k], &b_scale[col0 + r0..col0 + r1], k, t);
+        } else {
+            for (r, t) in (r0..r1).zip(t.chunks_exact_mut(cur)) {
+                restore_rows(&bq[r * n + col0..][..cur], &b_scale[r..r + 1], cur, t);
+            }
+        }
+        for (i, o) in out.iter_mut().enumerate() {
+            let ran = if trans_b {
+                gemm_kernel(kernel, &a[i * k..][..k], t, &mut o[r0..r1], (1, k, r1 - r0), true)
+            } else {
+                gemm_kernel(kernel, &a[i * k + r0..i * k + r1], t, o, (1, r1 - r0, cur), false)
+            };
+            if !ran {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// A product inside a pool's scope: by rows when there are enough of them and b is not transposed, else by columns.
+fn pooled_gemm_q8(pool: &rowpool::Pool, a: &[f32], bq: &[u8], b_scale: &[f32], c: &mut [f32], dims: (usize, usize, usize), trans_b: bool) -> bool {
+    if trans_b || dims.0 < rowpool::MIN_ROWS {
+        pool.gemm_q8_cols(selected_kernel(), a, bq, b_scale, c, dims, trans_b)
+    } else {
+        pool.gemm_q8(selected_kernel(), a, bq, b_scale, c, dims)
+    }
+}
+
 /// docs/spec/semantic-rerank.md §2.4 (LINUX-MT-2): the not-transposed `gemm_q8` split by rows over a resident pool of 3 worker threads.
 /// The first three segments take `m / 4` rows each, the last takes the rest and runs on the calling thread; below 16 rows (or with an
 /// empty segment) the product runs on the calling thread alone. Every segment is the unchanged single-thread `gemm_q8` on its own rows of
@@ -855,11 +926,11 @@ fn gemm_q8(kernel: Kernel, a: &[f32], bq: &[u8], b_scale: &[f32], c: &mut [f32],
 /// unloadable dynamic library with 4 threads on is not supported. Workers are not joined: at process exit they are parked on their
 /// condition variable or computing into a heap the blocked caller owns, and hold no file, lock or other outside resource.
 pub mod rowpool {
-    use super::{check_gemm_q8, gemm_q8, Kernel};
+    use super::{check_gemm_q8, gemm_q8, gemm_q8_cols, Kernel};
     use std::cell::Cell;
     use std::collections::VecDeque;
     use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
     use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
     /// Worker threads; the calling thread runs the fourth segment.
@@ -867,7 +938,14 @@ pub mod rowpool {
     /// Segments of one product: the workers' and the caller's.
     const SEGMENTS: usize = WORKERS + 1;
     /// Fewer rows than this: the calling thread alone (`linux-mt-1` measured 16 and 4 within run-to-run spread).
-    const MIN_ROWS: usize = 16;
+    pub(super) const MIN_ROWS: usize = 16;
+    /// Fewer columns than this: `gemm_q8_cols` stays on the calling thread.
+    const MIN_COLS: usize = 256;
+    /// Fewer elements per segment than this: `Pool::tanh` stays on the calling thread.
+    const MIN_TANH: usize = 1024;
+    /// How often a thread looks again before it sleeps: some tens of microseconds. The products of one pass follow each other faster than a sleeping
+    /// thread wakes, and there are four in every layer.
+    const SPIN: usize = 10000;
     /// The stack of a worker: what the single-thread path's rerank thread gets (the restore tile is on the heap, the kernels hold only small arrays).
     const STACK: usize = 512 * 1024;
 
@@ -880,12 +958,16 @@ pub mod rowpool {
     }
 
     struct Shared {
+        /// How many jobs are queued: what a worker watches for a moment before it sleeps (`SPIN`). Changed with `q` locked.
+        queued: AtomicUsize,
         q: Mutex<VecDeque<Job<'static>>>,
         cv: Condvar,
     }
 
     /// One product's state: jobs not finished yet, whether a worker segment panicked, whether every kernel ran.
     struct Latch {
+        /// `state.left` again, to watch without the lock; the lock decides.
+        left: AtomicUsize,
         state: Mutex<LatchState>,
         cv: Condvar,
     }
@@ -899,6 +981,19 @@ pub mod rowpool {
         written: usize,
     }
 
+    /// `trans_b`, (first column, columns), and those columns of c, one slice per row.
+    type Cols<'a> = (bool, (usize, usize), Vec<&'a mut [f32]>);
+
+    /// What a job does.
+    enum Work<'a> {
+        /// `gemm_q8` on the rows given.
+        Rows,
+        /// `gemm_q8_cols` on a range of columns; the job's `c` is empty.
+        Cols(Cols<'a>),
+        /// The hyperbolic tangent of the job's `a` into its `c`.
+        Tanh,
+    }
+
     /// One worker segment: references, not raw pointers (`Send` comes from the field types). Its lifetime is extended to `'static` in
     /// exactly one place (`Pool::gemm_q8`), under the invariants written there.
     struct Job<'a> {
@@ -908,6 +1003,7 @@ pub mod rowpool {
         sc: &'a [f32],
         c: &'a mut [f32],
         dims: (usize, usize, usize),
+        work: Work<'a>,
         latch: Arc<Latch>,
         #[cfg(test)]
         inject: test_hooks::JobInject,
@@ -970,7 +1066,7 @@ pub mod rowpool {
     /// Starts `workers` threads with `spawn` (false: it could not); `None` at the first failure. Nothing here panics (no `expect`/`unwrap`), so
     /// a failed build never makes the `OnceLock` retry and start more threads.
     fn build(workers: usize, spawn: &dyn Fn(usize, Arc<Shared>) -> bool) -> Option<Pool> {
-        let shared = Arc::new(Shared { q: Mutex::new(VecDeque::new()), cv: Condvar::new() });
+        let shared = Arc::new(Shared { queued: AtomicUsize::new(0), q: Mutex::new(VecDeque::new()), cv: Condvar::new() });
         for i in 0..workers {
             if !spawn(i, Arc::clone(&shared)) {
                 return None;
@@ -1019,24 +1115,36 @@ pub mod rowpool {
             {
                 g.written += usize::from(self.wrote);
             }
+            self.latch.left.store(g.left, Relaxed);
             self.latch.cv.notify_all();
             drop(g);
             std::mem::forget(sentinel);
         }
     }
 
+    fn spin_until(done: impl Fn() -> bool) {
+        for _ in 0..SPIN {
+            if done() {
+                return;
+            }
+            std::hint::spin_loop();
+        }
+    }
+
     fn worker(shared: &Shared) {
         loop {
+            spin_until(|| shared.queued.load(Relaxed) > 0);
             let job = {
                 let mut q = shared.q.lock().unwrap_or_else(PoisonError::into_inner);
                 loop {
                     if let Some(j) = q.pop_front() {
+                        shared.queued.store(q.len(), Relaxed);
                         break j;
                     }
                     q = shared.cv.wait(q).unwrap_or_else(PoisonError::into_inner);
                 }
             };
-            let Job { kernel, a, bq, sc, c, dims, latch, #[cfg(test)] inject } = job;
+            let Job { kernel, a, bq, sc, c, dims, work, latch, #[cfg(test)] inject } = job;
             // `panicked` stays true unless the segment returns: an unwind past the `catch_unwind` still reports a panic.
             let mut done = Done { latch, panicked: true, ok: false, #[cfg(test)] wrote: false };
             #[cfg(test)]
@@ -1047,7 +1155,14 @@ pub mod rowpool {
                 if inject.panic {
                     std::panic::panic_any(test_hooks::INJECTED);
                 }
-                gemm_q8(kernel, a, bq, sc, c, dims, false)
+                match work {
+                    Work::Rows => gemm_q8(kernel, a, bq, sc, c, dims, false),
+                    Work::Cols((trans_b, part, mut out)) => gemm_q8_cols(kernel, a, bq, sc, &mut out, dims, trans_b, part),
+                    Work::Tanh => {
+                        tanh(a, c);
+                        true
+                    }
+                }
             }));
             match r {
                 Ok(ok) => {
@@ -1072,11 +1187,20 @@ pub mod rowpool {
     struct WaitAll<'l>(&'l Latch);
     impl Drop for WaitAll<'_> {
         fn drop(&mut self) {
+            spin_until(|| self.0.left.load(Relaxed) == 0);
             let mut g = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
             while g.left > 0 {
                 g = self.0.cv.wait(g).unwrap_or_else(PoisonError::into_inner);
             }
         }
+    }
+
+    fn tanh(x: &[f32], y: &mut [f32]) {
+        y.iter_mut().zip(x).for_each(|(o, v)| *o = v.tanh());
+    }
+
+    fn new_latch() -> Arc<Latch> {
+        Arc::new(Latch { left: AtomicUsize::new(WORKERS), state: Mutex::new(LatchState { left: WORKERS, panicked: false, ok: true, #[cfg(test)] written: 0 }), cv: Condvar::new() })
     }
 
     impl Pool {
@@ -1092,19 +1216,75 @@ pub mod rowpool {
             }
             #[cfg(test)]
             let inject = test_hooks::call_inject();
-            let latch = Arc::new(Latch {
-                state: Mutex::new(LatchState { left: WORKERS, panicked: false, ok: true, #[cfg(test)] written: 0 }),
-                cv: Condvar::new(),
-            });
+            let latch = new_latch();
             // Outside any lock (design §3): the three jobs over disjoint rows (`split_at_mut`, I2); lengths from the slices themselves (I3).
             let (mut a_rest, mut c_rest) = (a, c);
             let jobs: [Job<'_>; WORKERS] = std::array::from_fn(|_i| {
                 let (a0, a1) = a_rest.split_at(seg * k);
                 let (c0, c1) = std::mem::take(&mut c_rest).split_at_mut(seg * n);
                 (a_rest, c_rest) = (a1, c1);
-                Job { kernel, a: a0, bq, sc, c: c0, dims: (seg, k, n), latch: Arc::clone(&latch), #[cfg(test)] inject: inject.job(_i) }
+                Job { kernel, a: a0, bq, sc, c: c0, dims: (seg, k, n), work: Work::Rows, latch: Arc::clone(&latch), #[cfg(test)] inject: inject.job(_i) }
             });
-            let wait = WaitAll(&latch);
+            self.run(&latch, jobs, #[cfg(test)] inject, || gemm_q8(kernel, a_rest, bq, sc, c_rest, (m - seg * WORKERS, k, n), false))
+        }
+
+        /// `gemm_q8` (either form) split by columns over this pool: for a product of few rows, which spends its time restoring b and gains nothing from
+        /// a split by rows. Same bits, same answer, same panics as `gemm_q8`.
+        #[allow(clippy::too_many_arguments)]
+        pub(super) fn gemm_q8_cols(&self, kernel: Kernel, a: &[f32], bq: &[u8], sc: &[f32], c: &mut [f32], (m, k, n): (usize, usize, usize), trans_b: bool) -> bool {
+            check_gemm_q8(a, bq, sc, c, (m, k, n), trans_b);
+            // Whole vectors: the last segment takes what is left.
+            let seg = n / SEGMENTS / 16 * 16;
+            if n < MIN_COLS || m == 0 {
+                return gemm_q8(kernel, a, bq, sc, c, (m, k, n), trans_b);
+            }
+            let part = |i: usize| (i * seg, if i < WORKERS { seg } else { n - WORKERS * seg });
+            // I2: every row of c is cut into the segments' slices.
+            let mut outs: [Vec<&mut [f32]>; SEGMENTS] = std::array::from_fn(|_| Vec::with_capacity(m));
+            for mut row in c.chunks_exact_mut(n) {
+                for (i, o) in outs.iter_mut().enumerate() {
+                    let (own, after) = row.split_at_mut(part(i).1);
+                    o.push(own);
+                    row = after;
+                }
+            }
+            #[cfg(test)]
+            let inject = test_hooks::call_inject();
+            let latch = new_latch();
+            let jobs: [Job<'_>; WORKERS] = std::array::from_fn(|i| {
+                let work = Work::Cols((trans_b, part(i), std::mem::take(&mut outs[i])));
+                Job { kernel, a, bq, sc, c: &mut [], dims: (m, k, n), work, latch: Arc::clone(&latch), #[cfg(test)] inject: inject.job(i) }
+            });
+            let own = &mut outs[WORKERS];
+            self.run(&latch, jobs, #[cfg(test)] inject, || gemm_q8_cols(kernel, a, bq, sc, own, (m, k, n), trans_b, part(WORKERS)))
+        }
+
+        /// `tanh` split over this pool. One element, one call: the same bits.
+        pub(super) fn tanh(&self, x: &[f32], y: &mut [f32]) {
+            assert!(x.len() == y.len(), "tanh: lengths do not match");
+            let seg = x.len() / SEGMENTS;
+            if seg < MIN_TANH {
+                return tanh(x, y);
+            }
+            #[cfg(test)]
+            let inject = test_hooks::call_inject();
+            let latch = new_latch();
+            let (mut x_rest, mut y_rest) = (x, y);
+            let jobs: [Job<'_>; WORKERS] = std::array::from_fn(|_i| {
+                let (x0, x1) = x_rest.split_at(seg);
+                let (y0, y1) = std::mem::take(&mut y_rest).split_at_mut(seg);
+                (x_rest, y_rest) = (x1, y1);
+                Job { kernel: Kernel::Scalar, a: x0, bq: &[], sc: &[], c: y0, dims: (0, 0, 0), work: Work::Tanh, latch: Arc::clone(&latch), #[cfg(test)] inject: inject.job(_i) }
+            });
+            self.run(&latch, jobs, #[cfg(test)] inject, || {
+                tanh(x_rest, y_rest);
+                true
+            });
+        }
+
+        /// Queues the three jobs of one product (each counts itself in `latch`), runs `own` on the calling thread and waits for all of them.
+        fn run(&self, latch: &Arc<Latch>, jobs: [Job<'_>; WORKERS], #[cfg(test)] inject: test_hooks::CallInject, own: impl FnOnce() -> bool) -> bool {
+            let wait = WaitAll(latch);
             {
                 // From the guard being built until all three jobs are queued nothing may unwind: a panic here would leave queued jobs
                 // without a waiting caller.
@@ -1114,15 +1294,16 @@ pub mod rowpool {
                     // SAFETY: the one `unsafe` of the pool, a lifetime extension. Sound because:
                     // I1 the references in `j` are used only until this call returns or unwinds: `wait` (built above) blocks both until
                     //    every job has finished, and nothing between building `wait` and queueing the last job can unwind (`sentinel`);
-                    // I2 the `c` of the three jobs and `c_rest` are disjoint (`split_at_mut`); `a`, `bq`, `sc` are only read;
-                    // I3 every length is the slice's own; `gemm_q8` on the worker checks the dimensions again;
-                    // I4 a worker's thread-local pool is always `None`, so its `gemm_q8` never re-enters a pool and waits on itself;
+                    // I2 the `c` of the three jobs and what `own` writes are disjoint (`split_at_mut`); `a`, `bq`, `sc` are only read;
+                    // I3 every length is the slice's own; `gemm_q8` and `gemm_q8_cols` on the worker check the dimensions again;
+                    // I4 a worker's thread-local pool is always `None`, so its product never re-enters a pool and waits on itself;
                     // I5 a worker's last access to the slices happens before it takes the latch lock to count the job, and `wait` reads the
                     //    count under that same lock;
                     // I6 a worker's slices end with its `catch_unwind` closure, before its `Done` counts the job;
                     // I7 each job is counted exactly once (`Done::drop`, outside the `catch_unwind`, aborting below zero).
                     q.push_back(unsafe { std::mem::transmute::<Job<'_>, Job<'static>>(j) });
                 }
+                self.shared.queued.store(q.len(), Relaxed);
                 drop(q);
                 self.shared.cv.notify_all();
                 std::mem::forget(sentinel);
@@ -1134,7 +1315,7 @@ pub mod rowpool {
                 if inject.caller_panic {
                     std::panic::panic_any(test_hooks::INJECTED);
                 }
-                gemm_q8(kernel, a_rest, bq, sc, c_rest, (m - seg * WORKERS, k, n), false)
+                own()
             }));
             #[cfg(test)]
             test_hooks::pause(inject.caller_before_wait);
@@ -2035,7 +2216,10 @@ fn tanh_into(be: Backend, x: &[f32], y: &mut [f32]) {
     match be {
         #[cfg(target_vendor = "apple")]
         Backend::Accelerate => with_signals_blocked(|| unsafe { vvtanhf(y.as_mut_ptr(), x.as_ptr(), &(x.len() as i32)) }),
-        Backend::Plain => y.iter_mut().zip(x).for_each(|(o, v)| *o = v.tanh()),
+        Backend::Plain => match rowpool::current() {
+            Some(pool) => pool.tanh(x, y),
+            None => y.iter_mut().zip(x).for_each(|(o, v)| *o = v.tanh()),
+        },
     }
 }
 
@@ -4477,7 +4661,7 @@ impl TinyLm {
                     return gemm(be, a, w_f32, c, dims, trans_b);
                 }
                 let ran = match rowpool::current() {
-                    Some(pool) if !trans_b && be == Backend::Plain => pool.gemm_q8(selected_kernel(), a, q, scales, c, dims),
+                    Some(pool) if be == Backend::Plain => pooled_gemm_q8(pool, a, q, scales, c, dims, trans_b),
                     _ => gemm_q8(selected_kernel(), a, q, scales, c, dims, trans_b),
                 };
                 // In release too: a kernel that did not run would leave `c` at the bias and pass it on as the result.
@@ -4511,7 +4695,7 @@ impl TinyLm {
         // docs/spec/semantic-rerank.md §2.4: the not-transposed product splits by rows when this thread is in a pool's scope, on the portable
         // path only.
         let ran = match rowpool::current() {
-            Some(pool) if !trans_b && be == Backend::Plain => pool.gemm_q8(selected_kernel(), a, q, scales, c, dims),
+            Some(pool) if be == Backend::Plain => pooled_gemm_q8(pool, a, q, scales, c, dims, trans_b),
             _ => gemm_q8(selected_kernel(), a, q, scales, c, dims, trans_b),
         };
         // In release too: a kernel that did not run would leave `c` at the bias and pass it on as the result.
@@ -4603,7 +4787,10 @@ impl TinyLm {
         match &w.w {
             Weights::F32(b) => gemm(Backend::Plain, a, b, c, dims, true),
             Weights::Q8 { at, scales } => {
-                let ran = gemm_q8(selected_kernel(), a, q_of(*at), scales, c, dims, true);
+                let ran = match rowpool::current() {
+                    Some(pool) => pooled_gemm_q8(pool, a, q_of(*at), scales, c, dims, true),
+                    None => gemm_q8(selected_kernel(), a, q_of(*at), scales, c, dims, true),
+                };
                 assert!(ran, "the selected kernel is one this CPU has");
             }
         }
@@ -9808,6 +9995,40 @@ mod rowpool_tests {
         let out = &gc[pad..pad + n];
         assert!(out.iter().all(|v| !v.is_nan()), "a segment read outside a or the scales, dims {:?}", x.dims);
         bits(out)
+    }
+
+    /// The split by columns, transposed and not: the bits of the single-thread product, for few rows and many, widths that are no multiple of the
+    /// vectors, and one too narrow to split.
+    #[test]
+    fn the_split_by_columns_is_the_single_thread_product_bit_for_bit() {
+        let _w = watchdog("columns", 600);
+        let pool = rowpool::test_pool();
+        for trans_b in [false, true] {
+            for (m, k, n) in [(1usize, 512usize, 1536usize), (9, 512, 512), (3, 512, 2048), (9, 2048, 512), (17, 130, 1037), (2, 7, 257), (4, 33, 255), (10, 512, 1500)] {
+                let mut x = mats((m, k, n), 0xc015 ^ ((m * k) as u64) << 20 ^ n as u64);
+                if trans_b {
+                    let mut st = 7;
+                    x.sc = (0..n).map(|_| rnd(&mut st, 0.01).abs() + 1e-4).collect();
+                }
+                let (mut want, mut got) = (x.c0.clone(), x.c0.clone());
+                assert!(gemm_q8(selected_kernel(), &x.a, &x.bq, &x.sc, &mut want, x.dims, trans_b));
+                assert!(pool.gemm_q8_cols(selected_kernel(), &x.a, &x.bq, &x.sc, &mut got, x.dims, trans_b));
+                assert!(bits(&want) == bits(&got), "columns vs one thread, m={m} k={k} n={n} transposed={trans_b}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_split_tanh_is_the_single_thread_tanh_bit_for_bit() {
+        let _w = watchdog("tanh", 60);
+        let pool = rowpool::test_pool();
+        let mut st = 11;
+        for n in [0usize, 5, 4095, 4096, 18_431] {
+            let x: Vec<f32> = (0..n).map(|_| rnd(&mut st, 4.0)).collect();
+            let mut y = vec![0f32; n];
+            pool.tanh(&x, &mut y);
+            assert!(bits(&y) == bits(&x.iter().map(|v| v.tanh()).collect::<Vec<_>>()), "{n} elements");
+        }
     }
 
     /// The four shapes of the shipped model's not-transposed products (qkv, proj, fc1, fc2), (k, n).
