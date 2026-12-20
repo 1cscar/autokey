@@ -49,7 +49,7 @@ use std::time::Instant;
 #[cfg(windows)]
 use windows::core::{PCSTR, PCWSTR, PWSTR};
 #[cfg(windows)]
-use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_SUCCESS, HANDLE, HLOCAL, HWND, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{GetLastError, HMODULE, CloseHandle, LocalFree, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_SUCCESS, HANDLE, HLOCAL, HWND, WAIT_OBJECT_0};
 #[cfg(windows)]
 use windows::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
 #[cfg(windows)]
@@ -64,7 +64,11 @@ use windows::Win32::Storage::FileSystem::{
 #[cfg(windows)]
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringA;
 #[cfg(windows)]
-use windows::Win32::System::Pipes::{GetNamedPipeServerProcessId, GetNamedPipeServerSessionId, PeekNamedPipe};
+use windows::Win32::System::Com::{CoGetClassObject, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
+#[cfg(windows)]
+use windows::Win32::System::LibraryLoader::{GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN};
+#[cfg(windows)]
+use windows::Win32::System::Pipes::{GetNamedPipeServerProcessId, GetNamedPipeServerSessionId, PeekNamedPipe, WaitNamedPipeW};
 #[cfg(windows)]
 use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 #[cfg(windows)]
@@ -285,6 +289,8 @@ struct Me {
     host: PathBuf,
     may_connect: bool,
     may_launch: bool,
+    /// Windows may be asked to start the host (its COM class), whatever this process is: packaged, sandboxed or elevated.
+    may_activate: bool,
     allows_left_context: bool,
     /// Cached once at `Me` init (WIN-W4 §1.3, F8): `false` for the 10 password managers or unavailable image path.
     allow_learning_process: bool,
@@ -307,6 +313,7 @@ fn me() -> Option<&'static Me> {
             && !facts.restricted
             && facts.session != 0
             && !token::has_package();
+        let may_activate = may_connect && facts.session != 0;
         let allows_left_context = leftctx::token_allows_left_context(
             facts.elevated,
             facts.integrity,
@@ -314,7 +321,7 @@ fn me() -> Option<&'static Me> {
             facts.restricted,
         );
         let allow_learning_process = crate::privacy_gate::query_current_process_allows_learning();
-        Some(Me { host: dir.join(HOST_EXE), dir, pipe, facts, may_connect, may_launch, allows_left_context, allow_learning_process })
+        Some(Me { host: dir.join(HOST_EXE), dir, pipe, facts, may_connect, may_launch, may_activate, allows_left_context, allow_learning_process })
     })
     .as_ref()
 }
@@ -1767,7 +1774,7 @@ static LAUNCH: Mutex<Option<Launched>> = Mutex::new(None);
 /// time per process (`try_lock`), at most one per 10 s.
 #[cfg(windows)]
 fn launch(me: &Me) {
-    if !me.may_launch {
+    if !me.may_activate {
         passed(pass::NOT_ELIGIBLE);
         return;
     }
@@ -1789,10 +1796,13 @@ fn launch(me: &Me) {
             return;
         }
     }
-    let process = spawn(me);
-    match process {
-        Some(_) => timing::diag(timing::EV_LAUNCHED),
-        None => passed(pass::LAUNCH_FAILED),
+    // A process that may not start the host itself (a packaged app such as Notepad, a sandbox, an elevated program), or whose job
+    // refuses it, has Windows do it.
+    let process = if me.may_launch { spawn(me) } else { None };
+    if process.is_some() || activate_host() {
+        timing::diag(timing::EV_LAUNCHED);
+    } else {
+        passed(pass::LAUNCH_FAILED);
     }
     if let Some(old) = g.take().and_then(|l| l.process) {
         // SAFETY: the handle of the previous start, closed once.
@@ -1801,6 +1811,54 @@ fn launch(me: &Me) {
         }
     }
     *g = Some(Launched { at: Instant::now(), process, noted_missing: false });
+}
+
+/// Asks Windows (COM) for the host's class: the COM service starts the host as the signed-in user, outside this process's package, sandbox
+/// and job (`RunAs` = `Interactive User`, dll.rs). The call waits until the host has registered the class, so it has a thread of its own;
+/// its answer is not used, the next key looks for the pipe. Whether the thread started.
+#[cfg(windows)]
+fn activate_host() -> bool {
+    // The thread runs code of this DLL, which therefore never unloads.
+    ATTEMPTED.store(true, Ordering::Release);
+    let mut pinned = HMODULE::default();
+    // SAFETY: an address inside this module and a valid out pointer.
+    if unsafe { GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, PCWSTR(activate_host as *const () as *const u16), &mut pinned) }.is_err() {
+        return false;
+    }
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            crate::guard::run(
+                (),
+                || {
+                    // SAFETY: COM is initialised and left on this thread only; the class object is released before that.
+                    unsafe {
+                        if CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() {
+                            let class: windows_core::Result<windows_core::IUnknown> = CoGetClassObject(&crate::guids::CLSID_HOST, CLSCTX_LOCAL_SERVER, None);
+                            drop(class);
+                            CoUninitialize();
+                        }
+                    }
+                },
+                || {},
+            )
+        })
+        .is_ok()
+}
+
+/// The user has switched to this input method: the host is started now if it is not there, so the first key finds it (§5.2).
+#[cfg(windows)]
+pub fn prelaunch() {
+    let Some(me) = me() else { return };
+    if !me.may_activate || blocked() {
+        return;
+    }
+    // SAFETY: a NUL-terminated name; at most 1 ms when every instance is busy.
+    let there = unsafe { WaitNamedPipeW(PCWSTR(me.pipe.as_ptr()), 1) }.as_bool();
+    // SAFETY: reads this thread's last error, set by the call above.
+    if !there && unsafe { GetLastError() } == ERROR_FILE_NOT_FOUND {
+        launch(me);
+    }
 }
 
 #[cfg(windows)]

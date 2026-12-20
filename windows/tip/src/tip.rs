@@ -3524,13 +3524,14 @@ impl TextService_Impl {
                 timing::diag(timing::EV_ACTIVATE_SECURE);
                 return Ok(());
             }
-            // No connection here: the first key opens it (docs/spec/windows-tip.md §5.4).
+            // No connection here: the first key opens it (docs/spec/windows-tip.md §5.4). A host that is not running is started below.
             if let Err(e) = self.advise(&mgr, tid) {
                 self.unadvise();
                 timing::diag(timing::EV_ACTIVATE_ADVISE_FAILED);
                 return Err(e);
             }
             self.active.set(true);
+            client::prelaunch();
             // advise() opened the keyboard for the document that has focus now: count it as seen, so a later visit keeps its state.
             // SAFETY: live interface.
             if let Ok(d) = unsafe { mgr.GetFocus() } {

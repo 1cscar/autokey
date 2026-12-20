@@ -128,6 +128,16 @@ int32_t sj_settings_open_download_page(intptr_t hwnd, uint32_t major, uint32_t m
 // Returns 1 on success, 0 when the resident host has not made its folder yet or on failure.
 int32_t sj_settings_open_user_words(intptr_t hwnd);
 
+// The status page. JSON: {"host_running": bool, "switch_keys": "...", "ime_toggle": "..." (empty: none),
+// "methods": [{"id": "...", "name": "...", "active": bool, "ours": bool}, ...]}. Caller frees with sj_settings_free_str.
+char* sj_status_json(void);
+// Switches to an input method of that list, as Windows' own list does. Returns 1 on success, 0 on failure or an unknown id.
+int32_t sj_status_activate(const char* id_utf8);
+// Starts the resident host if it does not run (blocking: call from a background thread). Returns 1 when it runs afterwards.
+int32_t sj_status_start_host(void);
+// Opens the advanced keyboard page of Windows Settings. Returns 1 on success, 0 on failure.
+int32_t sj_status_open_keyboard_settings(intptr_t hwnd);
+
 // Opens https://bopomola.dev/ in the default browser. Returns 1 on success, 0 on failure.
 int32_t sj_settings_open_website(intptr_t hwnd);
 

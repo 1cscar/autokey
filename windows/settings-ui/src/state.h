@@ -312,6 +312,45 @@ inline void RefreshExternalInto(AppState& state, bool updateAllowed) {
     }
 }
 
+struct InputMethod {
+    std::string id;
+    std::string name;
+    bool active = false;
+    bool ours = false;
+};
+
+struct StatusData {
+    bool host_running = false;
+    std::string switch_keys;
+    std::string ime_toggle;
+    std::vector<InputMethod> methods;
+    std::string raw; // the JSON text, to see whether anything changed
+};
+
+inline StatusData FetchStatus() {
+    StatusData d;
+    FfiString text(sj_status_json());
+    json::Value root;
+    if (!text.ptr || !json::Parse(text.View(), root) || !root.IsObject()) {
+        return d;
+    }
+    d.raw = text.View();
+    if (auto* p = root.Get("host_running")) d.host_running = p->AsBool(false);
+    if (auto* p = root.Get("switch_keys")) d.switch_keys = p->AsString();
+    if (auto* p = root.Get("ime_toggle")) d.ime_toggle = p->AsString();
+    if (auto* a = root.Get("methods"); a && a->IsArray()) {
+        for (auto const& item : a->AsArray()) {
+            InputMethod m;
+            if (auto* p = item.Get("id")) m.id = p->AsString();
+            if (auto* p = item.Get("name")) m.name = p->AsString();
+            if (auto* p = item.Get("active")) m.active = p->AsBool(false);
+            if (auto* p = item.Get("ours")) m.ours = p->AsBool(false);
+            d.methods.push_back(std::move(m));
+        }
+    }
+    return d;
+}
+
 inline std::vector<std::string> FetchRunningApps() {
     std::vector<std::string> apps;
     FfiString raw(sj_settings_enum_running_apps_json());

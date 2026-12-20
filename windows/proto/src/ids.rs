@@ -10,6 +10,8 @@
 pub struct Ids {
     /// The text service's COM class (docs/spec/windows-tip.md §3.2).
     pub clsid: u128,
+    /// The COM class (and AppID) that lets Windows start the resident host for programs that may not start it themselves (§5.2).
+    pub host_class: u128,
     /// The language profile (zh-TW, 0x0404).
     pub profile: u128,
     /// The display attribute of the composition (dashed underline).
@@ -31,6 +33,7 @@ pub struct Ids {
 /// The development build (the values before the installer existed).
 pub const DEV: Ids = Ids {
     clsid: 0x1b152439_ccea_4b4c_a461_574ecd8b0ee7,
+    host_class: 0x442e7fde_ddae_4a58_abf0_e9bae9b11c1d,
     profile: 0x00b586e8_0b45_4165_97c6_100e1767e803,
     display_attr: 0x76001912_53a9_40ea_9e2f_4679e1c7793c,
     display_attr_active: 0xd1e4372b_50a2_44bf_9e46_28b4e130e82d,
@@ -44,6 +47,7 @@ pub const DEV: Ids = Ids {
 /// The release build (installed by the MSI).
 pub const RELEASE: Ids = Ids {
     clsid: 0xce257edd_b4af_4b81_8ece_17abb9130231,
+    host_class: 0x6d10ea27_bb79_4347_aab9_8773015dd1b5,
     profile: 0x73d7f8c7_44c0_4ee5_93ee_97a35e169c5d,
     display_attr: 0x3bfb75c8_9115_4574_a2be_1d5061ae5ca4,
     display_attr_active: 0xae3779a4_09d8_41b5_9600_b54ea3b4162b,
@@ -68,20 +72,22 @@ mod tests {
     #[test]
     fn the_two_identities_share_nothing() {
         let (d, r) = (&DEV, &RELEASE);
-        // All 10 GUIDs across DEV and RELEASE (clsid, profile, display_attr, display_attr_active, ui_element_cand) must be pairwise disjoint (W8-06).
+        // All 12 GUIDs across DEV and RELEASE (clsid, host_class, profile, display_attr, display_attr_active, ui_element_cand) must be pairwise disjoint (W8-06).
         let guids = [
             d.clsid,
+            d.host_class,
             d.profile,
             d.display_attr,
             d.display_attr_active,
             d.ui_element_cand,
             r.clsid,
+            r.host_class,
             r.profile,
             r.display_attr,
             r.display_attr_active,
             r.ui_element_cand,
         ];
-        assert_eq!(guids.len(), 10);
+        assert_eq!(guids.len(), 12);
         for i in 0..guids.len() {
             assert_ne!(guids[i], 0, "GUID {i} must be non-zero");
             for j in (i + 1)..guids.len() {

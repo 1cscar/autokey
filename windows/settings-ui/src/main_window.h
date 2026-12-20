@@ -39,6 +39,11 @@ private:
     winrt::Microsoft::UI::Xaml::UIElement BuildPage3Memory();
     winrt::Microsoft::UI::Xaml::UIElement BuildPage4Diagnostics();
     winrt::Microsoft::UI::Xaml::UIElement BuildPage5About();
+    winrt::Microsoft::UI::Xaml::UIElement BuildPage6Status();
+
+    // Page 6 (shown first): what Windows and the host report now, read again every second while the page is open.
+    void RefreshStatus(bool force);
+    void StartHostInBackground();
 
     // UI helpers
     winrt::Microsoft::UI::Xaml::Controls::TextBlock MakePageTitle(std::wstring_view text);
@@ -106,8 +111,11 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::Grid m_rootGrid{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::NavigationView m_navView{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::ScrollViewer m_pageScroller{nullptr};
-    std::array<winrt::Microsoft::UI::Xaml::Controls::NavigationViewItem, 6> m_navItems{
-        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    std::array<winrt::Microsoft::UI::Xaml::Controls::NavigationViewItem, 7> m_navItems{
+        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_statusTimer{nullptr};
+    std::string m_statusShown;
+    bool m_startingHost = false;
 
     AppState m_state;
     int m_activePage = -1;
@@ -181,6 +189,13 @@ private:
         ToggleBinding diagLogToggle{};
         winrt::Microsoft::UI::Xaml::Controls::Button diagCopyBtn{nullptr};
         winrt::Microsoft::UI::Xaml::Controls::TextBlock diagFeedback{nullptr};
+
+        // Page 6
+        winrt::Microsoft::UI::Xaml::Controls::StackPanel statusMethods{nullptr};
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock statusHost{nullptr};
+        winrt::Microsoft::UI::Xaml::Controls::Button statusHostBtn{nullptr};
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock statusKeys{nullptr};
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock statusModeKeys{nullptr};
 
         // Page 5
         ToggleBinding autoCheckToggle{};

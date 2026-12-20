@@ -20,6 +20,20 @@
 4. 再執行一次安裝程式做修復；用較高版本號的安裝檔做升級。升級後設定與選字記憶都在。
 5. 移除。輸入法清單、`Program Files\Jianpin`、`HKCU\Software\Jianpin` 與開機啟動項都沒有殘留；選字記憶依選擇保留或刪除。
 
+### 常駐程序與切換
+
+測試前在工作管理員結束 `shanjie-host.exe`。
+
+| 編號 | 操作 | 預期 |
+|---|---|---|
+| H01 | 開記事本，切到簡拼注音，等 3 秒再打 `ㄇㄊ` | 出候選 |
+| H02 | 在開始功能表搜尋、系統管理員身分的記事本各做一次 | 同上 |
+| H03 | 在 Windows 改切換輸入法的按鍵 | 照新的按鍵切換，設定的「狀態」頁跟著變 |
+| H04 | 在「狀態」頁選另一個輸入法 | 立即切換，選取跟著移動 |
+| H05 | 用 `Win+空白` 切換時看「狀態」頁 | 1 秒內更新 |
+
+`tools/tsf-harness` 的 `host-start-check call installed`、`host-start-check sandbox installed` 分別從一般程序與 AppContainer 要求 Windows 啟動常駐程序。
+
 ## 2. 與上游並存
 
 1. 同時安裝上游 BopoMola，兩者都能打字，設定互不影響。

@@ -392,6 +392,7 @@ pub fn run(launch: Launch) -> ! {
     if !start_with_settings_exe(&name, INSTANCES, me, settings_exe) {
         exit(EXIT_PIPE);
     }
+    crate::launch_class::spawn();
     // Anti-symlink HKCU read of all settings and validated Update subkey (W1-03, W12 S5).
     let initial = settings_reg::read_initial_settings();
     let initial_update_avail = settings_reg::read_update_avail();

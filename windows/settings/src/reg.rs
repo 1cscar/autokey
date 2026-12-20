@@ -180,7 +180,8 @@ fn read_app_profiles(settings_key: HKEY) -> Vec<(String, u32)> {
 
 pub fn read_settings_under(root: HKEY, subkey_path: &str) -> Settings {
     let Ok(key) = open_path_nolink(root, subkey_path, KEY_READ) else {
-        return Settings::default();
+        // Nothing was ever changed: what the host uses then, not upstream's defaults.
+        return Settings::product();
     };
     let profiles = read_app_profiles(key.0);
     Settings::from_lookup(
@@ -270,6 +271,47 @@ pub fn read_win_shift_hotkey_mode_under(root: HKEY, subkey_path: &str) -> &'stat
     let legacy = query_sz_bounded(key.0, "Hotkey", 32);
     let layout = query_sz_bounded(key.0, "Layout Hotkey", 32);
     crate::helpers::classify_win_shift_hotkey(lang.as_deref(), legacy.as_deref(), layout.as_deref())
+}
+
+/// `HKCU\Keyboard Layout\Toggle`: the codes of the keys that switch the input language and the layout (read-only).
+pub fn read_win_toggle() -> (Option<String>, Option<String>) {
+    let Ok(hkcu) = open_hkcu(KEY_READ) else { return (None, None) };
+    let Ok(key) = open_path_nolink(hkcu.0, r"Keyboard Layout\Toggle", KEY_READ) else { return (None, None) };
+    let language = query_sz_bounded(key.0, "Language Hotkey", 32).or_else(|| query_sz_bounded(key.0, "Hotkey", 32));
+    (language, query_sz_bounded(key.0, "Layout Hotkey", 32))
+}
+
+/// `HKCU\Control Panel\International\User Profile` `Languages`: the tags of the user's languages, in order (read-only).
+pub fn read_user_languages() -> Vec<String> {
+    let Ok(hkcu) = open_hkcu(KEY_READ) else { return Vec::new() };
+    let Ok(key) = open_path_nolink(hkcu.0, r"Control Panel\International\User Profile", KEY_READ) else { return Vec::new() };
+    let wname = wide_nul("Languages");
+    let mut ty = REG_VALUE_TYPE::default();
+    let mut buf = [0u16; 2048];
+    let mut cb = std::mem::size_of_val(&buf) as u32;
+    // SAFETY: `buf` holds `cb` bytes; `wname` is NUL-terminated.
+    let rc = unsafe { RegQueryValueExW(key.0, PCWSTR(wname.as_ptr()), None, Some(&mut ty), Some(buf.as_mut_ptr().cast::<u8>()), Some(&mut cb)) };
+    if rc != ERROR_SUCCESS || ty != windows::Win32::System::Registry::REG_MULTI_SZ {
+        return Vec::new();
+    }
+    buf[..cb as usize / 2].split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
+}
+
+/// `HKCU\Control Panel\Input Method\Hot Keys\00000070`, the key Windows turns a Traditional Chinese input method on and off with:
+/// its modifiers and its virtual key (read-only).
+pub fn read_win_ime_toggle() -> Option<(u32, u32)> {
+    let hkcu = open_hkcu(KEY_READ).ok()?;
+    let key = open_path_nolink(hkcu.0, r"Control Panel\Input Method\Hot Keys\00000070", KEY_READ).ok()?;
+    let read = |name: &str| {
+        let wname = wide_nul(name);
+        let mut ty = REG_VALUE_TYPE::default();
+        let mut data = [0u8; 4];
+        let mut cb = 4u32;
+        // SAFETY: `data` is 4 bytes; `wname` is NUL-terminated.
+        let rc = unsafe { RegQueryValueExW(key.0, PCWSTR(wname.as_ptr()), None, Some(&mut ty), Some(data.as_mut_ptr()), Some(&mut cb)) };
+        (rc == ERROR_SUCCESS && cb == 4).then(|| u32::from_le_bytes(data))
+    };
+    Some((read("Key Modifiers")?, read("Virtual Key")?))
 }
 
 /// Reads Windows system Shift hotkey mode from `HKCU\Keyboard Layout\Toggle` (strictly read-only,
@@ -515,6 +557,14 @@ mod tests {
     use super::*;
     use crate::token;
     use windows::Win32::System::Registry::{RegDeleteKeyW, RegDeleteTreeW, REG_OPTION_CREATE_LINK, REG_OPTION_VOLATILE};
+
+    /// A computer where no setting was ever changed has no key: the page shows what the host uses (it showed upstream's defaults).
+    #[test]
+    fn without_a_key_the_settings_are_the_products() {
+        let hkcu = open_hkcu(KEY_READ).expect("RegOpenCurrentUser");
+        let s = read_settings_under(hkcu.0, r"Software\jianpin-no-such-key");
+        assert!(s == Settings::product() && s.key_scheme == 3 && s.english_candidates);
+    }
 
     /// WIN-W1 §3.1 (W1-03): writing through a `REG_LINK` key in HKCU is refused and never mutates the target.
     #[test]

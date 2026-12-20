@@ -330,10 +330,11 @@ impl App {
         }
     }
     /// Types until the host answers; the time that took.
-    fn wait_ready(&self, secs: u64) -> Option<Duration> {
+    /// Until the A key gives `want`: the host is there, and a layout changed just before the run has taken effect.
+    fn wait_ready(&self, want: &str, secs: u64) -> Option<Duration> {
         let t = Instant::now();
         while t.elapsed() < Duration::from_secs(secs) {
-            if self.press(0x41) && matches!(self.text().as_str(), "ㄇ" | "a") {
+            if self.press(0x41) && self.text() == want {
                 self.clear();
                 return Some(t.elapsed());
             }
@@ -438,7 +439,7 @@ fn main() -> Result<()> {
         let mut app = App { mgr: mgr.clone(), sink, installed: if installed { Some(mgr.cast()?) } else { None }, edits, at: 0, module, folder, times: RefCell::default(), results: RefCell::default() };
         app.focus(0);
         println!("focus document: {}", mgr.GetFocus().is_ok());
-        let ready = app.wait_ready(60);
+        let ready = app.wait_ready(if args.iter().any(|a| a == "--pinyin") { "a" } else { "ㄇ" }, 60);
         println!("host answered after {ready:?}");
         if ready.is_some() {
             if args.iter().any(|a| a == "--pinyin") {
@@ -453,7 +454,8 @@ fn main() -> Result<()> {
             let _ = tip.Deactivate();
         }
         pump(50);
-        if let Some((_, h)) = app.host() {
+        // The installed product's host stays, as it was found: apps that were open before have nothing else to start it at once.
+        if let Some((_, h)) = app.host().filter(|_| !installed) {
             let _ = TerminateProcess(h, 0);
         }
         let r = app.results.borrow();
@@ -646,7 +648,7 @@ fn run(app: &mut App, top: HWND, picture: Option<String>, soak: usize) {
     });
     app.ty("aw ");
     let after = app.text();
-    let back = app.wait_ready(60);
+    let back = app.wait_ready("ㄇ", 60);
     let again = { app.clear(); app.ty("aw "); app.text() };
     app.check("A29 the host dies while typing: the app lives and input comes back", killed.is_some() && back.is_some() && han(&again) && again.chars().count() == 2, (killed, after, back, again));
     app.clear();

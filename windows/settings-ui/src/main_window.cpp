@@ -267,7 +267,7 @@ void MainWindow::Initialize() {
     muxc::Grid::SetRow(titleBar, 0);
     m_rootGrid.Children().Append(titleBar);
 
-    // NavigationView (220px left pane, 6 items)
+    // NavigationView (220px left pane, 7 items)
     m_navView = muxc::NavigationView();
     muxa::AutomationProperties::SetAutomationId(m_navView, L"100");
     m_navView.Language(L"zh-TW");
@@ -281,17 +281,19 @@ void MainWindow::Initialize() {
     m_navView.ExpandedModeThresholdWidth(0.0);
 
     struct NavSpec {
+        int32_t page;
         wchar_t const* id;
         wchar_t const* label;
         wchar_t const* glyph;
     };
-    constexpr std::array<NavSpec, 6> kNavSpecs{{
-        {L"nav_0", L"一般", L"\uE713"},
-        {L"nav_1", L"選字", L"\uE8C1"},
-        {L"nav_2", L"外觀", L"\uE771"},
-        {L"nav_3", L"選字記憶", L"\uE81C"},
-        {L"nav_4", L"診斷", L"\uE9D9"},
-        {L"nav_5", L"關於", L"\uE946"},
+    constexpr std::array<NavSpec, 7> kNavSpecs{{
+        {6, L"nav_6", L"狀態", L"\uE9D2"},
+        {0, L"nav_0", L"一般", L"\uE713"},
+        {1, L"nav_1", L"選字", L"\uE8C1"},
+        {2, L"nav_2", L"外觀", L"\uE771"},
+        {3, L"nav_3", L"選字記憶", L"\uE81C"},
+        {4, L"nav_4", L"診斷", L"\uE9D9"},
+        {5, L"nav_5", L"關於", L"\uE946"},
     }};
 
     for (size_t i = 0; i < kNavSpecs.size(); ++i) {
@@ -299,13 +301,13 @@ void MainWindow::Initialize() {
         muxa::AutomationProperties::SetAutomationId(item, kNavSpecs[i].id);
         muxa::AutomationProperties::SetName(item, kNavSpecs[i].label);
         item.Content(winrt::box_value(kNavSpecs[i].label));
-        item.Tag(winrt::box_value(static_cast<int32_t>(i)));
+        item.Tag(winrt::box_value(kNavSpecs[i].page));
         item.FontFamily(FontText());
         muxc::FontIcon icon;
         icon.Glyph(kNavSpecs[i].glyph);
         item.Icon(icon);
         m_navView.MenuItems().Append(item);
-        m_navItems[i] = item;
+        m_navItems[static_cast<size_t>(kNavSpecs[i].page)] = item;
     }
 
     m_pageScroller = muxc::ScrollViewer();
@@ -365,9 +367,18 @@ void MainWindow::Initialize() {
 
     {
         SyncGuard guard(m_syncing);
-        m_navView.SelectedItem(m_navItems[0]);
+        m_navView.SelectedItem(m_navItems[6]);
     }
-    SelectPage(0);
+    SelectPage(6);
+
+    m_statusTimer = m_dispatcher.CreateTimer();
+    m_statusTimer.Interval(std::chrono::seconds(1));
+    m_statusTimer.Tick([weak](auto&&, auto&&) {
+        if (auto self = weak.lock(); self && self->m_hwnd && self->m_activePage == 6) {
+            self->RefreshStatus(false);
+        }
+    });
+    m_statusTimer.Start();
 }
 
 void MainWindow::Show() {
@@ -401,7 +412,7 @@ void MainWindow::ApplyThemeBrushes() {
 }
 
 void MainWindow::SelectPage(int pageIndex) {
-    if (pageIndex < 0 || pageIndex >= 6) {
+    if (pageIndex < 0 || pageIndex >= 7) {
         return;
     }
     const bool pageChanged = (m_activePage != pageIndex);
@@ -430,6 +441,7 @@ void MainWindow::BuildActivePage() {
     case 3: page = BuildPage3Memory(); break;
     case 4: page = BuildPage4Diagnostics(); break;
     case 5: page = BuildPage5About(); break;
+    case 6: page = BuildPage6Status(); break;
     default: break;
     }
     m_pageScroller.Content(page);
@@ -2417,6 +2429,176 @@ winrt::fire_and_forget MainWindow::RunDiagPreviewFlow() {
         }
     }
     self->RefreshExternal();
+}
+
+mux::UIElement MainWindow::BuildPage6Status() {
+    auto& s = m_state.settings;
+    std::weak_ptr<MainWindow> weak = weak_from_this();
+
+    muxc::StackPanel root;
+    root.Padding({32.0, 20.0, 32.0, 32.0});
+    root.Spacing(6.0);
+    root.MaxWidth(820.0);
+    root.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
+
+    root.Children().Append(MakePageTitle(L"狀態"));
+
+    root.Children().Append(MakeSectionHeader(L"目前的輸入法"));
+    {
+        muxc::StackPanel list;
+        list.Spacing(2.0);
+        muxa::AutomationProperties::SetAutomationId(list, L"801");
+        m_ctrls.statusMethods = list;
+        root.Children().Append(MakeCard(list));
+    }
+    {
+        muxc::Button btn;
+        muxa::AutomationProperties::SetAutomationId(btn, L"802");
+        btn.Content(winrt::box_value(L"在 Windows 裡更改…"));
+        btn.FontFamily(FontText());
+        btn.Click([weak](auto&&, auto&&) {
+            if (auto self = weak.lock()) {
+                sj_status_open_keyboard_settings(reinterpret_cast<intptr_t>(self->m_hwnd));
+            }
+        });
+        root.Children().Append(MakeSettingCard(L"切換輸入法的按鍵", L"", btn, &m_ctrls.statusKeys));
+    }
+
+    root.Children().Append(MakeSectionHeader(L"簡拼注音"));
+    {
+        muxc::Button btn;
+        muxa::AutomationProperties::SetAutomationId(btn, L"803");
+        btn.Content(winrt::box_value(L"啟動"));
+        btn.FontFamily(FontText());
+        btn.Click([weak](auto&&, auto&&) {
+            if (auto self = weak.lock()) {
+                self->StartHostInBackground();
+            }
+        });
+        m_ctrls.statusHostBtn = btn;
+        root.Children().Append(MakeSettingCard(L"選字程式", L"", btn, &m_ctrls.statusHost));
+    }
+    root.Children().Append(MakeSettingCard(
+        L"鍵盤排列",
+        L"用注音或拼音打中文",
+        MakeCombo(804, L"鍵盤排列", {L"標準注音", L"倚天注音", L"雙拼", L"漢語拼音"}, s.layout, [&s](int idx) {
+            s.layout = static_cast<uint8_t>(std::clamp(idx, 0, 3));
+            sj_settings_write_dword("Layout", s.layout);
+        })));
+    root.Children().Append(MakeBoolToggleCard(
+        L"英文候選字",
+        L"英文模式打字時列出單字（手機式按鍵習慣適用）",
+        805,
+        s.english_candidates,
+        "EnglishCandidates"));
+    {
+        auto binding = MakeToggle(806, L"單按 Shift 切換中英", s.shift_toggle, [&s, weak](bool on) {
+            s.shift_toggle = on;
+            sj_settings_write_dword("ShiftToggle", on ? 1u : 0u);
+            if (auto self = weak.lock()) {
+                self->RefreshStatus(true);
+            }
+        });
+        muxc::StackPanel right;
+        right.Orientation(muxc::Orientation::Horizontal);
+        right.Spacing(12.0);
+        right.Children().Append(binding.stateLabel);
+        right.Children().Append(binding.toggle);
+        root.Children().Append(MakeSettingCard(L"單按 Shift 切換中英", L"", right, &m_ctrls.statusModeKeys));
+    }
+
+    root.Children().Append(MakeSectionHeader(L"試打"));
+    {
+        muxc::TextBox box;
+        muxa::AutomationProperties::SetAutomationId(box, L"807");
+        muxa::AutomationProperties::SetName(box, L"在這裡試打");
+        box.PlaceholderText(L"選好輸入法後，在這裡試打");
+        box.FontFamily(FontText());
+        root.Children().Append(MakeCard(box));
+    }
+
+    RefreshStatus(true);
+    return root;
+}
+
+void MainWindow::RefreshStatus(bool force) {
+    if (!m_ctrls.statusMethods) {
+        return;
+    }
+    const StatusData d = FetchStatus();
+    if (!force && d.raw == m_statusShown) {
+        return;
+    }
+    m_statusShown = d.raw;
+    std::weak_ptr<MainWindow> weak = weak_from_this();
+
+    SyncGuard guard(m_syncing);
+    auto items = m_ctrls.statusMethods.Children();
+    items.Clear();
+    for (auto const& m : d.methods) {
+        muxc::RadioButton rb;
+        rb.GroupName(L"sj_input_method");
+        rb.Content(winrt::box_value(json::Utf8ToHstring(m.name)));
+        muxa::AutomationProperties::SetName(rb, json::Utf8ToHstring(m.name));
+        rb.FontFamily(FontText());
+        rb.IsChecked(m.active);
+        rb.Checked([weak, id = m.id](auto&&, auto&&) {
+            auto self = weak.lock();
+            if (!self || self->m_syncing) {
+                return;
+            }
+            sj_status_activate(id.c_str());
+            // The list is built again outside this event: it holds the button that raised it.
+            self->m_dispatcher.TryEnqueue([weak] {
+                if (auto again = weak.lock()) {
+                    again->RefreshStatus(true);
+                }
+            });
+        });
+        items.Append(rb);
+    }
+    const bool listed = std::any_of(d.methods.begin(), d.methods.end(), [](auto const& m) { return m.ours; });
+    if (!listed) {
+        muxc::TextBlock tb;
+        tb.Text(L"Windows 的輸入法清單裡沒有簡拼注音。請到 Windows 設定的「語言與地區」，在中文（繁體）的鍵盤裡加入。");
+        tb.FontFamily(FontText());
+        tb.FontSize(12.0);
+        tb.TextWrapping(mux::TextWrapping::Wrap);
+        items.Append(tb);
+    }
+
+    if (m_ctrls.statusKeys) {
+        m_ctrls.statusKeys.Text(json::Utf8ToHstring(d.switch_keys) + L"。這些是 Windows 目前的設定，簡拼注音不另外指定。");
+    }
+    if (m_ctrls.statusModeKeys) {
+        const winrt::hstring extra = d.ime_toggle.empty() ? winrt::hstring(L"") : L"Windows 的 " + json::Utf8ToHstring(d.ime_toggle) + L" 也可以切換。";
+        m_ctrls.statusModeKeys.Text(L"每個視窗各自記住中文或英文模式。" + extra);
+    }
+    if (m_ctrls.statusHost) {
+        m_ctrls.statusHost.Text(d.host_running ? L"執行中" : (m_startingHost ? L"正在啟動…" : L"沒有執行。開始打字時會自動啟動，也可以現在啟動。"));
+    }
+    if (m_ctrls.statusHostBtn) {
+        m_ctrls.statusHostBtn.Visibility(d.host_running ? mux::Visibility::Collapsed : mux::Visibility::Visible);
+        m_ctrls.statusHostBtn.IsEnabled(!m_startingHost);
+    }
+}
+
+void MainWindow::StartHostInBackground() {
+    if (m_startingHost) {
+        return;
+    }
+    m_startingHost = true;
+    RefreshStatus(true);
+    std::weak_ptr<MainWindow> weak = weak_from_this();
+    std::thread([weak, queue = m_dispatcher] {
+        sj_status_start_host();
+        queue.TryEnqueue([weak] {
+            if (auto self = weak.lock()) {
+                self->m_startingHost = false;
+                self->RefreshStatus(true);
+            }
+        });
+    }).detach();
 }
 
 mux::UIElement MainWindow::BuildPage5About() {

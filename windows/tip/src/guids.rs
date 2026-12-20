@@ -5,6 +5,8 @@ use windows_core::GUID;
 
 /// The text service's COM class.
 pub const CLSID_SHANJIE: GUID = GUID::from_u128(IDS.clsid);
+/// The COM class through which Windows starts the resident host (§5.2).
+pub const CLSID_HOST: GUID = GUID::from_u128(IDS.host_class);
 /// The language profile (zh-TW, 0x0404).
 pub const PROFILE_SHANJIE: GUID = GUID::from_u128(IDS.profile);
 /// The display attribute of the composition (dashed underline).

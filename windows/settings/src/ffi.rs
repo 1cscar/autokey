@@ -799,6 +799,74 @@ pub extern "C" fn sj_settings_open_user_words(hwnd: isize) -> i32 {
     })
 }
 
+/// The status page: the input methods of the user's list and the active one, Windows' switching keys, whether the host runs.
+#[no_mangle]
+pub extern "C" fn sj_status_json() -> *mut c_char {
+    guard::run(ptr::null_mut(), || {
+        #[cfg(windows)]
+        {
+            into_c_str(crate::status::status_json())
+        }
+        #[cfg(not(windows))]
+        {
+            ptr::null_mut()
+        }
+    })
+}
+
+/// Switches to an input method of that list by its id. 1 on success.
+#[no_mangle]
+pub extern "C" fn sj_status_activate(id_utf8: *const c_char) -> i32 {
+    guard::run(0, || {
+        // SAFETY: caller provides NULL or a valid NUL-terminated UTF-8 pointer.
+        let Some(id) = (unsafe { cstr_to_str(id_utf8) }) else { return 0 };
+        #[cfg(windows)]
+        {
+            i32::from(crate::status::activate(id))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = id;
+            0
+        }
+    })
+}
+
+/// Starts the resident host if it does not run. Blocks: not for the UI thread. 1 when it runs afterwards.
+#[no_mangle]
+pub extern "C" fn sj_status_start_host() -> i32 {
+    guard::run(0, || {
+        #[cfg(windows)]
+        {
+            i32::from(crate::status::start_host())
+        }
+        #[cfg(not(windows))]
+        {
+            0
+        }
+    })
+}
+
+/// Opens Windows' page for the input method keys. 1 on success.
+#[no_mangle]
+pub extern "C" fn sj_status_open_keyboard_settings(hwnd: isize) -> i32 {
+    guard::run(0, || {
+        #[cfg(windows)]
+        {
+            use std::ffi::c_void;
+            use windows::Win32::Foundation::HWND;
+
+            let owner = if hwnd != 0 { Some(HWND(hwnd as *mut c_void)) } else { None };
+            i32::from(crate::status::open_keyboard_settings(owner))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = hwnd;
+            0
+        }
+    })
+}
+
 /// SHUANGPIN-SCHEME-2: imports a custom Double Pinyin file (`path_utf16` NUL-terminated, `1..32768` units). Out-pointers are cleared
 /// before anything else. Returns 1 and sets `*out_name_utf8` to the sanitized basename (or an empty string), or 0 and sets
 /// `*out_err_utf8` to a fixed zh-TW text that never contains the path or file content.

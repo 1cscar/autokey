@@ -2,7 +2,7 @@
 #[cfg(windows)]
 use crate::guard;
 #[cfg(windows)]
-use crate::guids::{CLSID_SHANJIE, LANGID_ZH_TW, PROFILE_NAME, PROFILE_SHANJIE};
+use crate::guids::{CLSID_HOST, CLSID_SHANJIE, LANGID_ZH_TW, PROFILE_NAME, PROFILE_SHANJIE};
 #[cfg(windows)]
 use crate::tip::TextService;
 #[cfg(windows)]
@@ -25,8 +25,14 @@ use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitiali
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 #[cfg(windows)]
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_BINARY, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
+#[cfg(windows)]
+use windows::Win32::Foundation::{LocalFree, HLOCAL};
+#[cfg(windows)]
+use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+#[cfg(windows)]
+use windows::Win32::Security::PSECURITY_DESCRIPTOR;
 #[cfg(all(windows, any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64", target_arch = "arm64ec")))]
 use windows::Win32::System::Registry::{RegOpenKeyExW, KEY_READ, REG_OPTION_OPEN_LINK, REG_SAM_FLAGS};
 #[cfg(windows)]
@@ -265,6 +271,71 @@ fn register_com() -> Result<()> {
     r
 }
 
+/// Who may have Windows start the host: the signed-in user, administrators, SYSTEM, and the sandboxes the pipe also lets in
+/// (AppContainer, and Low integrity by the label). 0xB: start and activate on this computer only.
+const LAUNCH_SDDL: &str = "O:BAG:BAD:(A;;0xB;;;IU)(A;;0xB;;;BA)(A;;0xB;;;SY)(A;;0xB;;;AC)(A;;0xB;;;S-1-15-2-2)S:(ML;;NX;;;LW)";
+
+/// `APPIDREGFLAGS_IUSERVER_UNMODIFIED_LOGON_TOKEN`: the host gets the user's own logon token. Without it Windows lowers the host to the
+/// integrity of a sandboxed caller, and the host refuses to run (measured: Low, exit code 2).
+const IUSERVER_UNMODIFIED_LOGON_TOKEN: u32 = 0x8;
+
+fn guid_key(kind: &str, id: GUID) -> String {
+    format!("SOFTWARE\\Classes\\{kind}\\{{{id:?}}}")
+}
+
+fn reg_launch_permission(key: HKEY) -> Result<()> {
+    let sddl = wide_nul(LAUNCH_SDDL);
+    let (mut sd, mut len) = (PSECURITY_DESCRIPTOR::default(), 0u32);
+    // SAFETY: `sddl` is NUL-terminated; the descriptor is LocalAlloc memory of `len` bytes, freed after it is written.
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(sddl.as_ptr()), SDDL_REVISION_1, &mut sd, Some(&mut len))?;
+        let name = wide_nul("LaunchPermission");
+        let r = RegSetValueExW(key, PCWSTR(name.as_ptr()), None, REG_BINARY, Some(std::slice::from_raw_parts(sd.0.cast::<u8>(), len as usize))).ok();
+        let _ = LocalFree(Some(HLOCAL(sd.0)));
+        r
+    }
+}
+
+/// The host's COM class (docs/spec/windows-tip.md §5.2): Windows starts `shanjie-host.exe` beside this DLL as the signed-in user
+/// (`RunAs` = `Interactive User`), whoever asks. Written by the 64-bit DLL only: 32-bit programs find it there too.
+fn register_host_class() -> Result<()> {
+    if cfg!(target_pointer_width = "32") {
+        return Ok(());
+    }
+    let dir = module_path().and_then(|p| p.parent().map(|d| d.to_path_buf())).ok_or_else(guard::fail)?;
+    let exe = dir.join("shanjie-host.exe");
+    let id = format!("{{{CLSID_HOST:?}}}");
+    let write = |path: &str, f: &dyn Fn(HKEY) -> Result<()>| {
+        let k = create_key(path)?;
+        let r = f(k);
+        // SAFETY: `k` was opened above.
+        unsafe { _ = RegCloseKey(k) };
+        r
+    };
+    write(&guid_key("AppID", CLSID_HOST), &|k| {
+        reg_str(k, None, PROFILE_NAME)?;
+        reg_str(k, Some("RunAs"), "Interactive User")?;
+        let name = wide_nul("AppIDFlags");
+        // SAFETY: `name` is NUL-terminated and outlives the call.
+        unsafe { RegSetValueExW(k, PCWSTR(name.as_ptr()), None, REG_DWORD, Some(&IUSERVER_UNMODIFIED_LOGON_TOKEN.to_le_bytes())) }.ok()?;
+        reg_launch_permission(k)
+    })?;
+    write(&guid_key("CLSID", CLSID_HOST), &|k| reg_str(k, None, PROFILE_NAME).and_then(|_| reg_str(k, Some("AppID"), &id)))?;
+    let cmd = format!("\"{}\" --resident", exe.to_str().ok_or_else(guard::fail)?);
+    write(&format!("{}\\LocalServer32", guid_key("CLSID", CLSID_HOST)), &|k| reg_str(k, None, &cmd))
+}
+
+fn delete_tree(path: &str) -> Result<()> {
+    let p = wide_nul(path);
+    // SAFETY: `p` is NUL-terminated.
+    let rc = unsafe { RegDeleteTreeW(HKEY_LOCAL_MACHINE, PCWSTR(p.as_ptr())) };
+    if rc == ERROR_FILE_NOT_FOUND {
+        Ok(())
+    } else {
+        rc.ok()
+    }
+}
+
 /// The five categories of docs/spec/windows-tip.md §3.2 (shared by register and unregister, W8-06).
 /// `TIPCAP_UIELEMENTENABLED` is claimed for UILess (`ITfCandidateListUIElement`); `TIPCAP_SECUREMODE` is explicitly NEVER claimed.
 pub(crate) const CATEGORIES: [GUID; 5] = [
@@ -366,16 +437,17 @@ fn unregister_all() -> Result<()> {
             Ok(())
         }));
     }
-    let p = wide_nul(&clsid_key());
-    // SAFETY: `p` is NUL-terminated.
-    let rc = unsafe { RegDeleteTreeW(HKEY_LOCAL_MACHINE, PCWSTR(p.as_ptr())) };
-    note(if rc == ERROR_FILE_NOT_FOUND { Ok(()) } else { rc.ok() });
+    if cfg!(target_pointer_width = "64") {
+        note(delete_tree(&guid_key("CLSID", CLSID_HOST)));
+        note(delete_tree(&guid_key("AppID", CLSID_HOST)));
+    }
+    note(delete_tree(&clsid_key()));
     first
 }
 
 #[no_mangle]
 pub extern "system" fn DllRegisterServer() -> HRESULT {
-    guard::com(|| register_com().and_then(|_| register_tsf())).into()
+    guard::com(|| register_com().and_then(|_| register_host_class()).and_then(|_| register_tsf())).into()
 }
 
 #[no_mangle]
