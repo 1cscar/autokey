@@ -14,6 +14,7 @@ use crate::diag;
 use crate::engine::{self, Answer, LearnAuth, Owner};
 use crate::guard;
 use crate::learn_lock::{self, LockOutcome};
+use crate::own_process;
 use crate::pipeio::{self, Pipe};
 use crate::profile::{self, AppIdentity, ClientPolicy};
 use crate::settings_reg;
@@ -80,6 +81,7 @@ pub const EXIT_PIPE: i32 = 4;
 pub const EXIT_LOAD: i32 = 5;
 pub const EXIT_REVERT: i32 = 7;
 pub const EXIT_NOT_ENABLED: i32 = 8;
+pub const EXIT_REPLACED: i32 = 9;
 const LANGID_ZH_TW: u16 = 0x0404;
 
 fn sddl(user_sid: &str) -> String {
@@ -377,6 +379,9 @@ pub fn run(launch: Launch) -> ! {
     if launch == Launch::Logon && !profile_enabled() {
         exit(EXIT_NOT_ENABLED);
     }
+    own_process::note_image();
+    // Fail-soft: without it `replaced` still ends this process at the next connection after an upgrade.
+    let _ = own_process::let_installer_end_it();
     let exe = exe_path().unwrap_or_else(|| exit(EXIT_SETUP));
     let exe_name: Vec<u16> = exe.file_name().unwrap_or_else(|| exit(EXIT_SETUP)).encode_wide().chain([0]).collect();
     // SAFETY: NUL-terminated.
@@ -570,6 +575,9 @@ pub fn live() -> u32 {
 fn instance(p: Pipe, ctx: &'static ServerCtx) {
     loop {
         if accept(&p) {
+            if own_process::replaced() {
+                exit(EXIT_REPLACED);
+            }
             let conn = NEXT_CONN.fetch_add(1, Ordering::Relaxed);
             let live = LIVE.fetch_add(1, Ordering::AcqRel) + 1;
             if live > PEAK.fetch_max(live, Ordering::AcqRel) {

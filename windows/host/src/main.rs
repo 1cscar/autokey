@@ -35,6 +35,8 @@ mod launch_class;
 #[cfg(windows)]
 mod learn_lock;
 #[cfg(windows)]
+mod own_process;
+#[cfg(windows)]
 #[path = "../../tip/src/pipeio.rs"]
 mod pipeio;
 #[cfg(windows)]
