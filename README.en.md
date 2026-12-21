@@ -24,7 +24,7 @@ scripts/fetch-models.sh
 ```
 
 ```powershell
-$env:SHANJIE_VERSION = '0.3.1'
+$env:SHANJIE_VERSION = '0.3.2'
 ./scripts/windows/build-msi.ps1 binaries -Out dist
 ./scripts/windows/build-msi.ps1 msi -Bin dist/bin -Out dist/autokey.msi
 ./scripts/windows/build-msi.ps1 setup -Msi dist/autokey.msi -Out dist/autokey-setup.exe

@@ -112,8 +112,9 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..\settings\include;$(MSBuildProjectDirectory)\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <AdditionalOptions>/utf-8 /bigobj %(AdditionalOptions)</AdditionalOptions>
-      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- No source paths of the building machine in the program: C++/WinRT and WIL write them into their error records. -->
+      <AdditionalOptions>/utf-8 /bigobj "/d1trimfile:$(NuGetPackageRoot.TrimEnd('\'))" "/d1trimfile:$(MSBuildProjectDirectory)" %(AdditionalOptions)</AdditionalOptions>
+      <PreprocessorDefinitions>WINRT_NO_SOURCE_LOCATION;WIN32_LEAN_AND_MEAN;NOMINMAX;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ResourceCompile>
       <PreprocessorDefinitions>SHANJIE_VER_MAJOR=$(ShanjieVersionMajor);SHANJIE_VER_MINOR=$(ShanjieVersionMinor);SHANJIE_VER_PATCH=$(ShanjieVersionPatch);SHANJIE_VER_BUILD=$(ShanjieVersionBuild);SHANJIE_VER_NUM=$(ShanjieVersion);SHANJIE_RELEASE_IDS=$(ShanjieReleaseIds);%(PreprocessorDefinitions)</PreprocessorDefinitions>

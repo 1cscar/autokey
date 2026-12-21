@@ -72,6 +72,14 @@ $ErrorActionPreference = 'Stop'
 
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 
+# The paths of the machine that builds (its user name among them) stay out of the shipped programs: rustc writes the source paths of panics into
+# them. Per-target flags from the environment add to .cargo/config.toml's and to --config's; RUSTFLAGS would replace them. check-msi.ps1 checks it.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+if ("$cargoHome$Repo" -match '\s') { throw "the cargo folder and the repository must be in paths without spaces: $cargoHome, $Repo" }
+foreach ($t in 'X86_64_PC_WINDOWS_MSVC', 'I686_PC_WINDOWS_MSVC', 'AARCH64_PC_WINDOWS_MSVC', 'ARM64EC_PC_WINDOWS_MSVC') {
+    Set-Item "env:CARGO_TARGET_${t}_RUSTFLAGS" "--remap-path-prefix=$cargoHome=cargo --remap-path-prefix=$Repo=autokey"
+}
+
 function Invoke-Checked([string]$Exe, [string[]]$Arguments) {
     & $Exe @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Exe exited with $LASTEXITCODE" }

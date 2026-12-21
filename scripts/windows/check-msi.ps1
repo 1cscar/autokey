@@ -1311,6 +1311,10 @@ foreach ($rel in $binList) {
     if (-not ($deps -match '(?i)^\s+kernel32\.dll$')) { Fail 'Binaries' "$rel`: no import list read" }
     if ($deps -match '(?i)vcruntime|msvcp|ucrtbase|api-ms-win-crt') { Fail 'Binaries' "$rel imports a C runtime DLL" }
     if ($deps -match '(?i)delay load') { Fail 'Binaries' "$rel has delay-loaded imports" }
+    $raw = [IO.File]::ReadAllBytes($files[$rel])
+    foreach ($text in [Text.Encoding]::Latin1.GetString($raw), [Text.Encoding]::Unicode.GetString($raw), [Text.Encoding]::Unicode.GetString($raw, 1, $raw.Length - 1)) {
+        if ($text -match '(?i)[a-z]:[\\/]Users[\\/]' -or $text.IndexOf($Repo, [StringComparison]::OrdinalIgnoreCase) -ge 0) { Fail 'Binaries' "$rel holds a path of the machine that built it" }
+    }
     $imports = Invoke-Dumpbin '/imports' $files[$rel]
     if ($imports -match '(?i)delay load') { Fail 'Binaries' "$rel has delay-loaded imports" }
     Check-NetworkDlls 'Binaries' $rel $deps $imports ($rel -ceq 'shanjie-settings.exe')
