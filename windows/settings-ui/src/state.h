@@ -329,6 +329,7 @@ struct InputMethod {
 
 struct StatusData {
     bool host_running = false;
+    bool models_missing = false;
     std::string switch_keys;
     std::string ime_toggle;
     std::vector<InputMethod> methods;
@@ -344,6 +345,7 @@ inline StatusData FetchStatus() {
     }
     d.raw = text.View();
     if (auto* p = root.Get("host_running")) d.host_running = p->AsBool(false);
+    if (auto* p = root.Get("models_missing")) d.models_missing = p->AsBool(false);
     if (auto* p = root.Get("switch_keys")) d.switch_keys = p->AsString();
     if (auto* p = root.Get("ime_toggle")) d.ime_toggle = p->AsString();
     if (auto* a = root.Get("methods"); a && a->IsArray()) {

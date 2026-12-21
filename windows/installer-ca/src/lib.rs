@@ -332,12 +332,69 @@ pub fn release_tip_layout_string() -> String {
     format_tip_layout_string(LANGID_ZH_TW, RELEASE.clsid, RELEASE.profile)
 }
 
+/// The file names of `models.tsv`: the first column of every row that is not empty and no comment.
+pub fn model_files(models_tsv: &str) -> Vec<&str> {
+    models_tsv.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split('\t').next()).map(str::trim).filter(|n| !n.is_empty()).collect()
+}
+
+/// The programs in the install folder that `CheckInstalled` looks for on the list of deletions.
+const PROGRAMS: [&str; 5] = ["shanjie_tip.dll", "shanjie_tip32.dll", "shanjie-host.exe", "shanjie-settings.exe", "shanjie-maintain.exe"];
+
+/// Files of this version that Windows deletes at the next restart. `pending` is `PendingFileRenameOperations` as stored (NUL-separated pairs
+/// source, target; an empty target is a deletion; a source may have a prefix such as `*1`). A file of another version's data folder is not this version's.
+pub fn doomed_files(pending: &[u16], install_dir: &str, data_dir: &str) -> Vec<String> {
+    let items: Vec<String> = pending.split(|&c| c == 0).map(String::from_utf16_lossy).collect();
+    let data = format!("{}\\", data_dir.to_ascii_lowercase());
+    let programs: Vec<String> = PROGRAMS.iter().map(|p| format!("{}\\{p}", install_dir.to_ascii_lowercase())).collect();
+    items
+        .chunks_exact(2)
+        .filter(|p| p[1].is_empty())
+        .filter_map(|p| p[0].split_once(r"\??\").map(|(_, path)| path))
+        .filter(|path| {
+            let low = path.to_ascii_lowercase();
+            low.starts_with(&data) || programs.contains(&low)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
+    }
+
+    #[test]
+    fn the_deletions_of_this_versions_files_are_found() {
+        let (dir, data) = (r"C:\Program Files\Jianpin", r"C:\Program Files\Jianpin\data-0.2.2");
+        let list = |rows: &[(&str, &str)]| -> Vec<u16> { rows.iter().flat_map(|(a, b)| w(&format!("{a}\0{b}\0"))).chain([0]).collect() };
+        // What 0.1.9 left behind, and a moved file: neither is this version's.
+        let old = list(&[
+            (r"\??\C:\Program Files\Jianpin\data\lm\bigram.sjlm", ""),
+            (r"\??\C:\Program Files\Jianpin\data-0.2.20\lm\bigram.sjlm", ""),
+            (r"\??\C:\Config.Msi\e046ee1.rbf", ""),
+            (r"*1\??\C:\Windows\System32\x.dll.0", r"!\??\C:\Windows\System32\x.dll"),
+        ]);
+        assert!(doomed_files(&old, dir, data).is_empty());
+        assert!(doomed_files(&[], dir, data).is_empty());
+        let own = list(&[
+            (r"\??\C:\a", r"\??\C:\b"),
+            (r"\??\c:\program files\jianpin\DATA-0.2.2\lm\bigram.sjlm", ""),
+            (r"*1\??\C:\Program Files\Jianpin\shanjie-host.exe", ""),
+            (r"\??\C:\Program Files\Jianpin\shanjie_tip.dll", r"\??\C:\elsewhere"),
+        ]);
+        assert_eq!(doomed_files(&own, dir, data).len(), 2);
+    }
+
+    #[test]
+    fn the_model_list_of_the_repository_names_seven_files() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/models.tsv")).unwrap();
+        let names = model_files(&text);
+        assert_eq!(names.len(), 7);
+        assert!(names.contains(&"bigram.sjlm"));
+        assert!(model_files("# x\n\n").is_empty());
     }
 
     #[test]

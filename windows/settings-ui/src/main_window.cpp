@@ -2666,7 +2666,7 @@ void MainWindow::RefreshStatus(bool force) {
                      : L"開啟後，輸入法清單只留簡拼注音，中英文都用它，切換只用 Shift。簡拼注音卡住時會自動放回微軟注音。");
     }
     if (m_ctrls.statusHost) {
-        m_ctrls.statusHost.Text(d.host_running ? L"執行中" : (m_startingHost ? L"正在啟動…" : L"沒有執行。開始打字時會自動啟動，也可以現在啟動。"));
+        m_ctrls.statusHost.Text(d.models_missing ? L"語言模型檔不見了，現在只用基本詞庫，選字會比較不準。請重新執行安裝程式修復。" : d.host_running ? L"執行中" : (m_startingHost ? L"正在啟動…" : L"沒有執行。開始打字時會自動啟動，也可以現在啟動。"));
     }
     if (m_ctrls.statusHostBtn) {
         m_ctrls.statusHostBtn.Visibility(d.host_running ? mux::Visibility::Collapsed : mux::Visibility::Visible);
@@ -2721,14 +2721,14 @@ mux::UIElement MainWindow::BuildPage5About() {
             siteBtn));
     }
 
-    // Section: 語言模型（data\models.tsv）
-    root.Children().Append(MakeSectionHeader(L"語言模型（data\\models.tsv）"));
+    // Section: 語言模型（models.tsv）
+    root.Children().Append(MakeSectionHeader(L"語言模型（models.tsv）"));
     {
         muxc::StackPanel modelsStack;
         modelsStack.Spacing(4.0);
         if (m_state.models.empty()) {
             muxc::TextBlock emptyTb;
-            emptyTb.Text(L"未找到 data\\models.tsv。");
+            emptyTb.Text(L"未找到 models.tsv。");
             emptyTb.FontFamily(FontText());
             emptyTb.FontSize(12.0);
             if (auto br = ThemeBrush(L"TextFillColorSecondaryBrush")) { emptyTb.Foreground(br); }

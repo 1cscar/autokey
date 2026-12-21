@@ -8,7 +8,7 @@
 //! `HRESULT` (which asks `oleaut32.dll` for `IErrorInfo`). `SetDefaultDllDirectories` is never called (it would affect the CA
 //! host process); `InstallTipLayout` dynamically loads System32 `input.dll` via `LoadLibraryExW(..., LOAD_LIBRARY_SEARCH_SYSTEM32)`.
 use crate::{
-    answer, build_ask_keep_template, expand_profile_image_path, is_host_path, memory_timing_dir, parse_pid, release_tip_layout_string, same_path, settings_layers, token, Answer, CANCEL_BUTTON,
+    answer, build_ask_keep_template, doomed_files, expand_profile_image_path, is_host_path, memory_timing_dir, model_files, parse_pid, release_tip_layout_string, same_path, settings_layers, token, Answer, CANCEL_BUTTON,
     ID_KEEP_MEMORY, ID_KEEP_SETTINGS, UNINSTALL_BUTTON,
 };
 use std::cell::RefCell;
@@ -20,7 +20,7 @@ use windows::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows::Wdk::Storage::FileSystem::{NtOpenFile, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT};
 use windows::Wdk::System::Registry::NtDeleteKey;
 use windows::Win32::Foundation::{
-    CloseHandle, FreeLibrary, GetLastError, LocalFree, ERROR_INSTALL_USEREXIT, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, ERROR_NOT_SUPPORTED, ERROR_NO_MORE_ITEMS,
+    CloseHandle, FreeLibrary, GetLastError, LocalFree, ERROR_INSTALL_FAILURE, ERROR_INSTALL_USEREXIT, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, ERROR_NOT_SUPPORTED, ERROR_NO_MORE_ITEMS,
     ERROR_NO_TOKEN, ERROR_SUCCESS, HANDLE, HINSTANCE, HLOCAL, HMODULE, HWND, LPARAM, NTSTATUS, OBJ_CASE_INSENSITIVE, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND, UNICODE_STRING,
     WIN32_ERROR, WPARAM,
 };
@@ -33,7 +33,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::ApplicationInstallationAndServicing::{
     ActivateActCtx, CreateActCtxW, DeactivateActCtx, MsiCloseHandle, MsiCreateRecord, MsiGetPropertyW, MsiProcessMessage, MsiRecordSetStringW, MsiSetPropertyW, ReleaseActCtx, ACTCTXW,
-    INSTALLMESSAGE_INFO, MSIHANDLE,
+    INSTALLMESSAGE_ERROR, INSTALLMESSAGE_INFO, MSIHANDLE,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
 use windows::Win32::System::IO::IO_STATUS_BLOCK;
@@ -1224,6 +1224,74 @@ fn restore_takeover(h: MSIHANDLE) -> u32 {
     }
     log(h, &format!("RestoreTakeOver: restored {ok} failed {bad}"));
     ERROR_SUCCESS.0
+}
+
+/// Deferred, system, `Return="check"`, after the files and the registration of an installation, an upgrade or a repair. The CustomActionData is
+/// this version's data folder. Fails, so the installation rolls back, when a model file is missing or empty, or when one of this version's files is
+/// on Windows' list of deletions at the next restart (docs/spec/windows-tip.md §6.13).
+#[no_mangle]
+pub extern "system" fn CheckInstalled(h: MSIHANDLE) -> u32 {
+    guarded(h, "CheckInstalled", ERROR_INSTALL_FAILURE.0, check_installed)
+}
+
+fn check_installed(h: MSIHANDLE) -> u32 {
+    let data = property(h, w!("CustomActionData")).map(|v| String::from_utf16_lossy(&v)).unwrap_or_default();
+    let data = std::path::Path::new(data.trim_end_matches('\\'));
+    let Some(install) = data.parent().filter(|_| data.is_absolute()) else {
+        log(h, "CheckInstalled: the parameter is not a folder");
+        return ERROR_INSTALL_FAILURE.0;
+    };
+    let models = std::fs::read_to_string(data.join("models.tsv")).unwrap_or_default();
+    let names = model_files(&models);
+    let missing = names.iter().filter(|n| !std::fs::metadata(data.join("lm").join(n)).is_ok_and(|m| m.is_file() && m.len() > 0)).count();
+    let doomed = doomed_files(&pending_renames(), &install.to_string_lossy(), &data.to_string_lossy()).len();
+    log(h, &format!("CheckInstalled: models {} missing {missing} to be deleted {doomed}", names.len()));
+    if names.is_empty() || missing > 0 {
+        show_error(h, "簡拼注音的語言模型檔沒有裝完整，這次安裝已取消。請再執行一次安裝程式。");
+        return ERROR_INSTALL_FAILURE.0;
+    }
+    if doomed > 0 {
+        show_error(h, "Windows 排定在下次重新開機時刪除簡拼注音的檔案，這次安裝已取消。請先重新開機，再執行一次安裝程式。");
+        return ERROR_INSTALL_FAILURE.0;
+    }
+    ERROR_SUCCESS.0
+}
+
+/// Shown by the installer's window, and written to the log.
+fn show_error(h: MSIHANDLE, text: &str) {
+    let text = wide(text);
+    // SAFETY: NUL-terminated and alive during the calls; the record is closed here.
+    unsafe {
+        let rec = MsiCreateRecord(1);
+        if rec.is_invalid() {
+            return;
+        }
+        if MsiRecordSetStringW(rec, 0, PCWSTR(text.as_ptr())) == ERROR_SUCCESS.0 {
+            let _ = MsiProcessMessage(h, INSTALLMESSAGE_ERROR, rec);
+        }
+        let _ = MsiCloseHandle(rec);
+    }
+}
+
+/// `PendingFileRenameOperations` as it is stored: pairs of strings, where an empty second one means "delete". Empty when there is none.
+fn pending_renames() -> Vec<u16> {
+    use windows::Win32::System::Registry::RRF_RT_REG_MULTI_SZ;
+    let key = w!(r"SYSTEM\CurrentControlSet\Control\Session Manager");
+    let name = w!("PendingFileRenameOperations");
+    let mut bytes = 0u32;
+    // SAFETY: size query, then a buffer of that size plus room for the terminators the call may add.
+    unsafe {
+        if RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_MULTI_SZ, None, None, Some(&mut bytes)) != ERROR_SUCCESS {
+            return Vec::new();
+        }
+        let mut buf = vec![0u16; bytes as usize / 2 + 4096];
+        let mut n = (buf.len() * 2) as u32;
+        if RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_MULTI_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut n)) != ERROR_SUCCESS {
+            return Vec::new();
+        }
+        buf.truncate(n as usize / 2);
+        buf
+    }
 }
 
 #[cfg(test)]

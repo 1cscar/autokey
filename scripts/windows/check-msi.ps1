@@ -147,7 +147,7 @@ $expectedDirs.Add('TARGETDIR',            @{ Parent = $null;                  Na
 $expectedDirs.Add('ProgramFiles64Folder', @{ Parent = 'TARGETDIR';            Name = '.';         ExactName = $false })
 $expectedDirs.Add('ProgramMenuFolder',    @{ Parent = 'TARGETDIR';            Name = '.';         ExactName = $false })
 $expectedDirs.Add('InstallDir',           @{ Parent = 'ProgramFiles64Folder'; Name = 'Jianpin';   ExactName = $true })
-$expectedDirs.Add('DataDir',              @{ Parent = 'InstallDir';           Name = 'data';      ExactName = $true })
+$expectedDirs.Add('DataDir',              @{ Parent = 'InstallDir';           Name = "data-$(Attr @(Nodes '//w:Product')[0] 'Version')"; ExactName = $true })
 $expectedDirs.Add('LexiconDir',           @{ Parent = 'DataDir';              Name = 'lexicon';   ExactName = $true })
 $expectedDirs.Add('PacksDir',             @{ Parent = 'DataDir';              Name = 'packs';     ExactName = $true })
 $expectedDirs.Add('LmDir',                @{ Parent = 'DataDir';              Name = 'lm';        ExactName = $true })
@@ -276,7 +276,8 @@ foreach ($f in Nodes '//w:File') {
     for ($i = 0; $i -lt $dirs.Count; $i++) { if ($installId -and (Attr $dirs[$i] 'Id') -ceq $installId) { $at = $i } }
     $name = Attr $f 'Name'
     if ($at -lt 0) { Fail 'Files' "file $(Attr $f 'Id') ($name) is outside the install folder"; continue }
-    $rel = (@($dirs | Select-Object -Skip ($at + 1) | ForEach-Object { Attr $_ 'Name' }) + $name) -join '\'
+    # The data folder is the version's own (checked in Directory above); the lists below call it `data`.
+    $rel = (@($dirs | Select-Object -Skip ($at + 1) | ForEach-Object { if ((Attr $_ 'Id') -ceq 'DataDir') { 'data' } else { Attr $_ 'Name' } }) + $name) -join '\'
     $path = Extracted $f
     Write-Host "$(Attr $f 'Id')  $rel  <-  $path"
     if ($files.ContainsKey($rel)) { Fail 'Files' "$rel is listed twice" }
@@ -1615,7 +1616,7 @@ else {
     if ($caImports -match '(?i)delay load') { Fail 'Binary' 'installer-ca.dll has delay-loaded imports' }
     Check-NetworkDlls 'Binary' 'installer-ca.dll' $deps $caImports $false
     $exports = Invoke-Dumpbin '/exports' $caPath
-    foreach ($e in 'AskKeep', 'KillHost', 'RestoreTakeOver', 'InstallTipLayout', 'DeleteSettings', 'DeleteMemory') { if (-not ($exports -match "\s$e(\s|$)")) { Fail 'Binary' "installer-ca.dll does not export $e" } }
+    foreach ($e in 'AskKeep', 'KillHost', 'RestoreTakeOver', 'InstallTipLayout', 'CheckInstalled', 'DeleteSettings', 'DeleteMemory') { if (-not ($exports -match "\s$e(\s|$)")) { Fail 'Binary' "installer-ca.dll does not export $e" } }
     if ($exports -match '\sSjMarkTiming(\s|$)') { Fail 'Binary' 'installer-ca.dll exports SjMarkTiming (a timing build)' }
     if ($exports -match '\sSjMarkUpdateTest(\s|$)') { Fail 'Binary' 'installer-ca.dll exports SjMarkUpdateTest (an update-test build)' }
     if ($exports -match '\sSjMarkTestFail(\s|$)') { Fail 'Binary' 'installer-ca.dll exports SjMarkTestFail (a test-fail build)' }
@@ -1642,6 +1643,8 @@ $expectedCa = [ordered]@{
     RegisterRollback   = @{ Directory = $installId; ExeCommand = "$regsvr /s /u `"[#FTipDll]`""; Execute = 'rollback'; Impersonate = 'no'; Return = 'ignore' }
     Register           = @{ Directory = $installId; ExeCommand = "$regsvr /s `"[#FTipDll]`""; Execute = 'deferred'; Impersonate = 'no'; Return = 'check' }
     InstallTipLayout   = @{ BinaryKey = 'InstallerCa'; DllEntry = 'InstallTipLayout'; Execute = 'deferred'; Impersonate = 'yes'; TerminalServerAware = 'yes'; Return = 'ignore' }
+    SetCheckInstalled  = @{ Property = 'CheckInstalled'; Value = '[DataDir]' }
+    CheckInstalled     = @{ BinaryKey = 'InstallerCa'; DllEntry = 'CheckInstalled'; Execute = 'deferred'; Impersonate = 'no'; Return = 'check' }
     DeleteSettings     = @{ BinaryKey = 'InstallerCa'; DllEntry = 'DeleteSettings'; Execute = 'deferred'; Impersonate = 'yes'; TerminalServerAware = 'yes'; Return = 'ignore' }
     DeleteMemory       = @{ BinaryKey = 'InstallerCa'; DllEntry = 'DeleteMemory'; Execute = 'deferred'; Impersonate = 'yes'; TerminalServerAware = 'yes'; Return = 'ignore' }
     StartHost          = @{ Directory = $installId; ExeCommand = '"[#FHost]" --resident --logon'; Return = 'asyncNoWait' }
@@ -1698,6 +1701,8 @@ $expectedConditions = [ordered]@{
     RegisterRollback   = 'NOT Installed AND NOT WIX_UPGRADE_DETECTED'
     Register           = 'NOT REMOVE="ALL"'
     InstallTipLayout   = 'NOT Installed AND NOT WIX_UPGRADE_DETECTED'
+    SetCheckInstalled  = 'NOT REMOVE="ALL"'
+    CheckInstalled     = 'NOT REMOVE="ALL"'
     DeleteSettings     = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND KEEPSETTINGS="0"'
     DeleteMemory       = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND KEEPMEMORY="0"'
     UnregisterRollback32 = 'REMOVE="ALL"'
@@ -1715,7 +1720,7 @@ foreach ($c in $customs) { if (-not $expectedConditions.Contains($c.Name)) { Fai
 # Positions: each chain is consecutive in the sequence.
 $order = @($exec | ForEach-Object Name)
 $unregisterChain = @('UnregisterRollback32', 'Unregister32', 'UnregisterRollback', 'Unregister', 'SetKillHost', 'KillHost', 'RestoreTakeOver', 'RemoveFiles')
-$registerChain = @('InstallFiles', 'RegisterRollback', 'Register', 'RegisterRollback32', 'Register32', 'InstallTipLayout')
+$registerChain = @('InstallFiles', 'RegisterRollback', 'Register', 'RegisterRollback32', 'Register32', 'InstallTipLayout', 'SetCheckInstalled', 'CheckInstalled')
 foreach ($chain in @(
         @('InstallValidate', 'AskKeep', 'SetKEEPSETTINGS', 'SetKEEPMEMORY'),
         $unregisterChain,

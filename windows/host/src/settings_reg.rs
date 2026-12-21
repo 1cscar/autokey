@@ -409,6 +409,8 @@ pub fn read_initial_settings() -> InitialSettings {
 pub struct ReloadDriver {
     dir: PathBuf,
     shared: Option<SharedHandle>,
+    /// The host started without its language model: rebuilds are full loads.
+    full_load: bool,
     current: Settings,
     update_avail: (u16, u16, u16),
     last_rebuild: Option<Instant>,
@@ -421,7 +423,7 @@ impl ReloadDriver {
     }
 
     pub fn new_with_update(dir: PathBuf, shared: Option<SharedHandle>, initial: Settings, update_avail: (u16, u16, u16)) -> Self {
-        Self { dir, shared, current: initial, update_avail, last_rebuild: None }
+        Self { dir, shared, full_load: false, current: initial, update_avail, last_rebuild: None }
     }
 
     /// Processes a freshly read `Settings` snapshot together with the validated `Update` subkey version (WIN-W12 §1.3, S5).
@@ -472,7 +474,11 @@ impl ReloadDriver {
                 }
             }
             self.last_rebuild = Some(Instant::now());
-            let rebuilt = self.shared.as_mut().and_then(|s| engine::rebuild_for_settings(s, &self.dir, &next, payload));
+            let rebuilt = match self.shared.as_mut() {
+                Some(s) => engine::rebuild_for_settings(s, &self.dir, &next, payload),
+                None if self.full_load => engine::rebuild_by_full_load(&self.dir, &next, payload),
+                None => None,
+            };
             if let Some(new_eng) = rebuilt {
                 let gen = engine::install_rebuilt_with_payload(new_eng, &next, payload);
                 diag::record_settings_reload(gen, next.key_scheme, next.rerank, engine::active_packs_mask(&next), true);
@@ -512,7 +518,9 @@ fn create_event() -> Option<EventHandle> {
 
 /// Watches `HKCU\<IDS.settings_key>` (or non-recursively `HKCU\Software` while absent) forever.
 fn watcher_loop(dir: PathBuf, shared: Option<SharedHandle>, initial: Settings, initial_update_avail: (u16, u16, u16)) {
+    let full_load = shared.is_none();
     let mut driver = ReloadDriver::new_with_update(dir, shared, initial, initial_update_avail);
+    driver.full_load = full_load;
     watch_subkey_debounced(startup::settings_subkey(), DEBOUNCE, None, None, |fresh, update_avail| {
         driver.apply_with_update(fresh, update_avail);
     });

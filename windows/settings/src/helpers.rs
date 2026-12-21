@@ -643,7 +643,7 @@ mod win {
     pub(crate) fn read_acg_data_date() -> Option<String> {
         let exe = exe_path()?;
         let install_dir = exe.parent()?;
-        read_acg_data_date_from_path(&install_dir.join("data").join("packs").join("acg.json"))
+        read_acg_data_date_from_path(&shanjie_win_proto::data_dir(install_dir).join("packs").join("acg.json"))
     }
 
     struct EnumRunningCtx<'a> {

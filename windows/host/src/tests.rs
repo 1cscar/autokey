@@ -3406,3 +3406,54 @@ fn candidate_forward_pipe_hot_reload_roundtrip() {
     );
     c.send(&ClientMsg::Release { ctx: 1 });
 }
+
+/// docs/spec/windows-tip.md §6.13: with every language model gone (what a restart did to an installed 0.2.1) the host still starts, types and
+/// takes settings, from the lexicon alone; and it uses this version's own data folder.
+#[test]
+fn without_the_language_models_typing_goes_on() {
+    use proto::settings::Settings;
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for f in std::fs::read_dir(from).unwrap().map(Result::unwrap).filter(|f| f.path().is_file()) {
+            std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+        }
+    }
+    let base = std::env::temp_dir().join(format!("shanjie-no-models-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let data = base.join(proto::data_dir_name());
+    for d in ["lexicon", "packs"] {
+        copy(&crate::testkit::repo_root().join("data").join(d), &data.join(d));
+    }
+    let payload = |s: &Settings| crate::engine::load_shuangpin_payload(s);
+    for (scheme, layout, keys) in [(0u8, 0u8, "s u 3 c l 3"), (1, 0, "s u 3 c l 3"), (3, 0, "s u 3 c l 3"), (3, 1, "n e 3 h z 3")] {
+        let mut s = Settings::default();
+        s.key_scheme = scheme;
+        s.layout = layout;
+        s.rerank = true;
+        s.prediction = true;
+        let raw = engine::load_with_settings(&base, &s).need("the engine loads without lm");
+        // SAFETY: a live engine used on this thread only.
+        check(unsafe { engine::share(raw) }.is_none(), "nothing to share without a model");
+        let e = Direct(engine::rebuild_by_full_load(&base, &s, &payload(&s)).need("a settings change still rebuilds").into_raw());
+        for core in [Direct(raw), e] {
+            let mut last = None;
+            for k in parse_keys(keys) {
+                last = Some(core.key(k));
+                let _ = core.settle();
+            }
+            let last = last.unwrap();
+            check(last.handled && !last.preedit.is_empty(), "the keys are taken");
+            if scheme == 3 {
+                let shown: Vec<String> = last.candidates.iter().map(|c| String::from_utf16_lossy(c)).collect();
+                check(shown.iter().any(|c| c == "你好"), &format!("你好 is a candidate of layout {layout}: {shown:?} {}", String::from_utf16_lossy(&last.preedit)));
+            } else {
+                check(core.key(kind(ENTER)).commit == w("你好"), "你好 is typed");
+            }
+        }
+    }
+    for layout in [2, 3] {
+        let s = Settings { key_scheme: 3, layout, ..Settings::default() };
+        check(engine::load_with_settings(&base, &s).is_none(), "Pinyin has no candidates without the model: the load fails, the client falls back");
+    }
+    std::fs::remove_dir_all(&base).unwrap();
+}

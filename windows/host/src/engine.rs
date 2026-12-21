@@ -1489,7 +1489,7 @@ pub fn rebuild_from_shared(shared: &SharedHandle, dir: &Path, settings: &Setting
 
 /// [`rebuild_from_shared`] that also loads the Double Pinyin `payload` (read outside `SHARED`) onto the new engine.
 pub(crate) fn rebuild_from_shared_with_payload(shared: &SharedHandle, dir: &Path, settings: &Settings, payload: &ShuangpinPayload) -> Option<EngineBox> {
-    let packs_dir = CString::new(dir.join("data").join("packs").to_str()?).ok()?;
+    let packs_dir = CString::new(shanjie_win_proto::data_dir(dir).join("packs").to_str()?).ok()?;
     let packs = active_packs_mask(settings);
     let layout = settings.layout.min(3);
     let mut e: *mut ShanjieEngine = ptr::null_mut();
@@ -1531,6 +1531,15 @@ pub(crate) fn rebuild_for_settings(shared: &mut SharedHandle, dir: &Path, settin
     *shared = next;
     // SAFETY: fresh engine on this thread, not installed.
     unsafe { report_asset_mode(e, settings, "rebuild") };
+    // SAFETY: live, uniquely owned engine created with these layout and packs.
+    Some(unsafe { EngineBox::from_raw_layout_packs(e, settings.layout.min(3), active_packs_mask(settings)) })
+}
+
+/// The rebuild when the host started without its language model, so nothing can be shared (docs/spec/windows-tip.md §6.13): a full load, which
+/// also takes the model again when it is back. Runs outside `SHARED`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn rebuild_by_full_load(dir: &Path, settings: &Settings, payload: &ShuangpinPayload) -> Option<EngineBox> {
+    let e = load_with_settings_with_payload(dir, settings, payload)?;
     // SAFETY: live, uniquely owned engine created with these layout and packs.
     Some(unsafe { EngineBox::from_raw_layout_packs(e, settings.layout.min(3), active_packs_mask(settings)) })
 }
@@ -1800,7 +1809,7 @@ pub(crate) fn load_with_settings_with_payload(dir: &Path, settings: &Settings, p
     fn c(p: PathBuf) -> Option<CString> {
         CString::new(p.to_str()?).ok()
     }
-    let data = dir.join("data");
+    let data = shanjie_win_proto::data_dir(dir);
     let (lexicon, packs_dir) = (c(data.join("lexicon"))?, c(data.join("packs"))?);
     let (lm, tiny, colloquial) = (c(data.join("lm").join("bigram.sjlm"))?, c(data.join("lm").join("tinylm.sjtl"))?, c(data.join("lm").join("colloquial.sjlm"))?);
     let packs = active_packs_mask(settings);
@@ -1819,11 +1828,13 @@ pub(crate) fn load_with_settings_with_payload(dir: &Path, settings: &Settings, p
         if rc != 0 || e.is_null() {
             return None;
         }
-        let ok = core_ffi::shanjie_engine_load_lm(e, lm.as_ptr()) == 0
-            && core_ffi::shanjie_engine_load_tinylm(e, tiny.as_ptr()) == 0
-            && core_ffi::shanjie_engine_load_colloquial(e, colloquial.as_ptr()) == 0
-            && configure_engine_raw(e, settings)
-            && apply_fresh_shuangpin_raw(e, payload);
+        // A model that is missing or bad costs accuracy, never typing: the engine then works from the lexicon alone
+        // (docs/spec/windows-tip.md §6.13). A failed load leaves the engine as it was. Pinyin and Double Pinyin (layouts 2 and 3) are split into
+        // words by the model and have no candidates without it: there the load fails, and the client's fallback takes over.
+        let lm_ok = core_ffi::shanjie_engine_load_lm(e, lm.as_ptr()) == 0;
+        let _ = core_ffi::shanjie_engine_load_tinylm(e, tiny.as_ptr());
+        let _ = core_ffi::shanjie_engine_load_colloquial(e, colloquial.as_ptr());
+        let ok = (lm_ok || layout < 2) && configure_engine_raw(e, settings) && apply_fresh_shuangpin_raw(e, payload);
         if !ok {
             core_ffi::shanjie_engine_free(e);
             return None;

@@ -49,6 +49,19 @@ pub fn parse_models_tsv(text: &str) -> Vec<ModelRow> {
     rows
 }
 
+/// The installed package lacks a language model file, or the list of them: typing goes on with the lexicon alone (docs/spec/windows-tip.md §6.13).
+#[cfg(windows)]
+pub(crate) fn models_missing() -> bool {
+    let Some(data) = std::env::current_exe().ok().and_then(|p| p.parent().map(shanjie_win_proto::data_dir)) else { return false };
+    let Ok(text) = std::fs::read_to_string(data.join("models.tsv")) else { return true };
+    any_missing(&data, &parse_models_tsv(&text))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn any_missing(data: &std::path::Path, rows: &[ModelRow]) -> bool {
+    rows.is_empty() || rows.iter().any(|r| !std::fs::metadata(data.join("lm").join(&r.file)).is_ok_and(|m| m.is_file() && m.len() > 0))
+}
+
 #[cfg(windows)]
 pub fn load_installed_models() -> Vec<ModelRow> {
     use std::ffi::OsString;
@@ -75,7 +88,7 @@ pub fn load_installed_models() -> Vec<ModelRow> {
     let Some(dir) = exe.parent() else {
         return Vec::new();
     };
-    let path = dir.join("data").join("models.tsv");
+    let path = shanjie_win_proto::data_dir(dir).join("models.tsv");
     let Ok(meta) = std::fs::metadata(&path) else {
         return Vec::new();
     };
@@ -102,6 +115,20 @@ mod tests {
         assert_eq!(rows[0].role, "通語");
         assert_eq!(rows[6].file, "colloquial.sjlm");
         assert_eq!(rows[6].role, "常談");
+    }
+
+    #[test]
+    fn a_missing_or_empty_model_file_is_seen() {
+        let base = std::env::temp_dir().join(format!("shanjie-models-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("lm")).unwrap();
+        let rows = parse_models_tsv("c.sjlm\t0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\t通語\tSJ-LM\n");
+        assert!(any_missing(&base, &[]), "no list");
+        assert!(any_missing(&base, &rows), "no file");
+        std::fs::write(base.join("lm").join("c.sjlm"), "").unwrap();
+        assert!(any_missing(&base, &rows), "an empty file");
+        std::fs::write(base.join("lm").join("c.sjlm"), "x").unwrap();
+        assert!(!any_missing(&base, &rows));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

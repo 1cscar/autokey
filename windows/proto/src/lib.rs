@@ -17,6 +17,22 @@ pub mod ids;
 pub mod settings;
 pub mod winres;
 
+/// The data folder's name in an installed package: one per version, so a deletion Windows keeps for the next restart (a file of the old
+/// version that was in use) can never name a file of the new one (docs/spec/windows-tip.md §6.13).
+pub fn data_dir_name() -> String {
+    format!("data-{APP_VERSION_STR}")
+}
+
+/// The data folder beside the programs in `install_dir`: this version's own, or `data` (the repository and development installs).
+pub fn data_dir(install_dir: &std::path::Path) -> std::path::PathBuf {
+    let own = install_dir.join(data_dir_name());
+    if own.is_dir() {
+        own
+    } else {
+        install_dir.join("data")
+    }
+}
+
 /// Embedded build version from `SHANJIE_VERSION` (WIN-W9 §1.3).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct AppVersion {
@@ -1699,6 +1715,16 @@ mod tests {
         let h_sha2 = build_hash_for(Some("v1.3.0-bbbb2222"), "1.3.0");
         assert_ne!(h_sha1, build_hash_for(None, "1.3.0"));
         assert_ne!(h_sha1, h_sha2);
+    }
+
+    #[test]
+    fn the_versions_own_data_folder_wins_over_the_shared_one() {
+        let base = std::env::temp_dir().join(format!("shanjie-data-dir-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("data")).unwrap();
+        assert_eq!(data_dir(&base), base.join("data"));
+        std::fs::create_dir_all(base.join(data_dir_name())).unwrap();
+        assert_eq!(data_dir(&base), base.join(data_dir_name()));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

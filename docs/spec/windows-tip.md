@@ -578,7 +578,7 @@ Windows 版標點候選註記（`docs/spec/keys-and-composition.md` §8.3）：W
   - `windows/setup-ui`（`shanjie-setup-ui`）：自製原生 Win32 安裝與維護共用函式庫（介面、MSI 外部 UI 驅動、強化內嵌 MSI 提取器，§8）。
   - `windows/maintain`（`shanjie-maintain`，產出 `shanjie-maintain.exe`）：由 MSI 安裝之 Stage-1 維護程式（不含內嵌 MSI，供 ARP 修復／解除安裝，§8）。
   - `windows/setup`（`shanjie-setup`，產出 `bopomola-<版本>-x64-setup.exe` 與 `bopomola-<版本>-arm64-setup.exe`）：Stage-5 自製圖形化安裝程式，於建置期內嵌已簽章 MSI 與 SHA-256（§8）。
-- DLL、常駐程序、設定程式、資料都在同一個安裝資料夾（開發版身分 `C:\Program Files\shanjie-dev\`、正式版身分 `C:\Program Files\Shanjie\`，§3.3、§6.2）；常駐程序與設定程式從自己的 `GetModuleFileNameW` 推資料夾，資料在常駐程序旁的 `data\`。
+- DLL、常駐程序、設定程式、資料都在同一個安裝資料夾（開發版身分 `C:\Program Files\shanjie-dev\`、正式版身分 `C:\Program Files\Shanjie\`，§3.3、§6.2）；常駐程序與設定程式從自己的 `GetModuleFileNameW` 推資料夾，資料在常駐程序旁的 `data-<版本>\`（開發版是 `data\`，§6.13）。
 - 作業系統支援 Windows 10／11 x64 與 ARM64（`shanjie-host.exe`、設定程式與自製安裝程式為原生 64 位元；32 位元 x86 WOW64 應用程式於 x64 與 ARM64 上皆透過內附之 `shanjie_tip32.dll` 經具名 pipe 連至 64 位元常駐程序，ARM64 上以 Prism 模擬執行的 x64 應用程式透過單檔合併 ARM64X `shanjie_tip.dll` 連至同一原生 ARM64 常駐程序，§3.1、§3.14、§6.2）。
 
 ### 5.2 程序模型
@@ -966,11 +966,13 @@ DLL 幾乎一定被 explorer 等程序載著。設定：Property 表 `MSIRESTART
 | `RegisterRollback32` | `SysWOW64\regsvr32 /s /u "[#FTipDll32]"`，rollback，系統 | `Register32` 之前 | `NOT Installed`（含由舊版無 32 位元 DLL 升級失敗之回滾） | 忽略 |
 | `Register32` | `SysWOW64\regsvr32 /s "[#FTipDll32]"`，延後，系統 | `Register` 之後 | `NOT REMOVE="ALL"`（安裝、修復、升級裝新版時） | **中止並 rollback** |
 | `InstallTipLayout` | DLL `installer-ca`，延後，模擬、`TerminalServerAware` | `Register32` 之後 | `NOT Installed AND NOT WIX_UPGRADE_DETECTED`（僅首次安裝；升級、修復、移除略過） | 忽略 |
+| `SetCheckInstalled` | 設定屬性（值 `[DataDir]`，給 `CheckInstalled` 當參數） | `CheckInstalled` 之前 | `NOT REMOVE="ALL"` | — |
+| `CheckInstalled` | DLL，延後，系統 | `InstallTipLayout` 之後 | `NOT REMOVE="ALL"` | **中止並 rollback**（§6.13） |
 | `DeleteSettings` | DLL，延後，模擬、`TerminalServerAware` | `DeleteMemory` 之前 | `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND KEEPSETTINGS="0"` | 忽略 |
 | `DeleteMemory` | DLL，延後，模擬、`TerminalServerAware` | `DeleteSettings` 之後、`InstallFinalize` 之前（最後一個延後動作） | `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND KEEPMEMORY="0"` | 忽略 |
 | `StartHost` | 執行檔型（type 34），不等待 | 不在序列裡；只由完成頁的「完成」鈕觸發（§6.4） | `NOT Installed OR WixUI_InstallMode="Repair"` | 忽略（不等待） |
 
-- 序列裡這幾段各自連續：`InstallValidate`、`AskKeep`、`SetKEEPSETTINGS`、`SetKEEPMEMORY`；`UnregisterRollback32`、`Unregister32`、`UnregisterRollback`、`Unregister`、`SetKillHost`、`KillHost`、`RemoveFiles`；`InstallFiles`、`RegisterRollback`、`Register`、`RegisterRollback32`、`Register32`、`InstallTipLayout`；`DeleteSettings`、`DeleteMemory`、`InstallFinalize`（`check-msi.ps1` 核對）。
+- 序列裡這幾段各自連續：`InstallValidate`、`AskKeep`、`SetKEEPSETTINGS`、`SetKEEPMEMORY`；`UnregisterRollback32`、`Unregister32`、`UnregisterRollback`、`Unregister`、`SetKillHost`、`KillHost`、`RemoveFiles`；`InstallFiles`、`RegisterRollback`、`Register`、`RegisterRollback32`、`Register32`、`InstallTipLayout`、`SetCheckInstalled`、`CheckInstalled`；`DeleteSettings`、`DeleteMemory`、`InstallFinalize`（`check-msi.ps1` 核對）。
 - **都排在 `InstallValidate` 之後**：量到走「修改 → 移除」時，`InstallValidate` 之前 `REMOVE` 是功能名（`Main`），之後才是 `ALL`。
 - 64 位元 `regsvr32` 的路徑是 `"[System64Folder]regsvr32.exe"`，32 位元 WOW64 `regsvr32` 路徑是 `"[SystemFolder]regsvr32.exe"`（於 x64 與 ARM64 MSI 皆解為 `SysWOW64\regsvr32.exe`）；`[#檔案 Id]` 在移除時解得出路徑（量到：移除時 `DllUnregisterServer` 有被呼叫）。
 - `KillHost` 沒有 rollback：解除安裝失敗還原後，一般桌面程式下一鍵會重新啟動常駐程序；有套件身分的 App 要等重新登入。已知限制。
@@ -1105,6 +1107,14 @@ Rust、`cdylib`、靜態 CRT，五個匯出函式（`windows/installer-ca`）：
 - **卡住時（rescue）**：文字服務數「該由常駐程序處理卻沒處理」的鍵（常駐程序不在且啟動中、啟動失敗、啟動後仍不在、§5.5 的檢查不過、協定不合、答非所問、逾時與 I/O 錯誤，以及斷路器開著時 `OnTestKeyDown` 放過的鍵；不算沙箱等本來就不能連的情況、協定不合後的永久直通與 `Refuse { 3 }` 的冷卻），連上就歸零。從第一次失敗起滿 10 秒而且滿 8 個鍵，若 `TakeOver` 是 1 且沒有暫停，這個程序就啟動一次 `shanjie-settings.exe --takeover-rescue`（同 §3.5 的權杖檢查；每個程序最多一次）。它以 mutex 保證同時只有一份，在開著時：寫 `TakeOverPaused = 1`、把 `TakeOverSaved` 與微軟注音加回清單、把工作階段換成微軟注音，再跳一個訊息說明，並告訴使用者到「狀態」頁按「恢復接管」。暫停時常駐程序不動清單；「恢復接管」或把開關關掉再開都會清掉暫停。單元測試 `rescue_tests` 確認 A29（常駐程序中途死掉約 1.9 秒後回來）不會觸發。
 - **解除安裝**：自訂動作 `RestoreTakeOver`（延後、模擬使用者、`Return="ignore"`，完整解除安裝且不是升級時，排在 `KillHost` 之後）先把開關寫成 0、刪掉暫停，再把 `TakeOverSaved` 加回，全部成功才刪 `TakeOverSaved`。只處理執行解除安裝的那位使用者。
 - **限制**：Windows 不讓一般程式禁止使用者改自己的清單，只能改回來；登入畫面、UAC 等安全桌面仍用 Windows 自己的輸入法；開發版與正式版各看自己的設定機碼，兩者同時開會互相拿掉對方。
+
+### 6.13 每個版本自己的資料夾、缺模型、裝完的檢查（0.2.2）
+
+**起因**：升級時舊的常駐程序還開著模型檔，Windows Installer 搬不走也刪不掉（log：`Info 1903`），就在原路徑登記「下次重新開機時刪除」。之後的版本把新檔裝在同一個路徑，重新開機時被刪的是新檔。量到：0.1.8 與 0.1.9 登記，0.2.0 與 0.2.1 裝在同一處，重新開機後 `data\lm` 是空的，常駐程序以代碼 5 結束，不能打字。§6.5 說的「刪的是搬走的那一份」只對 exe 與 DLL 成立。
+
+- **資料夾**：資料裝在 `data-<版本>\`（`shanjie_win_proto::data_dir_name`）。常駐程序與設定程式用 `data_dir`：有自己版本的資料夾就用它，沒有才用 `data\`（儲存庫與開發版）。舊版登記的刪除指不到新版的檔案。
+- **缺模型**：`lm\` 裡的模型缺了或壞了，注音（配置 0、1）照樣啟動，用詞庫選字，比較不準；沒有模型就沒有可以共用的表，之後改設定走完整載入（`rebuild_by_full_load`）。拼音與雙拼靠模型斷字，沒有模型就沒有候選，所以載入失敗、常駐程序結束，由 §6.12 換回微軟注音。設定程式「狀態」頁的「選字程式」會說模型檔不見了。詞庫本身缺了仍然是載入失敗。
+- **裝完的檢查**：`CheckInstalled` 在檔案與註冊之後核對 `models.tsv` 列的每個模型檔都在、不是空的，且 `PendingFileRenameOperations` 沒有登記要刪這一版的資料夾或五個程式檔。不符合就中止並 rollback，用中文說明原因。
 
 ## 7. 設定程式（`windows/settings` + `windows/settings-ui`，`shanjie-settings.exe`）
 

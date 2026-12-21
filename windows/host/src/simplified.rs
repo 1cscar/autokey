@@ -181,7 +181,7 @@ fn read_opencc_tables(install_dir: &Path) -> Result<(String, String), LoadError>
         (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0) != 0 && (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0) == 0
     }
 
-    let data_dir = install_dir.join("data");
+    let data_dir = shanjie_win_proto::data_dir(install_dir);
     let data_h = open(&data_dir, FILE_READ_ATTRIBUTES.0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, true).ok_or(LoadError::Io)?;
     if !dir_ok(&data_h) {
         return Err(LoadError::Io);
@@ -293,7 +293,7 @@ fn read_opencc_tables(install_dir: &Path) -> Result<(String, String), LoadError>
     }
 
     let install_fd = open_dir(None, install_dir.as_os_str(), false)?;
-    let data_fd = open_dir(Some(&install_fd), std::ffi::OsStr::new("data"), true)?;
+    let data_fd = open_dir(Some(&install_fd), shanjie_win_proto::data_dir(install_dir).file_name().ok_or(LoadError::Io)?, true)?;
     let opencc_fd = open_dir(Some(&data_fd), std::ffi::OsStr::new("opencc"), true)?;
     let phrases = read_leaf(&opencc_fd, "TSPhrases.txt")?;
     let characters = read_leaf(&opencc_fd, "TSCharacters.txt")?;

@@ -325,7 +325,7 @@ const PREFETCH_BASE_FILES: [&str; 6] = [
 ];
 
 fn prefetch_models(dir: &Path, profile_mode: u8) {
-    let data = dir.join("data");
+    let data = shanjie_win_proto::data_dir(dir);
     // TRIGRAM-SLIM-2A (A0a): prefetch only the initial profile's trigram table (2 = forced formal; 0/1 start in chat).
     let active_tri = if profile_mode == 2 { r"lm\trigram.sjt3" } else { r"lm\trigram-chat.sjt3" };
     for rel in PREFETCH_BASE_FILES.into_iter().chain(std::iter::once(active_tri)) {
