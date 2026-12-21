@@ -1123,6 +1123,14 @@ Rust、`cdylib`、靜態 CRT，五個匯出函式（`windows/installer-ca`）：
 - `windows/settings/src/migrate.rs`：常駐程序（拿到 pipe 之後、讀設定之前）與設定程式啟動時，把 `HKCU\Software\Jianpin` 與 `%LOCALAPPDATA%\Jianpin` 改名成 `autokey`。兩者都是單一的改名動作，新名稱已經存在就不動。
 - 升級前就開著的 App 載著舊 DLL，找的是舊名稱的 pipe，要重開 App 或重新開機才會恢復。
 
+### 6.15 清單以外的輸入法（0.3.1）
+
+Windows 可能載著一個不在使用者清單上的輸入法。量到：系統地區設定是簡體中文的電腦，`HKCU\Keyboard Layout\Preload` 有 `00000804`（微軟拼音），語言清單與 Windows 設定都看不到它；跳過一次 UAC 視窗後，新開的 Chromium 視窗的執行緒配置是 `0804`，autokey 雖是工作階段的輸入法，按鍵卻由微軟拼音接手，畫面上是英文字母，一般 Win32 文字框沒有影響。再對工作階段啟用一次 autokey 就恢復。
+
+- 接管開著時，常駐程序的「language」執行緒（`windows/host/src/keep_language.rs`）在前景或焦點改變時，以及每秒一次，看有鍵盤焦點的執行緒是不是 `0404`；不是就對工作階段重新啟用 autokey。同一個執行緒最多試 3 次，換視窗重新計。
+- 不解除安裝、也不寫任何鍵盤配置。接管關著或暫停時不做事。
+- 驗證：`tools/tsf-harness/apps/run.ps1 -Other` 把自己的測試視窗換到另一種已載入的語言，看多久換回來。
+
 ## 7. 設定程式（`windows/settings` + `windows/settings-ui`，`shanjie-settings.exe`）
 
 C++/WinRT + Windows App SDK（WinUI 3 模組化自包含）視窗子系統執行檔（`windows/settings-ui`），靜態連結 Rust 後端函式庫 `shanjie_settings.lib`（`windows/settings`，`staticlib` + `rlib`），靜態 CRT、零 delay-load，位於與 `shanjie_tip.dll`、`shanjie-host.exe` 相同的安裝資料夾，並隨附模組化 WinUI 3 執行期檔案與語系資源（`zh-TW`、`zh-Hant`、`en-US`、`Microsoft.UI.Xaml`）。MSI 於每機開始功能表建立唯一一份非通告捷徑（`%ProgramData%\Microsoft\Windows\Start Menu\Programs\善解輸入法設定.lnk`，無參數、無 HKCU、解除安裝自動移除，§6.2），亦可由標準 TSF `ITfFnConfigure::Show` 或直接啟動（Windows 11 現代「設定」`SettingsHandlers_Language.dll` 實測不呼叫第三方 `ITfFnConfigure`，見 §3.5）。

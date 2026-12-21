@@ -43,6 +43,8 @@ mod migrate;
 #[path = "../../settings/src/takeover.rs"]
 mod takeover;
 #[cfg(windows)]
+mod keep_language;
+#[cfg(windows)]
 #[path = "../../tip/src/pipeio.rs"]
 mod pipeio;
 #[cfg(windows)]

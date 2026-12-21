@@ -59,7 +59,7 @@ class Harness : Form {
     readonly RichTextBox rich = new RichTextBox { Bounds = new Rectangle(10, 390, 420, 50) };
     readonly System.Windows.Controls.TextBox wpf = new System.Windows.Controls.TextBox();
     readonly ElementHost host = new ElementHost { Bounds = new Rectangle(450, 350, 420, 40) };
-    readonly string shots; int bad, count; static bool trace, modes; static string only;
+    IProfileMgr mgr; readonly string shots; int bad, count; static bool trace, modes, quick, leave, other; static string only;
 
     Harness(string shots) {
         this.shots = shots;
@@ -136,6 +136,61 @@ class Harness : Form {
 
     /// Nothing open, then nothing in the field. Esc alone does nothing in any of these fields.
     async Task Reset(Field f) { for (int i = 0; i < 3 && (await Candidates(false, 60) != null || i == 0); i++) await Key(0x1B); await f.Clear(); }
+
+    /// `--quick`: right after an upgrade, does the first program that is opened take Zhuyin, and which text service did it load? No wait for idle.
+    async Task Quick(Field f) {
+        await f.Focus(); await Reset(f);
+        var t = Stopwatch.StartNew(); string s;
+        do { await Type("a"); s = await Until(f, x => x != ""); await Key(0x1B); await Reset(f); } while (s != "ㄇ" && t.ElapsedMilliseconds < 8000);
+        Check(f, "Zhuyin after " + t.ElapsedMilliseconds + " ms", s == "ㄇ", Show(s));
+        await State(f, "at the end");
+        if (s != "ㄇ") {
+            await Type("he"); Console.WriteLine("candidates in that state: " + (await Candidates(true) != null)); await Key(0x1B); await Reset(f);
+            Guid c = Clsid, p = ProfileId; // each remedy alone, the mildest first
+            mgr.ActivateProfile(1, 0x0404, ref c, ref p, IntPtr.Zero, 0x20000004); await Task.Delay(400); await Tried(f, "the profile activated again");
+            ActiveControl = box; await Task.Delay(200); await f.Focus(); await Task.Delay(200); await Tried(f, "the focus moved away and back");
+            await Event(0x10, 0); await Event(0x10, 2); await Task.Delay(200); await Tried(f, "one Shift");
+            await Event(0x10, 0); await Event(0x10, 2); await Task.Delay(200); await Tried(f, "a second Shift");
+        }
+        foreach (var p in Process.GetProcesses().Where(p => p.Id == Process.GetCurrentProcess().Id || p.ProcessName == "msedgewebview2"))
+            try { foreach (ProcessModule m in p.Modules) if (m.ModuleName.StartsWith("shanjie_tip")) Console.WriteLine("loaded in " + p.ProcessName + " " + p.Id + ": " + m.FileName); } catch (Exception) { }
+    }
+
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    static IntPtr FocusWindow() { var g = new Gui { size = Marshal.SizeOf(typeof(Gui)) }; GetGUIThreadInfo(0, ref g); return g.focus; }
+    static uint FocusLanguage() { uint pid; return (uint)GetKeyboardLayout(Native.GetWindowThreadProcessId(FocusWindow(), out pid)).ToInt64() & 0xFFFF; }
+    /// `--other-language`: the field's thread is given another loaded layout, as Windows does after a permission prompt; with the takeover on the
+    /// host brings autokey back. Changes nothing outside this window. Skipped where only one language is loaded.
+    async Task OtherLanguage(Field f) {
+        await f.Focus(); await Reset(f); await Type("a"); await Until(f, x => x == "ㄇ"); await Key(0x1B); await Reset(f);
+        var other = InputLanguage.InstalledInputLanguages.Cast<InputLanguage>().Select(l => l.Handle).FirstOrDefault(h => (h.ToInt64() & 0xFFFF) != 0x0404);
+        if (other == IntPtr.Zero) { Console.WriteLine("skipped: one language is loaded"); return; }
+        for (int i = 0; i < 3; i++) {
+            PostMessage(FocusWindow(), 0x50, IntPtr.Zero, other); var t = Stopwatch.StartNew(); bool left = false;
+            while (t.ElapsedMilliseconds < 6000) { if (FocusLanguage() != 0x0404) left = true; else if (left) break; await Task.Delay(10); }
+            var ms = t.ElapsedMilliseconds; await Type("a"); var s = await Until(f, x => x == "ㄇ"); await Key(0x1B); await Reset(f);
+            Check(f, "autokey is back after another language (left " + left + ", " + ms + " ms)", s == "ㄇ" && left, Show(s));
+        }
+    }
+
+    /// `--leave-english`: one Shift, then the program ends in English mode.
+    async Task LeaveEnglish(Field f) {
+        await f.Focus(); await Reset(f); await Type("a"); var s = await Until(f, x => x != ""); await Key(0x1B); await Reset(f);
+        if (s == "ㄇ") { await Event(0x10, 0); await Event(0x10, 2); await Task.Delay(200); }
+        await Type("a"); s = await Until(f, x => x != ""); await Key(0x1B); await Reset(f); Check(f, "left in English", s == "a", Show(s));
+    }
+
+    async Task Tried(Field f, string what) { await Type("a"); Console.WriteLine("after " + what + ": " + Show(await Until(f, x => x == "ㄇ"))); await Key(0x1B); await Reset(f); await State(f, "after " + what); }
+    [StructLayout(LayoutKind.Sequential)] struct Gui { public int size, flags; public IntPtr active, focus, capture, menu, move, caret; public Native.Rect rc; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref Gui g);
+    [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint t);
+    /// The layout of the thread with the keyboard, the modifiers Windows holds down, and the last key events the page saw.
+    async Task State(Field f, string when) {
+        var g = new Gui { size = Marshal.SizeOf(typeof(Gui)) }; GetGUIThreadInfo(0, ref g); uint pid, t = Native.GetWindowThreadProcessId(g.focus, out pid); string name; try { name = Process.GetProcessById((int)pid).ProcessName; } catch (Exception) { name = "?"; }
+        var held = string.Join(",", new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5 }.Where(k => GetAsyncKeyState(k) < 0 || GetKeyState(k) < 0).Select(k => k.ToString("X2")));
+        Profile now; var keyboard = new Guid("34745C63-B2F0-4784-8B67-5E12C8701A31"); mgr.GetActiveProfile(ref keyboard, out now);
+        Console.WriteLine("state " + when + ": focus in " + name + ", layout " + GetKeyboardLayout(t).ToInt64().ToString("X") + " (default thread " + GetKeyboardLayout(0).ToInt64().ToString("X") + "), held [" + held + "], profile " + now.clsid.ToString().Substring(0, 8) + ", page saw " + await Js("(window.log||[]).slice(-6).join(' ')"));
+    }
 
     async Task One(Field f, bool first) {
         await f.Focus(); await Reset(f);
@@ -259,11 +314,11 @@ class Harness : Form {
         var done = new TaskCompletionSource<bool>(); web.NavigationCompleted += (s, e) => done.TrySetResult(true);
         // `frame`: an editor that redraws its own contents on each input, as web editors do. `search`: Enter sends, as a chat box does.
         web.NavigateToString("<meta charset=utf-8><body style='font:18px sans-serif'><input id=i size=40><br><textarea id=t cols=40 rows=2></textarea><div id=c contenteditable style='border:1px solid;min-height:28px;width:420px'></div>" +
-            "<input id=chat size=40 placeholder=chat><input id=p type=password><script>window.sent=0;chat.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229)window.sent++}</script>");
+            "<input id=chat size=40 placeholder=chat><input id=p type=password><script>window.log=[];for(const n of ['keydown','compositionstart','input'])document.addEventListener(n,e=>log.push(n+':'+(e.key||e.data||'')+(e.keyCode?'/'+e.keyCode:'')),true);window.sent=0;chat.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229)window.sent++}</script>");
         await done.Task;
-        await Idle(); Activate(); Native.SetForegroundWindow(Handle); await Task.Delay(300); Front();
+        if (!quick && !leave && !other) await Idle(); Activate(); Native.SetForegroundWindow(Handle); await Task.Delay(300); Front();
         Console.WriteLine("browser engine " + env.BrowserVersionString);
-        var mgr = (IProfileMgr)Activator.CreateInstance(System.Type.GetTypeFromCLSID(new Guid("33C53A50-F456-4884-B049-85FD643ECFED")));
+        mgr = (IProfileMgr)Activator.CreateInstance(System.Type.GetTypeFromCLSID(new Guid("33C53A50-F456-4884-B049-85FD643ECFED")));
         var keyboard = new Guid("34745C63-B2F0-4784-8B67-5E12C8701A31"); Profile old; mgr.GetActiveProfile(ref keyboard, out old);
         Guid c = Clsid, p = ProfileId; const uint session = 0x20000004;
         mgr.ActivateProfile(1, 0x0404, ref c, ref p, IntPtr.Zero, session);
@@ -273,6 +328,9 @@ class Harness : Form {
                 Local("WinForms TextBox", () => box.Focus(), s => box.Text = s, () => box.Text, true), Local("RichEdit", () => rich.Focus(), s => rich.Text = s, () => WindowText(rich.Handle)),
                 Local("WPF TextBox", () => { host.Focus(); wpf.Focus(); }, s => wpf.Text = s, () => wpf.Text), Web("p", "Chromium password", true) };
             if (trace) { await Trace(fields[0]); return; }
+            if (other) { foreach (var f in fields.Where(x => !x.Password && !x.Hidden && (only == null || x.Name.Contains(only)))) await OtherLanguage(f); return; }
+            if (leave) { await LeaveEnglish(fields.First(x => only == null || x.Name.Contains(only))); return; }
+            if (quick) { await Quick(fields.First(x => only == null || x.Name.Contains(only))); return; }
             if (modes) {
                 Action<bool> use = ours => { Guid a = ours ? Clsid : new Guid("B115690A-EA02-48D5-A231-E3578D2FDF80"), b = ours ? ProfileId : new Guid("B2F9C502-1742-11D4-9790-0080C882687E"); mgr.ActivateProfile(1, 0x0404, ref a, ref b, IntPtr.Zero, session); };
                 foreach (var f in fields.Where(x => !x.Password && (only == null || x.Name.Contains(only))).Where((x, i) => only != null || i == 0 || i > 3)) await Modes(f, use);
@@ -290,7 +348,7 @@ class Harness : Form {
     [STAThread]
     static int Main(string[] a) {
         Native.SetProcessDpiAwarenessContext((IntPtr)(-4)); Console.OutputEncoding = Encoding.UTF8; Application.EnableVisualStyles();
-        trace = a.Contains("--trace"); modes = a.Contains("--modes"); only = a.Where(x => x.StartsWith("--only=")).Select(x => x.Substring(7)).FirstOrDefault(); var h = new Harness(a.FirstOrDefault(x => !x.StartsWith("--"))); Application.Run(h);
+        trace = a.Contains("--trace"); modes = a.Contains("--modes"); quick = a.Contains("--quick"); leave = a.Contains("--leave-english"); other = a.Contains("--other-language"); only = a.Where(x => x.StartsWith("--only=")).Select(x => x.Substring(7)).FirstOrDefault(); var h = new Harness(a.FirstOrDefault(x => !x.StartsWith("--"))); Application.Run(h);
         Console.WriteLine("HARNESS-DONE checks=" + h.count + " failed=" + h.bad); return h.bad > 0 ? 1 : 0;
     }
 }

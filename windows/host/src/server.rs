@@ -402,6 +402,7 @@ pub fn run(launch: Launch) -> ! {
     crate::launch_class::spawn();
     // 接管輸入法 (docs/spec/windows-tip.md §6.12): keeps the user's list as the switch says, for as long as this host runs.
     let _ = std::thread::Builder::new().name("takeover".into()).spawn(|| guard::run((), || crate::takeover::watch(|_| {})));
+    let _ = std::thread::Builder::new().name("language".into()).spawn(|| guard::run((), crate::keep_language::watch));
     // Anti-symlink HKCU read of all settings and validated Update subkey (W1-03, W12 S5).
     let initial = settings_reg::read_initial_settings();
     let initial_update_avail = settings_reg::read_update_avail();
