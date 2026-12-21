@@ -47,6 +47,8 @@
 3. 照畫面安裝，再到「系統設定 → 鍵盤 → 輸入方式 → 編輯⋯」按「+」，選「繁體中文」裡的 autokey，按「加入」。
 4. 從選單列的輸入法圖示、`Control + 空白鍵` 或地球鍵切到 autokey。
 
+重新安裝或換版本後，如果選單裡沒有 autokey，請重新開機。
+
 設定在選單列 autokey 圖示的選單裡。移除：先在「輸入方式」移除 autokey，再刪掉 `~/Library/Input Methods/autokey.app`（裝給所有帳號的在 `/Library/Input Methods`）。
 
 ## 自己建置

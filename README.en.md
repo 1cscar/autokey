@@ -20,7 +20,7 @@ Free software under the [GNU AGPL 3.0](LICENSE): anyone may use, change, share, 
 
 **Windows**: Windows 10 22H2 or Windows 11, x64. Download `autokey-<version>-x64-setup.exe` from [Releases](https://github.com/1cscar/autokey/releases), run it, then switch with `Win + Space`. The installer is **not code-signed**, so SmartScreen may warn; you can check the SHA-256 or build it yourself.
 
-**Mac**: macOS 14 or later on Apple silicon; Intel Macs are not supported. Unzip `autokey-mac-<version>-installer.zip` and open the installer. It has **no Apple Developer ID**, so macOS blocks it the first time: close the warning, then use System Settings → Privacy & Security → Open Anyway. After installing, add autokey in System Settings → Keyboard → Input Sources → Edit… → + → Chinese, Traditional.
+**Mac**: macOS 14 or later on Apple silicon; Intel Macs are not supported. Unzip `autokey-mac-<version>-installer.zip` and open the installer. It has **no Apple Developer ID**, so macOS blocks it the first time: close the warning, then use System Settings → Privacy & Security → Open Anyway. After installing, add autokey in System Settings → Keyboard → Input Sources → Edit… → + → Chinese, Traditional. If autokey is missing from the input menu after reinstalling, restart the Mac.
 
 ## Build
 

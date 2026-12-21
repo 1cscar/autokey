@@ -50,6 +50,12 @@ SwiftUI 的側邊欄視窗，分頁依序是狀態、一般、選字、外觀、
 
 `Application Support/autokey-words/user-words.tsv`（在 container 裡），格式見 `mobile-scheme.md` §9。設定的「編輯…」會建立檔案並用「文字編輯」開啟。連結、別人擁有的檔案、超過 64 KiB 與非 UTF-8 的內容視為沒有自訂詞。
 
-## 7. 驗證
+## 7. 已知問題
+
+- 用安裝程式重新安裝後，選單列的輸入法選單可能不列 autokey，圖示也不更新；系統的啟用清單仍有它，安裝程式的「切換到 autokey」切得過去，重新開機後恢復。原因未確定。
+- 同一個 bundle ID 有兩份 `.app`（例如 `build/` 裡還留著一份）時，系統可能啟動不是安裝的那一份。實機測試前先執行 `make clean-bundle`。
+- 只有 arm64；沒有 Developer ID。
+
+## 8. 驗證
 
 `MobileShellTests`、`IdentityTests`、`CandidateCellTests`；其餘照 `CONTRIBUTING.md`。
