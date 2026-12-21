@@ -276,10 +276,10 @@ mod tests {
 
     #[test]
     fn the_status_is_one_json_object() {
-        let m = Method { id: "1|1028|a|b|0".into(), name: "簡拼注音".into(), active: true, ours: true };
+        let m = Method { id: "1|1028|a|b|0".into(), name: "autokey".into(), active: true, ours: true };
         assert_eq!(
             build_status_json(true, false, 2, &[m], "Win + 空白鍵", ""),
-            r#"{"host_running":true,"models_missing":false,"takeover":2,"switch_keys":"Win + 空白鍵","ime_toggle":"","methods":[{"id":"1|1028|a|b|0","name":"簡拼注音","active":true,"ours":true}]}"#
+            r#"{"host_running":true,"models_missing":false,"takeover":2,"switch_keys":"Win + 空白鍵","ime_toggle":"","methods":[{"id":"1|1028|a|b|0","name":"autokey","active":true,"ours":true}]}"#
         );
     }
 

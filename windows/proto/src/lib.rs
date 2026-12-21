@@ -241,7 +241,7 @@ const fn fnv1a(b: &[u8]) -> u64 {
     h
 }
 
-/// `\\.\pipe\<ids::IDS.pipe_prefix><user SID>-<session id>`, `jianpin-dev-` in the development build and `jianpin-` in the release build (§5.2).
+/// `\\.\pipe\<ids::IDS.pipe_prefix><user SID>-<session id>`, `autokey-dev-` in the development build and `autokey-` in the release build (§5.2).
 /// No protocol version in the name: two ends of different versions still meet, so the host can answer `Refuse { 1 }`.
 pub fn pipe_name(user_sid: &str, session: u32) -> String {
     format!(r"\\.\pipe\{}{user_sid}-{session}", ids::IDS.pipe_prefix)
@@ -1595,7 +1595,7 @@ mod tests {
 
     #[test]
     fn the_pipe_name_has_no_version() {
-        let prefix = if cfg!(feature = "release-ids") { "jianpin-" } else { "jianpin-dev-" };
+        let prefix = if cfg!(feature = "release-ids") { "autokey-" } else { "autokey-dev-" };
         assert!(pipe_name("S-1-5-21-1-2-3-1001", 1) == format!(r"\\.\pipe\{prefix}S-1-5-21-1-2-3-1001-1"));
     }
 

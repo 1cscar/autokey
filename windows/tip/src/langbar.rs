@@ -5,7 +5,7 @@
 //! compiles and tests on every platform; COM/TSF/Direct2D/GDI code lives under `#[cfg(windows)]`.
 //!
 //! Security invariants (WIN-W12 S1–S11):
-//! - S1: Zero HKCU `Software\Jianpin` writes, zero `ShellExecuteW`, zero `comctl32.dll`, zero `winhttp.dll`.
+//! - S1: Zero HKCU `Software\autokey` writes, zero `ShellExecuteW`, zero `comctl32.dll`, zero `winhttp.dll`.
 //!   All settings mutations and UI launches go through host `T_MENU_ACTION (0x0C)`.
 //! - S2: `InitMenu` / `OnClick(TF_LBI_CLK_RIGHT)` disable toggle/launch items when caller token fails `may_menu_action`.
 //! - S6: `may_register_langbar` rejects Session 0, service accounts, `>= SYSTEM_RID`, or `!client::may_connect()`;
@@ -364,10 +364,10 @@ pub fn build_menu_spec(cfg: &ClientConfig, inp: MenuInputs) -> Vec<MenuEntry> {
         });
     }
 
-    // 12. 簡拼注音設定…
+    // 12. autokey 設定…
     items.push(MenuEntry::Item {
         id: MenuCmd::OpenSettings.id(),
-        label: "簡拼注音設定…".to_owned(),
+        label: "autokey 設定…".to_owned(),
         checked: false,
         enabled: act,
     });
@@ -422,18 +422,18 @@ pub const fn icon_glyph(ascii: bool, simplified: bool) -> &'static str {
 pub const fn tooltip_text(ascii: bool, simplified: bool) -> &'static str {
     if cfg!(feature = "release-ids") {
         if ascii {
-            "簡拼注音（英文）"
+            "autokey（英文）"
         } else if simplified {
-            "簡拼注音（簡體中文）"
+            "autokey（簡體中文）"
         } else {
-            "簡拼注音（中文）"
+            "autokey（中文）"
         }
     } else if ascii {
-        "簡拼注音（開發版）（英文）"
+        "autokey（開發版）（英文）"
     } else if simplified {
-        "簡拼注音（開發版）（簡體中文）"
+        "autokey（開發版）（簡體中文）"
     } else {
-        "簡拼注音（開發版）（中文）"
+        "autokey（開發版）（中文）"
     }
 }
 
@@ -1993,7 +1993,7 @@ mod tests {
                 "---",
                 "這個 App 用聊天設定",
                 "有新版本 1.2.3，按此更新…",
-                "簡拼注音設定…",
+                "autokey 設定…",
                 "清除選字記憶…",
                 "選字記憶無法存檔",
             ]
@@ -2247,15 +2247,15 @@ mod tests {
 
         // Tooltip matrix matches dev vs release-ids contract.
         if cfg!(feature = "release-ids") {
-            assert_eq!(tooltip_text(false, false), "簡拼注音（中文）");
-            assert_eq!(tooltip_text(false, true), "簡拼注音（簡體中文）");
-            assert_eq!(tooltip_text(true, false), "簡拼注音（英文）");
-            assert_eq!(tooltip_text(true, true), "簡拼注音（英文）");
+            assert_eq!(tooltip_text(false, false), "autokey（中文）");
+            assert_eq!(tooltip_text(false, true), "autokey（簡體中文）");
+            assert_eq!(tooltip_text(true, false), "autokey（英文）");
+            assert_eq!(tooltip_text(true, true), "autokey（英文）");
         } else {
-            assert_eq!(tooltip_text(false, false), "簡拼注音（開發版）（中文）");
-            assert_eq!(tooltip_text(false, true), "簡拼注音（開發版）（簡體中文）");
-            assert_eq!(tooltip_text(true, false), "簡拼注音（開發版）（英文）");
-            assert_eq!(tooltip_text(true, true), "簡拼注音（開發版）（英文）");
+            assert_eq!(tooltip_text(false, false), "autokey（開發版）（中文）");
+            assert_eq!(tooltip_text(false, true), "autokey（開發版）（簡體中文）");
+            assert_eq!(tooltip_text(true, false), "autokey（開發版）（英文）");
+            assert_eq!(tooltip_text(true, true), "autokey（開發版）（英文）");
         }
 
         // 4-tuple pixel cache keys keep Traditional ('注'), Simplified ('簡'), English ('英'),

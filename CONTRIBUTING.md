@@ -227,7 +227,7 @@ Signed-off-by: 你的名字 <你的 email>
 
 ## 授權
 
-- 程式碼：Apache-2.0（`LICENSE`），你的貢獻也以此授權。
+- 程式碼：AGPL-3.0-only（`LICENSE`），你的貢獻也以此授權。取自 BopoMola 的部分原以 Apache-2.0 授權，聲明在 `NOTICE` 與 `LICENSES/BopoMola-Apache-2.0.txt`，不可移除。
 - 詞庫與資料：各自的授權見 `LICENSES/data.md`。新增資料來源時，要附來源與授權，而且必須可以合法再散布。
 - 授權有疑慮的資料不要提交，例如字典網站的內容、別的輸入法的詞庫。
 

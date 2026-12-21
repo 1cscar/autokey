@@ -23,7 +23,7 @@ pub mod ui;
 pub const UPGRADE_CODE: &str = "{5F0B53E1-DF42-4DF5-B359-C168A0F3749A}";
 
 /// Unified official product name across PE VERSIONINFO, MSI, ARP, and UI (S8).
-pub const PRODUCT_NAME: &str = "簡拼注音";
+pub const PRODUCT_NAME: &str = "autokey";
 
 /// Distinguishes `bopomola-setup.exe` (embeds MSI) from `shanjie-maintain.exe` (installed by MSI, no embedded MSI).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +66,7 @@ pub fn arch_gate(mode: AppMode, native: Option<u16>) -> bool {
 /// Text of the box shown when the guard blocks. Only constants and the compile-time version: no argv, environment or own path.
 pub fn arch_blocked_message(version_str: &str) -> String {
     format!(
-        "這台電腦是 ARM64 版的 Windows，請改用 ARM64 版的安裝程式：bopomola-{version_str}-arm64-setup.exe。\r\n\r\n這個安裝程式是給 x64 的電腦用的，裝上去會把已經安裝的 ARM64 版換掉。"
+        "這台電腦是 ARM64 版的 Windows，請改用 ARM64 版的安裝程式：autokey-{version_str}-arm64-setup.exe。\r\n\r\n這個安裝程式是給 x64 的電腦用的，裝上去會把已經安裝的 ARM64 版換掉。"
     )
 }
 
@@ -182,7 +182,7 @@ mod arch_tests {
 
     #[test]
     fn blocked_message_names_the_arm64_installer_and_the_exit_code_is_1633() {
-        assert!(arch_blocked_message("1.2.3").contains("bopomola-1.2.3-arm64-setup.exe"));
+        assert!(arch_blocked_message("1.2.3").contains("autokey-1.2.3-arm64-setup.exe"));
         assert_eq!(EXIT_PLATFORM_UNSUPPORTED, 1633);
     }
 }

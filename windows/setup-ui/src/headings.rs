@@ -5,18 +5,18 @@
 
 use crate::progress::OperationKind;
 
-pub const WELCOME_MAINTAIN_HEADING: &str = "管理簡拼注音";
+pub const WELCOME_MAINTAIN_HEADING: &str = "管理 autokey";
 pub const SAME_INSTALLED_HEADING: &str = "這個版本已經裝好了";
 pub const NEWER_INSTALLED_HEADING: &str = "已經裝了更新的版本";
-pub const NOT_INSTALLED_HEADING: &str = "簡拼注音";
-pub const UNINSTALL_CONFIRM_HEADING: &str = "解除安裝簡拼注音";
+pub const NOT_INSTALLED_HEADING: &str = "autokey";
+pub const UNINSTALL_CONFIRM_HEADING: &str = "解除安裝 autokey";
 
 pub fn welcome_install_heading(ver: &str) -> String {
-    format!("簡拼注音 {ver}")
+    format!("autokey {ver}")
 }
 
 pub fn welcome_upgrade_heading(ver: &str) -> String {
-    format!("更新簡拼注音 {ver}")
+    format!("更新 autokey {ver}")
 }
 
 /// Representative heading samples covering every `Page` variant and every version-string digit/dot

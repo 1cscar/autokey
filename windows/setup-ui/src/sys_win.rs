@@ -600,7 +600,7 @@ fn trusted_program_files_64() -> Option<String> {
     }
 }
 
-/// Launches `<ProgramFiles64Folder>\Jianpin\shanjie-host.exe --resident --logon` ONLY when the
+/// Launches `<ProgramFiles64Folder>\autokey\shanjie-host.exe --resident --logon` ONLY when the
 /// current process is a plain, non-elevated Medium-IL interactive user (WIN-W11 S3).
 pub fn launch_host_if_medium_user(facts: &TokenFacts) -> bool {
     if !facts.is_plain_medium_user() {
@@ -612,7 +612,7 @@ pub fn launch_host_if_medium_user(facts: &TokenFacts) -> bool {
     let Some(sys32) = system32_dir() else {
         return false;
     };
-    let host_exe = format!(r"{pf64}\Jianpin\shanjie-host.exe");
+    let host_exe = format!(r"{pf64}\autokey\shanjie-host.exe");
     let host_exe_w = wide_nul(&host_exe);
     // Verify the target exists as a regular non-reparse file before invoking CreateProcessW.
     // SAFETY: reads file attributes of a NUL-terminated path.

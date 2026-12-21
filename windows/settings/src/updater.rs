@@ -477,8 +477,8 @@ pub fn validated_open_update_version(release_ids: bool, timing: bool, current: (
 /// Formats fixed local zh-TW notification strings interpolating ONLY numeric `(major, minor, patch)` (W9-05).
 pub fn notification_text(ver: (u16, u16, u16)) -> (&'static str, String) {
     (
-        "簡拼注音有新版本",
-        format!("已推出簡拼注音 {}.{}.{}，按一下前往下載頁面。", ver.0, ver.1, ver.2),
+        "autokey 有新版本",
+        format!("已推出 autokey {}.{}.{}，按一下前往下載頁面。", ver.0, ver.1, ver.2),
     )
 }
 
@@ -911,7 +911,7 @@ mod win_impl {
                 Anonymous: NOTIFYICONDATAW_0 { uVersion: NOTIFYICON_VERSION_4 },
                 ..Default::default()
             };
-            copy_wide_trunc(&mut nid.szTip, "簡拼注音");
+            copy_wide_trunc(&mut nid.szTip, "autokey");
             copy_wide_trunc(&mut nid.szInfoTitle, title);
             copy_wide_trunc(&mut nid.szInfo, &body);
 

@@ -37,6 +37,9 @@ mod learn_lock;
 #[cfg(windows)]
 mod own_process;
 #[cfg(windows)]
+#[path = "../../settings/src/migrate.rs"]
+mod migrate;
+#[cfg(windows)]
 #[path = "../../settings/src/takeover.rs"]
 mod takeover;
 #[cfg(windows)]

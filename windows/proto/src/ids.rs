@@ -38,10 +38,10 @@ pub const DEV: Ids = Ids {
     display_attr: 0x76001912_53a9_40ea_9e2f_4679e1c7793c,
     display_attr_active: 0xd1e4372b_50a2_44bf_9e46_28b4e130e82d,
     ui_element_cand: 0xba00e57a_4ddb_4027_bda1_0f3abcdf3ad5,
-    profile_name: "簡拼注音（開發版）",
-    pipe_prefix: "jianpin-dev-",
-    settings_key: r"Software\jianpin-dev",
-    timing_dir: "jianpin-dev",
+    profile_name: "autokey（開發版）",
+    pipe_prefix: "autokey-dev-",
+    settings_key: r"Software\autokey-dev",
+    timing_dir: "autokey-dev",
 };
 
 /// The release build (installed by the MSI).
@@ -52,10 +52,10 @@ pub const RELEASE: Ids = Ids {
     display_attr: 0x3bfb75c8_9115_4574_a2be_1d5061ae5ca4,
     display_attr_active: 0xae3779a4_09d8_41b5_9600_b54ea3b4162b,
     ui_element_cand: 0x8cf879fd_e09b_44f9_8631_33a4be30b73c,
-    profile_name: "簡拼注音",
-    pipe_prefix: "jianpin-",
-    settings_key: r"Software\Jianpin",
-    timing_dir: "Jianpin",
+    profile_name: "autokey",
+    pipe_prefix: "autokey-",
+    settings_key: r"Software\autokey",
+    timing_dir: "autokey",
 };
 
 /// The identity of this build.
@@ -104,10 +104,10 @@ mod tests {
     #[test]
     fn this_build_has_the_documented_literals() {
         if cfg!(feature = "release-ids") {
-            assert!(IDS.pipe_prefix == "jianpin-" && IDS.settings_key == r"Software\Jianpin" && IDS.profile_name == "簡拼注音" && IDS.timing_dir == "Jianpin");
+            assert!(IDS.pipe_prefix == "autokey-" && IDS.settings_key == r"Software\autokey" && IDS.profile_name == "autokey" && IDS.timing_dir == "autokey");
             assert_eq!(IDS.clsid, RELEASE.clsid);
         } else {
-            assert!(IDS.pipe_prefix == "jianpin-dev-" && IDS.settings_key == r"Software\jianpin-dev" && IDS.profile_name == "簡拼注音（開發版）" && IDS.timing_dir == "jianpin-dev");
+            assert!(IDS.pipe_prefix == "autokey-dev-" && IDS.settings_key == r"Software\autokey-dev" && IDS.profile_name == "autokey（開發版）" && IDS.timing_dir == "autokey-dev");
             assert_eq!(IDS.clsid, 0x1b152439_ccea_4b4c_a461_574ecd8b0ee7, "the development CLSID never changes");
         }
     }

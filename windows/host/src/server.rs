@@ -397,6 +397,8 @@ pub fn run(launch: Launch) -> ! {
     if !start_with_settings_exe(&name, INSTANCES, me, settings_exe) {
         exit(EXIT_PIPE);
     }
+    // The settings and the learning data of the product's old name, before anything reads them (one host per user holds the pipe).
+    crate::migrate::run(learn_lock::local_app_data().as_deref());
     crate::launch_class::spawn();
     // 接管輸入法 (docs/spec/windows-tip.md §6.12): keeps the user's list as the switch says, for as long as this host runs.
     let _ = std::thread::Builder::new().name("takeover".into()).spawn(|| guard::run((), || crate::takeover::watch(|_| {})));

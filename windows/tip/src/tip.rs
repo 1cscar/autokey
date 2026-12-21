@@ -5472,9 +5472,9 @@ impl ITfDisplayAttributeProvider_Impl for TextService_Impl {
 #[cfg(windows)]
 fn configure_display_name() -> &'static str {
     if cfg!(feature = "release-ids") {
-        "簡拼注音設定"
+        "autokey 設定"
     } else {
-        "簡拼注音（開發版）設定"
+        "autokey（開發版）設定"
     }
 }
 

@@ -569,7 +569,7 @@ void MainWindow::UpdateDynamicControls() {
                 L"關閉時，按下會保留組字。開啟後，會把已選字和還沒轉換的拼音字母輸入到 App。組字區空白時，按鍵照常交給 App。");
         } else {
             m_ctrls.shiftEnterCommitOnlySubtitle.Text(
-                L"關閉時，確認組字後，App 仍可能換行。開啟後，簡拼注音會攔下這次按鍵，讓你留在同一行繼續輸入。組字區空白時，按鍵照常交給 App。");
+                L"關閉時，確認組字後，App 仍可能換行。開啟後，autokey 會攔下這次按鍵，讓你留在同一行繼續輸入。組字區空白時，按鍵照常交給 App。");
         }
     }
     if (m_ctrls.halfPunctResetBtn) {
@@ -2531,7 +2531,7 @@ mux::UIElement MainWindow::BuildPage6Status() {
         root.Children().Append(MakeSettingCard(L"接管輸入法", L"", right, &m_ctrls.takeoverNote));
     }
 
-    root.Children().Append(MakeSectionHeader(L"簡拼注音"));
+    root.Children().Append(MakeSectionHeader(L"autokey"));
     {
         muxc::Button btn;
         muxa::AutomationProperties::SetAutomationId(btn, L"803");
@@ -2578,7 +2578,7 @@ mux::UIElement MainWindow::BuildPage6Status() {
         tb.TextWrapping(mux::TextWrapping::Wrap);
         tb.FontFamily(FontText());
         tb.LineHeight(26.0);
-        tb.Text(L"1. 切到簡拼注音，每個字只打第一個注音，例如打 ㄇㄊ 就有「明天」。\n"
+        tb.Text(L"1. 切到 autokey，每個字只打第一個注音，例如打 ㄇㄊ 就有「明天」。\n"
                 L"2. 按空白鍵送出第一個候選字。\n"
                 L"3. 想要別的就按 Tab 往後移，或按 ↓ 展開更多，再按數字鍵選。\n"
                 L"4. 候選太多時補上韻母或聲調；一聲按單引號鍵 '。\n"
@@ -2639,7 +2639,7 @@ void MainWindow::RefreshStatus(bool force) {
     const bool listed = std::any_of(d.methods.begin(), d.methods.end(), [](auto const& m) { return m.ours; });
     if (!listed) {
         muxc::TextBlock tb;
-        tb.Text(L"Windows 的輸入法清單裡沒有簡拼注音。請到 Windows 設定的「語言與地區」，在中文（繁體）的鍵盤裡加入。");
+        tb.Text(L"Windows 的輸入法清單裡沒有 autokey。請到 Windows 設定的「語言與地區」，在中文（繁體）的鍵盤裡加入。");
         tb.FontFamily(FontText());
         tb.FontSize(12.0);
         tb.TextWrapping(mux::TextWrapping::Wrap);
@@ -2647,7 +2647,7 @@ void MainWindow::RefreshStatus(bool force) {
     }
 
     if (m_ctrls.statusKeys) {
-        m_ctrls.statusKeys.Text(json::Utf8ToHstring(d.switch_keys) + L"。這些是 Windows 目前的設定，簡拼注音不另外指定。");
+        m_ctrls.statusKeys.Text(json::Utf8ToHstring(d.switch_keys) + L"。這些是 Windows 目前的設定，autokey 不另外指定。");
     }
     if (m_ctrls.statusModeKeys) {
         const winrt::hstring extra = d.ime_toggle.empty() ? winrt::hstring(L"") : L"Windows 的 " + json::Utf8ToHstring(d.ime_toggle) + L" 也可以切換。";
@@ -2661,9 +2661,9 @@ void MainWindow::RefreshStatus(bool force) {
         }
         m_ctrls.takeoverResume.Visibility(t == 2 ? mux::Visibility::Visible : mux::Visibility::Collapsed);
         m_ctrls.takeoverNote.Text(
-            t == 2 ? L"已暫停：簡拼注音曾經沒辦法打字，所以先放回了微軟注音。確定能打字後按「恢復接管」。"
-            : t == 1 ? L"開啟中：輸入法清單只留簡拼注音，其他程式或 Windows 設定改了也會被換回來。關閉就還原原本的清單。"
-                     : L"開啟後，輸入法清單只留簡拼注音，中英文都用它，切換只用 Shift。簡拼注音卡住時會自動放回微軟注音。");
+            t == 2 ? L"已暫停：autokey 曾經沒辦法打字，所以先放回了微軟注音。確定能打字後按「恢復接管」。"
+            : t == 1 ? L"開啟中：輸入法清單只留 autokey，其他程式或 Windows 設定改了也會被換回來。關閉就還原原本的清單。"
+                     : L"開啟後，輸入法清單只留 autokey，中英文都用它，切換只用 Shift。autokey 卡住時會自動放回微軟注音。");
     }
     if (m_ctrls.statusHost) {
         m_ctrls.statusHost.Text(d.models_missing ? L"語言模型檔不見了，現在只用基本詞庫，選字會比較不準。請重新執行安裝程式修復。" : d.host_running ? L"執行中" : (m_startingHost ? L"正在啟動…" : L"沒有執行。開始打字時會自動啟動，也可以現在啟動。"));
@@ -2705,7 +2705,7 @@ mux::UIElement MainWindow::BuildPage5About() {
     {
         muxc::Button siteBtn;
         muxa::AutomationProperties::SetAutomationId(siteBtn, L"701");
-        siteBtn.Content(winrt::box_value(L"開啟上游網站（bopomola.dev）"));
+        siteBtn.Content(winrt::box_value(L"開啟專案網站（原始碼）"));
         siteBtn.FontFamily(FontText());
         std::weak_ptr<MainWindow> weak = weak_from_this();
         siteBtn.Click([weak](auto&&, auto&&) {
@@ -2755,7 +2755,7 @@ mux::UIElement MainWindow::BuildPage5About() {
     // Bottom card: 開放原始碼授權
     root.Children().Append(MakeSettingCard(
         L"開放原始碼授權",
-        L"本程式修改自 BopoMola（善解輸入法，commit d7d30021），與上游專案無隸屬關係；上游程式以 Apache-2.0 授權釋出。詞庫與模型的授權與出處位於安裝資料夾的 LICENSES。",
+        L"autokey 是自由軟體，以 GNU AGPL 3.0 授權，不提供任何擔保；你可以依授權條款使用、修改、散布，原始碼在專案網站。本程式修改自 BopoMola（善解輸入法，commit d7d30021，Apache-2.0），與上游專案無隸屬關係。詞庫與模型有各自的授權，和出處一起放在安裝資料夾的 LICENSES。",
         nullptr));
 
     return root;

@@ -1,0 +1,14 @@
+autokey
+Copyright 2026 the autokey contributors
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License,
+version 3 only, as published by the Free Software Foundation (LICENSE). It is distributed without any warranty.
+
+This product is a modified version of BopoMola (善解輸入法), https://github.com/Nanako0129/BopoMola , commit
+d7d300216689a6a9e8515089dd600521f5d196ba, by Nanako0129 and the BopoMola contributors, licensed under the Apache License,
+Version 2.0 (LICENSES/BopoMola-Apache-2.0.txt). Files of BopoMola were changed; the git history of
+https://github.com/1cscar/autokey after that commit shows each change. That project is not affiliated with autokey and does not
+endorse it.
+
+The dictionaries, word packs, language models and fonts are not covered by the license above. Each keeps its own license
+(mostly CC BY-SA 4.0), listed with its sources in LICENSES/data.md.

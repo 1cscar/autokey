@@ -11,10 +11,10 @@
 # read by build-app.sh and release.yml; cli/tests/golden.rs repeats the first two, so a model switch updates both
 # (docs/spec/models.md §11).
 #
-# Needs gh with a token (GH_TOKEN in Actions). The repository is $GITHUB_REPOSITORY, which Actions sets.
+# Needs gh, logged in (GH_TOKEN in Actions). The models are the release assets of BopoMola, the upstream project; MODELS_REPOSITORY names another copy.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-get() { gh release download "$1" --repo "$GITHUB_REPOSITORY" -D data/lm "${@:2}"; }
+get() { gh release download "$1" --repo "${MODELS_REPOSITORY:-Nanako0129/BopoMola}" -D data/lm "${@:2}"; }
 get sj-lm-7-9.7m -p bigram.sjlm
 get sj-wc-6-512c -p classes.sjc
 get sj-kn-2-397k -p kn.sjkn

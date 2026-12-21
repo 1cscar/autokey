@@ -27,10 +27,10 @@ fn main() {
                 version_str: &ver_str,
                 is_dll: false,
                 product_name: &product_name,
-                file_description: "簡拼注音常駐程式",
+                file_description: "autokey 常駐程式",
                 internal_name: "shanjie-host.exe",
                 original_filename: "shanjie-host.exe",
-                company_name: "簡拼注音",
+                company_name: "autokey",
             },
             include_bytes!("../assets/shanjie.ico"),
         );

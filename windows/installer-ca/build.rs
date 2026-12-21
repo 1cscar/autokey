@@ -3,7 +3,7 @@
 // AskKeep activates it around the call. Same linker arguments as the installer measurement's C++ probe (`/MANIFEST:EMBED,ID=2` and
 // `/manifestdependency`), given to link.exe through cargo.
 //
-// Also embeds pure-Rust UTF-16LE `VS_VERSION_INFO` unconditionally with `ProductName = "簡拼注音"` (WIN-W9 §1.3, W9-SP-05).
+// Also embeds pure-Rust UTF-16LE `VS_VERSION_INFO` unconditionally with `ProductName = "autokey"` (WIN-W9 §1.3, W9-SP-05).
 #[path = "../proto/src/winres.rs"]
 mod winres;
 
@@ -29,10 +29,10 @@ fn main() {
                 version_str: &ver_str,
                 is_dll: true,
                 product_name: &product_name,
-                file_description: "簡拼注音安裝程式動作",
+                file_description: "autokey 安裝程式動作",
                 internal_name: "installer-ca.dll",
                 original_filename: "installer-ca.dll",
-                company_name: "簡拼注音",
+                company_name: "autokey",
             },
         );
         println!("cargo:rustc-cdylib-link-arg={}", res.display());

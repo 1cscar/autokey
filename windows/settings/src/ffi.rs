@@ -30,15 +30,15 @@ const VER_CSTR_BUF: [u8; VER_BYTES.len() + 1] = {
 };
 
 const PRODUCT_NAME_CSTR: &CStr = if cfg!(feature = "release-ids") {
-    c"簡拼注音"
+    c"autokey"
 } else {
-    c"簡拼注音（開發版）"
+    c"autokey（開發版）"
 };
 
 const WINDOW_TITLE_CSTR: &CStr = if cfg!(feature = "release-ids") {
-    c"簡拼注音設定"
+    c"autokey 設定"
 } else {
-    c"簡拼注音（開發版）設定"
+    c"autokey（開發版）設定"
 };
 
 fn into_c_str(s: String) -> *mut c_char {
@@ -287,6 +287,7 @@ pub extern "C" fn sj_settings_preflight_and_headless() -> i32 {
             let Some(sid) = token::sid_string(&me.user) else {
                 return EXIT_SETUP;
             };
+            crate::migrate::run(crate::clear_offline::local_app_data().as_deref());
 
             match mode {
                 CliMode::CheckUpdate => {
@@ -375,8 +376,8 @@ pub extern "C" fn sj_settings_preflight_and_headless() -> i32 {
                                 unsafe {
                                     MessageBoxW(
                                         None,
-                                        w!("簡拼注音暫時沒辦法打字，已經先換回微軟注音，讓你可以繼續打字。\n\n之後到「簡拼注音設定」的「狀態」頁按「恢復接管」，就會再換回簡拼注音。"),
-                                        w!("簡拼注音"),
+                                        w!("autokey 暫時沒辦法打字，已經先換回微軟注音，讓你可以繼續打字。\n\n之後到「autokey 設定」的「狀態」頁按「恢復接管」，就會再換回 autokey。"),
+                                        w!("autokey"),
                                         MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST,
                                     );
                                 }

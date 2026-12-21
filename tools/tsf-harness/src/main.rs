@@ -403,8 +403,8 @@ fn main() -> Result<()> {
         let installed = args.iter().any(|a| a == "--installed");
         mgr.cast::<ITfThreadMgrEx>()?.ActivateEx(&mut tid, if installed { 0 } else { TF_TMAE_NOACTIVATETIP }).inspect_err(|e| eprintln!("thread manager: {e}"))?;
         let hi: HINSTANCE = GetModuleHandleW(None)?.into();
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hi, lpszClassName: w!("JianpinHarness"), hbrBackground: HBRUSH(6 as _), ..Default::default() });
-        let top = CreateWindowExW(WS_EX_TOPMOST, w!("JianpinHarness"), w!("簡拼注音 測試（會自動關閉）"), WS_OVERLAPPEDWINDOW, 120, 120, 900, 560, None, None, Some(hi), None)?;
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hi, lpszClassName: w!("autokeyHarness"), hbrBackground: HBRUSH(6 as _), ..Default::default() });
+        let top = CreateWindowExW(WS_EX_TOPMOST, w!("autokeyHarness"), w!("autokey 測試（會自動關閉）"), WS_OVERLAPPEDWINDOW, 120, 120, 900, 560, None, None, Some(hi), None)?;
         let mut edits = Vec::new();
         for (y, h, style) in [(10, 60, 0x0004 | 0x0040), (80, 60, 0x0004 | 0x0040), (150, 40, 0x0020 | 0x0080)] {
             let e = CreateWindowExW(WS_EX_CLIENTEDGE, w!("RICHEDIT50W"), w!(""), WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style), 10, y, 860, h, Some(top), None, Some(hi), None)?;

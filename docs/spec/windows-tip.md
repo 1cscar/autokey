@@ -619,7 +619,7 @@ Windows 版標點候選註記（`docs/spec/keys-and-composition.md` §8.3）：W
   - 誰可以要求啟動：互動使用者、Administrators、SYSTEM、AppContainer（含 LPAC）與 Low，只限本機。
   - 常駐程序（`launch_class.rs`）建好 pipe 後登記類別，類別不建立任何物件；按鍵仍只走 pipe 與 §5.5 的核對。
   - 不等：這一鍵照樣直通，退避與下面相同。
-- **切到簡拼注音就預先啟動**：`ActivateEx` 成功後 `client::prelaunch()` 以 `WaitNamedPipeW`（至多 1 ms）看 pipe 在不在，不在就啟動，不等第一個鍵。
+- **切到 autokey 就預先啟動**：`ActivateEx` 成功後 `client::prelaunch()` 以 `WaitNamedPipeW`（至多 1 ms）看 pipe 在不在，不在就啟動，不等第一個鍵。
 - **DLL 自己啟動**：DLL 連線得到 `ERROR_FILE_NOT_FOUND`，而且呼叫端同時符合以下全部條件時，直接 `CreateProcessW`；`ERROR_PIPE_BUSY` 不啟動、直通。
   - 呼叫端完整性剛好是 Medium、不是 AppContainer、不是提升權限、不是受限權杖、工作階段不是 0、使用者不是 SYSTEM／LocalService／NetworkService、沒有套件身分（`GetCurrentPackageFullName` 回 `APPMODEL_ERROR_NO_PACKAGE`；封裝 App 開的子程序會留在它的套件執行環境裡）。
   - 不等：送出 `CreateProcessW` 就讓這一鍵直通，不在 `OnKeyDown` 或 `ActivateEx` 裡等 pipe 出現。每個程序同時只啟動一次；啟動後 10 秒內不再啟動，期間的鍵直通。啟動 15 秒後、或它啟動的常駐程序已經結束，連線仍是 `ERROR_FILE_NOT_FOUND`，記一次「啟動後仍找不到」（事件 63 原因 5），照退避重試；永久直通只由 `Refuse { 1 }` 觸發。
@@ -637,7 +637,7 @@ Windows 版標點候選註記（`docs/spec/keys-and-composition.md` §8.3）：W
 - **安裝程式的兩種啟動**（命令列 `--resident --logon`，見下一條）：登入時由 HKLM 的 Run 值啟動，與安裝程式完成頁的「完成」鈕啟動（§6.4）。這兩種不經過上面 DLL 的條件，由 `--logon` 的檢查（見「自我檢查」）判斷要不要留下。
 - **命令列**：視窗子系統（`#![cfg_attr(not(test), windows_subsystem = "windows")]`；Run 值與安裝程式啟動它時不帶 `CREATE_NO_WINDOW`，主控台程式會在使用者桌面開出視窗；它不讀寫標準輸出入）。只認兩種：剛好 `--resident --logon`（`Launch::Logon`）；其他任何命令列，包括 `--resident`、沒有參數、順序相反或多出的參數，都當 `--resident`（`Launch::Resident`），不因多餘的參數結束、不印任何東西。
 - **生命週期**：活到登出，沒有連線也不自己結束（載入一次約 2 秒）。沒有看門狗：誰連不上，誰啟動（自己啟動或請 Windows 啟動）。
-- **已知限制**：登入時預先啟動由安裝程式的 Run 值做（§6.4）；沒有它的環境（開發版身分、用基本或無介面方式裝而還沒登出再登入），要等使用者切到簡拼注音或打第一個鍵時才啟動，啟動後約 2 秒內的鍵是英文。
+- **已知限制**：登入時預先啟動由安裝程式的 Run 值做（§6.4）；沒有它的環境（開發版身分、用基本或無介面方式裝而還沒登出再登入），要等使用者切到 autokey 或打第一個鍵時才啟動，啟動後約 2 秒內的鍵是英文。
 - **安裝程式換掉執行檔時**（`own_process.rs`）：啟動時在自己的程序權限表加上 SYSTEM 的查詢路徑與結束（COM 服務啟動的程序原本只給 SYSTEM 等待的權限，`KillHost` 因此打不開它、記 `ended 0`）。另外每接到一條連線就核對自己的映像路徑，和啟動時不同（檔案被搬到 `C:\Config.Msi`）就以結束碼 9 結束，讓出管線；下一個鍵啟動安裝路徑的新版。少了這一步，文字服務不信任搬走的程序，每個鍵都當英文直通，到登出為止。
 - **自我檢查**（`main` 一開始）：權杖不是剛好 Medium、提升權限、AppContainer、受限權杖、工作階段 0、SYSTEM 或服務帳號、或有套件身分，就結束。接著 `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`；**命令列是 `--resident --logon` 時**再問 `ITfInputProcessorProfiles::IsEnabledLanguageProfile`（這個建置的 CLSID、0x0404、這個建置的設定檔 GUID，`server::profile_enabled`；COM 只在這一問期間存在這個執行緒）：回「沒啟用」或任何失敗（含 COM 初始化）就以結束碼 8 結束，不載模型、不建 pipe；只帶 `--resident` 的啟動不做這一步。之後是 `WerAddExcludedApplication`（寫 HKCU；以檔名 `shanjie-host.exe` 登記，開發版與正式版身分共用；失敗就結束：記憶體裡有所有 App 的組字，dump 不能落地），不印 payload 的 panic hook 在這一切之前就裝好了。`--logon` 的意思是「使用者自己把善解從輸入法清單拿掉了就不留」：註冊之後這位使用者的這個值是 1，拿掉之後是 0（測試 VM 量到，§6.3）。
 
@@ -841,12 +841,12 @@ Windows 版標點候選註記（`docs/spec/keys-and-composition.md` §8.3）：W
 
 | 項目 | 開發版身分 | 正式版身分（MSI 裝的） |
 |---|---|---|
-| 安裝資料夾 | `C:\Program Files\jianpin-dev\`（手動複製） | `C:\Program Files\Jianpin\` |
+| 安裝資料夾 | `C:\Program Files\autokey-dev\`（手動複製） | `C:\Program Files\autokey\` |
 | CLSID、設定檔 GUID、顯示屬性 GUID | 一組 | 另一組 |
-| 設定檔名稱 | 簡拼注音（開發版） | 簡拼注音 |
-| pipe 名稱開頭 | `jianpin-dev-` | `jianpin-` |
-| 設定的登錄位置 | `HKCU\Software\jianpin-dev` | `HKCU\Software\Jianpin` |
-| 使用者本機資料夾（選字記憶 `learning\` 與 `host.lock`，§5.5、§6.7；帶 `timing` 建置亦放計時檔，§3.11） | `%LOCALAPPDATA%\jianpin-dev\` | `%LOCALAPPDATA%\Jianpin\` |
+| 設定檔名稱 | autokey（開發版） | autokey |
+| pipe 名稱開頭 | `autokey-dev-` | `autokey-` |
+| 設定的登錄位置 | `HKCU\Software\autokey-dev` | `HKCU\Software\autokey` |
+| 使用者本機資料夾（選字記憶 `learning\` 與 `host.lock`，§5.5、§6.7；帶 `timing` 建置亦放計時檔，§3.11） | `%LOCALAPPDATA%\autokey-dev\` | `%LOCALAPPDATA%\autokey\` |
 
 - 名稱表在 `windows/proto/src/ids.rs`（`DEV`、`RELEASE` 兩組常數，兩組永遠都編；這個建置用的是 `IDS`）。cargo feature `release-ids`（`shanjie-win-proto`、`shanjie-tip`、`shanjie-host`、`shanjie-settings`、`shanjie-setup-ui`、`shanjie-maintain`、`shanjie-setup` 各一個，開了其中一個會連動 `shanjie-win-proto` 的）選正式版身分；不開就是開發版身分。`shanjie-tip` 的 `guids.rs`、pipe 名稱（`shanjie_win_proto::pipe_name`）、常駐程序與設定程式讀寫設定的路徑（`startup::settings_subkey`）、設定程式單實例 mutex 與視窗標題（「善解輸入法設定」／「善解輸入法（開發版）設定」）、使用者本機資料夾（`timing_dir`）都從 `IDS` 取，程式裡沒有別的字面值。
 - 不屬於身分的：安裝資料夾（每個 exe 從自己的路徑找旁邊的檔，§3.3）與候選窗的視窗類別名（DLL 註冊的類別只屬於那個模組，兩個 DLL 在同一個程序裡不衝突）。
@@ -1101,7 +1101,7 @@ Rust、`cdylib`、靜態 CRT，五個匯出函式（`windows/installer-ca`）：
 
 設定程式「狀態」頁的「接管輸入法」開關（`HKCU\<設定機碼>\TakeOver`，DWORD，只有 1 算開；預設關）。程式在 `windows/settings/src/takeover.rs`，常駐程序以 `#[path]` 共用同一份。
 
-- **開**：使用者的輸入法清單（`HKCU\Control Panel\International\User Profile` 的 `Languages` 與各語言子機碼的值，等於 Windows 設定裡看到的）只留簡拼注音。其他每一個先記進 `TakeOverSaved`（REG_MULTI_SZ，照原本順序，已記的不重複），再以 `input.dll!InstallLayoutOrTip(id, ILOT_UNINSTALL)` 拿掉；簡拼注音不在清單時先加回；預設輸入法（`InputMethodOverride`）不是簡拼注音時以 `SetDefaultLayoutOrTip` 設回；有拿掉東西時以 `ActivateProfile(TF_IPPMF_FORSESSION)` 把工作階段換成簡拼注音。拿掉一個語言的最後一個鍵盤時 Windows 連那個語言一起拿掉（實測：美式鍵盤拿掉後 en-US 不在 `Languages`，加回後回到原位）。中英文都用簡拼注音，切換只剩單按 Shift。
+- **開**：使用者的輸入法清單（`HKCU\Control Panel\International\User Profile` 的 `Languages` 與各語言子機碼的值，等於 Windows 設定裡看到的）只留 autokey。其他每一個先記進 `TakeOverSaved`（REG_MULTI_SZ，照原本順序，已記的不重複），再以 `input.dll!InstallLayoutOrTip(id, ILOT_UNINSTALL)` 拿掉；autokey 不在清單時先加回；預設輸入法（`InputMethodOverride`）不是 autokey 時以 `SetDefaultLayoutOrTip` 設回；有拿掉東西時以 `ActivateProfile(TF_IPPMF_FORSESSION)` 把工作階段換成 autokey。拿掉一個語言的最後一個鍵盤時 Windows 連那個語言一起拿掉（實測：美式鍵盤拿掉後 en-US 不在 `Languages`，加回後回到原位）。中英文都用 autokey，切換只剩單按 Shift。
 - **守著**：常駐程序開一條執行緒，監看設定機碼與 `User Profile`（`RegNotifyChangeKeyValue`，含子機碼），有變動等 300 ms 後重套一次，另每 10 秒重套一次；重套是冪等的。所以別的程式或 Windows 設定加回的輸入法、改掉的預設，一兩秒內會被改回。常駐程序登入時就啟動（§6.4），所以從登入起就守著。
 - **關**：把 `TakeOverSaved` 裡的每一個以 `InstallLayoutOrTip(id, 0)` 加回，然後刪掉 `TakeOverSaved`。設定程式在背景執行緒直接套用，不必等常駐程序。
 - **卡住時（rescue）**：文字服務數「該由常駐程序處理卻沒處理」的鍵（常駐程序不在且啟動中、啟動失敗、啟動後仍不在、§5.5 的檢查不過、協定不合、答非所問、逾時與 I/O 錯誤，以及斷路器開著時 `OnTestKeyDown` 放過的鍵；不算沙箱等本來就不能連的情況、協定不合後的永久直通與 `Refuse { 3 }` 的冷卻），連上就歸零。從第一次失敗起滿 10 秒而且滿 8 個鍵，若 `TakeOver` 是 1 且沒有暫停，這個程序就啟動一次 `shanjie-settings.exe --takeover-rescue`（同 §3.5 的權杖檢查；每個程序最多一次）。它以 mutex 保證同時只有一份，在開著時：寫 `TakeOverPaused = 1`、把 `TakeOverSaved` 與微軟注音加回清單、把工作階段換成微軟注音，再跳一個訊息說明，並告訴使用者到「狀態」頁按「恢復接管」。暫停時常駐程序不動清單；「恢復接管」或把開關關掉再開都會清掉暫停。單元測試 `rescue_tests` 確認 A29（常駐程序中途死掉約 1.9 秒後回來）不會觸發。
@@ -1116,6 +1116,13 @@ Rust、`cdylib`、靜態 CRT，五個匯出函式（`windows/installer-ca`）：
 - **缺模型**：`lm\` 裡的模型缺了或壞了，注音（配置 0、1）照樣啟動，用詞庫選字，比較不準；沒有模型就沒有可以共用的表，之後改設定走完整載入（`rebuild_by_full_load`）。拼音與雙拼靠模型斷字，沒有模型就沒有候選，所以載入失敗、常駐程序結束，由 §6.12 換回微軟注音。設定程式「狀態」頁的「選字程式」會說模型檔不見了。詞庫本身缺了仍然是載入失敗。
 - **裝完的檢查**：`CheckInstalled` 在檔案與註冊之後核對 `models.tsv` 列的每個模型檔都在、不是空的，且 `PendingFileRenameOperations` 沒有登記要刪這一版的資料夾或五個程式檔。不符合就中止並 rollback，用中文說明原因。
 
+### 6.14 改名為 autokey（0.3.0）
+
+0.2.2 以前叫「簡拼注音」，內部名稱 `Jianpin`。改名時 GUID 與 UpgradeCode 不變，所以是原地升級，使用者的輸入法清單不受影響；安裝資料夾、設定鍵、資料夾、pipe 與顯示名稱都換成 `autokey`。
+
+- `windows/settings/src/migrate.rs`：常駐程序（拿到 pipe 之後、讀設定之前）與設定程式啟動時，把 `HKCU\Software\Jianpin` 與 `%LOCALAPPDATA%\Jianpin` 改名成 `autokey`。兩者都是單一的改名動作，新名稱已經存在就不動。
+- 升級前就開著的 App 載著舊 DLL，找的是舊名稱的 pipe，要重開 App 或重新開機才會恢復。
+
 ## 7. 設定程式（`windows/settings` + `windows/settings-ui`，`shanjie-settings.exe`）
 
 C++/WinRT + Windows App SDK（WinUI 3 模組化自包含）視窗子系統執行檔（`windows/settings-ui`），靜態連結 Rust 後端函式庫 `shanjie_settings.lib`（`windows/settings`，`staticlib` + `rlib`），靜態 CRT、零 delay-load，位於與 `shanjie_tip.dll`、`shanjie-host.exe` 相同的安裝資料夾，並隨附模組化 WinUI 3 執行期檔案與語系資源（`zh-TW`、`zh-Hant`、`en-US`、`Microsoft.UI.Xaml`）。MSI 於每機開始功能表建立唯一一份非通告捷徑（`%ProgramData%\Microsoft\Windows\Start Menu\Programs\善解輸入法設定.lnk`，無參數、無 HKCU、解除安裝自動移除，§6.2），亦可由標準 TSF `ITfFnConfigure::Show` 或直接啟動（Windows 11 現代「設定」`SettingsHandlers_Language.dll` 實測不呼叫第三方 `ITfFnConfigure`，見 §3.5）。
@@ -1128,7 +1135,7 @@ C++/WinRT + Windows App SDK（WinUI 3 模組化自包含）視窗子系統執行
   - 視窗標題依身分為「善解輸入法設定」或「善解輸入法（開發版）設定」，使用正式 App 圖示（`IDI_APPICON`，標題列與工作列一致）、WinUI 3 `MicaBackdrop`、`NavigationView` 左側圖示導覽配右側捲動卡片頁（每頁內容寬度上限 820 DIP、在捲動區置中；捲動區尺寸改變時把頁面寬度明確設為 `min(可視寬度, 820)`，免得 WinUI 依內容的期望寬度置中、卻以 820 繪製，把頁面右側推出視窗外，#313），自動跟隨系統淺色／深色主題與 Per-Monitor DPI；明確設定 `Language="zh-TW"` 與 `Segoe UI Variable Display/Text, Microsoft JhengHei UI` 字型回退避免粗體退回新細明體。
   - 七個分頁（UI Automation 維持 `AutomationId` `"100"`、`"nav_0"`..`"nav_6"`、`"201"`..`"807"` 供測試與自動化使用）。第一個是**狀態**（`nav_6`，`windows/settings/src/status.rs`），開著時每秒重讀一次：
     - 目前的輸入法：列出使用者語言（`HKCU\Control Panel\International\User Profile` 的 `Languages`）裡已啟用的輸入法與鍵盤，選一個就以 `ActivateProfile`（`TF_IPPMF_FORSESSION`）切換，等同 Windows 自己的清單；不改預設輸入法、也不增減清單。
-    - 切換輸入法的按鍵：唯讀顯示 Windows 目前的設定（`HKCU\Keyboard Layout\Toggle`；沒有值時是 Windows 預設的左 Alt + Shift 與 Ctrl + Shift），按鈕開 `ms-settings:keyboard-advanced`。簡拼注音不定義、也不攔截切換輸入法的按鍵。
+    - 切換輸入法的按鍵：唯讀顯示 Windows 目前的設定（`HKCU\Keyboard Layout\Toggle`；沒有值時是 Windows 預設的左 Alt + Shift 與 Ctrl + Shift），按鈕開 `ms-settings:keyboard-advanced`。autokey 不定義、也不攔截切換輸入法的按鍵。
     - 選字程式：常駐程序在不在（只看 pipe），不在時可以按「啟動」。
     - 鍵盤排列、英文候選字、單按 Shift 切換中英（附 Windows 的 Ctrl + 空白鍵等 `Hot Keys\00000070` 設定），與試打框。中英模式每個視窗各自記，這一頁不顯示別的視窗的模式。
   - 其餘六個：

@@ -1066,7 +1066,7 @@ jobs:
           $broken = @(
             @{ Name = 'hkcu-registry'; Area = 'FAIL [Registry]'; Marker = 'Root=HKCU'
                Find = '<Component Id="CRun" Directory="InstallDir" Guid="*">'
-               With = '<Component Id="CRun" Directory="InstallDir" Guid="*"><RegistryValue Root="HKCU" Key="Software\Jianpin" Name="BrokenCopy" Type="string" Value="1" />' },
+               With = '<Component Id="CRun" Directory="InstallDir" Guid="*"><RegistryValue Root="HKCU" Key="Software\autokey" Name="BrokenCopy" Type="string" Value="1" />' },
             @{ Name = 'delete-settings-not-impersonated'; Area = 'FAIL [CustomAction DeleteSettings]'; Marker = 'Impersonate is no'
                Find = 'Id="DeleteSettings" BinaryKey="InstallerCa" DllEntry="DeleteSettings" Execute="deferred" Impersonate="yes" TerminalServerAware="yes"'; With = 'Id="DeleteSettings" BinaryKey="InstallerCa" DllEntry="DeleteSettings" Execute="deferred" Impersonate="no"' },
             @{ Name = 'delete-memory-not-impersonated'; Area = 'FAIL [CustomAction DeleteMemory]'; Marker = 'Impersonate is no'
@@ -1081,17 +1081,17 @@ jobs:
             @{ Name = 'register-ignores-failure'; Area = 'FAIL [CustomAction Register]'; Marker = 'Return is ignore'
                Find = '/s &quot;[#FTipDll]&quot;" Execute="deferred" Impersonate="no" Return="check" />'; With = '/s &quot;[#FTipDll]&quot;" Execute="deferred" Impersonate="no" Return="ignore" />' },
             @{ Name = 'missing-settings'; Areas = @('FAIL [Files]', 'FAIL [Shortcut]'); Marker = 'missing shanjie-settings.exe'
-               Find = '<Component Id="CSettings" Directory="InstallDir" Guid="*"><File Id="FSettings" Source="$(var.Bin)\shanjie-settings.exe" KeyPath="yes"><Shortcut Id="StartMenuSettings" Directory="ProgramMenuFolder" Name="簡拼注音設定" WorkingDirectory="InstallDir" Advertise="no" /></File></Component>'; With = '' },
+               Find = '<Component Id="CSettings" Directory="InstallDir" Guid="*"><File Id="FSettings" Source="$(var.Bin)\shanjie-settings.exe" KeyPath="yes"><Shortcut Id="StartMenuSettings" Directory="ProgramMenuFolder" Name="autokey 設定" WorkingDirectory="InstallDir" Advertise="no" /></File></Component>'; With = '' },
             @{ Name = 'missing-shortcut'; Area = 'FAIL [Shortcut]'; Marker = 'expected 1 Shortcut'
-               Find = '<Shortcut Id="StartMenuSettings" Directory="ProgramMenuFolder" Name="簡拼注音設定" WorkingDirectory="InstallDir" Advertise="no" />'; With = '' },
+               Find = '<Shortcut Id="StartMenuSettings" Directory="ProgramMenuFolder" Name="autokey 設定" WorkingDirectory="InstallDir" Advertise="no" />'; With = '' },
             @{ Name = 'shortcut-arguments'; Area = 'FAIL [Shortcut]'; Marker = "unexpected attribute 'Arguments'"
-               Find = 'Name="簡拼注音設定" WorkingDirectory="InstallDir" Advertise="no" />'
-               With = 'Name="簡拼注音設定" WorkingDirectory="InstallDir" Advertise="no" Arguments="--bad" />' },
+               Find = 'Name="autokey 設定" WorkingDirectory="InstallDir" Advertise="no" />'
+               With = 'Name="autokey 設定" WorkingDirectory="InstallDir" Advertise="no" Arguments="--bad" />' },
             @{ Name = 'shortcut-advertised'; Area = 'FAIL [Shortcut]'; Marker = "Advertise is 'yes'"
-               Find = 'Name="簡拼注音設定" WorkingDirectory="InstallDir" Advertise="no" />'
-               With = 'Name="簡拼注音設定" WorkingDirectory="InstallDir" Advertise="yes" />' },
-            @{ Name = 'program-menu-override'; Area = 'FAIL [Directory]'; Marker = "Directory 'ProgramMenuFolder' has Name 'Jianpin'"
-               Find = '<Directory Id="ProgramMenuFolder" />'; With = '<Directory Id="ProgramMenuFolder" Name="Jianpin" />' },
+               Find = 'Name="autokey 設定" WorkingDirectory="InstallDir" Advertise="no" />'
+               With = 'Name="autokey 設定" WorkingDirectory="InstallDir" Advertise="yes" />' },
+            @{ Name = 'program-menu-override'; Area = 'FAIL [Directory]'; Marker = "Directory 'ProgramMenuFolder' has Name 'autokey'"
+               Find = '<Directory Id="ProgramMenuFolder" />'; With = '<Directory Id="ProgramMenuFolder" Name="autokey" />' },
             @{ Name = 'missing-allusers'; Areas = @('FAIL [Property]', 'FAIL [Package]'); Marker = 'ALLUSERS'
                Find = 'InstallScope="perMachine" '; With = '' },
             @{ Name = 'weak-launch-condition'; Area = 'FAIL [LaunchCondition]'; Marker = 'Installed OR (ALLUSERS="1" AND MSIINSTALLPERUSER<>1)'

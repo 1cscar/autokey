@@ -58,7 +58,7 @@ fn api() -> Option<(HostProvider, Raise)> {
 
 fn raise(hwnd: HWND, text: &[u16]) -> Option<()> {
     let (host, raise) = api()?;
-    let (text, id) = (BSTR::from_wide(text), BSTR::from("JianpinCandidate"));
+    let (text, id) = (BSTR::from_wide(text), BSTR::from("autokeyCandidate"));
     // SAFETY: `hwnd` is a window of this thread; the provider and both strings live until the call returns.
     unsafe {
         let mut p = std::ptr::null_mut();

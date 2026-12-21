@@ -562,7 +562,7 @@ mod tests {
     #[test]
     fn without_a_key_the_settings_are_the_products() {
         let hkcu = open_hkcu(KEY_READ).expect("RegOpenCurrentUser");
-        let s = read_settings_under(hkcu.0, r"Software\jianpin-no-such-key");
+        let s = read_settings_under(hkcu.0, r"Software\autokey-no-such-key");
         assert!(s == Settings::product() && s.key_scheme == 3 && s.english_candidates);
     }
 

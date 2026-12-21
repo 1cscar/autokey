@@ -142,7 +142,7 @@ int32_t sj_takeover_state(void);
 /* 0 off, 1 on, 2 resume after a pause; the work runs on a background thread. 1 when started. */
 int32_t sj_takeover_set(int32_t what);
 
-// Opens https://bopomola.dev/ in the default browser. Returns 1 on success, 0 on failure.
+// Opens https://github.com/1cscar/autokey in the default browser. Returns 1 on success, 0 on failure.
 int32_t sj_settings_open_website(intptr_t hwnd);
 
 // SHUANGPIN-SCHEME-2: imports a custom Double Pinyin scheme (Shanjie JSON, vChewing JSON, fcitx5 INI or Rime YAML, at most 64 KiB)

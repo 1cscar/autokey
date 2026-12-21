@@ -57,7 +57,7 @@ mod tests {
 
     #[test]
     fn the_file_is_read_when_it_changes_and_again_for_a_new_engine() {
-        let base = std::env::temp_dir().join(format!("jianpin-user-words-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("autokey-user-words-{}", std::process::id()));
         let file = base.join("d").join(FILE_NAME);
         std::fs::create_dir_all(base.join("d")).unwrap();
         let applied = Mutex::new(None);

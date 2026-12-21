@@ -63,7 +63,7 @@ class Harness : Form {
 
     Harness(string shots) {
         this.shots = shots;
-        Text = "簡拼注音 瀏覽器測試（會自動關閉）"; Size = new Size(900, 560); StartPosition = FormStartPosition.Manual; Location = new Point(120, 120); TopMost = true;
+        Text = "autokey 瀏覽器測試（會自動關閉）"; Size = new Size(900, 560); StartPosition = FormStartPosition.Manual; Location = new Point(120, 120); TopMost = true;
         host.Child = wpf; Controls.Add(web); Controls.Add(box); Controls.Add(rich); Controls.Add(host);
         Load += async (s, e) => { try { await Run(); } catch (Exception x) { Console.WriteLine("STOPPED " + x.Message); bad++; } Close(); };
     }
@@ -145,7 +145,7 @@ class Harness : Form {
         }
         if (first) { // the host may still be starting, and the profile change is asynchronous
             var t = Stopwatch.StartNew();
-            while (t.ElapsedMilliseconds < 20000) { await Type("a"); var s = await Until(f, x => x == "ㄇ"); await Key(0x1B); await Reset(f); if (s == "ㄇ") break; if (t.ElapsedMilliseconds > 19000) throw new Stop("簡拼注音 is not answering"); }
+            while (t.ElapsedMilliseconds < 20000) { await Type("a"); var s = await Until(f, x => x == "ㄇ"); await Key(0x1B); await Reset(f); if (s == "ㄇ") break; if (t.ElapsedMilliseconds > 19000) throw new Stop("autokey is not answering"); }
             Console.WriteLine("ready after " + t.ElapsedMilliseconds + " ms");
         }
         await Type("aw"); var sym = await Until(f, s => s == "ㄇㄊ"); var w = await Candidates(true);
@@ -212,7 +212,7 @@ class Harness : Form {
     static Task Switch(bool chinese) { return Task.Run(() => { if (chinese && Ime(5, 0) == 0) Ime(6, 1); long m = Ime(1, 0); Ime(2, chinese ? m | 1 : m & ~1L); }); }
 
     /// Chinese and English, switched by Shift, from outside, by Caps Lock (which a key remapping program may make a language key) and across a change of
-    /// input method (`--modes`). `use(true)`: 簡拼注音; `use(false)`: Microsoft Bopomofo.
+    /// input method (`--modes`). `use(true)`: autokey; `use(false)`: Microsoft Bopomofo.
     async Task Modes(Field f, Action<bool> use) {
         Func<string, Task<string>> typed = async k => { await f.Clear(); await Type(k); await Task.Delay(250); var s = await f.Text(); await Key(0x1B); await Key(0x1B); await f.Clear(); return s; };
         Func<string, bool> zhuyin = s => f.Hidden ? s == "" : s == "ㄇㄊ";
@@ -254,7 +254,7 @@ class Harness : Form {
     }
 
     async Task Run() {
-        var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Path.GetTempPath(), "jianpin-webview-test"));
+        var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Path.GetTempPath(), "autokey-webview-test"));
         await web.EnsureCoreWebView2Async(env);
         var done = new TaskCompletionSource<bool>(); web.NavigationCompleted += (s, e) => done.TrySetResult(true);
         // `frame`: an editor that redraws its own contents on each input, as web editors do. `search`: Enter sends, as a chat box does.

@@ -15,14 +15,14 @@
 <?error Variant must be A or T ?>
 <?endif ?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="*" Name="簡拼注音" Language="1028" Codepage="950" Version="$(var.Version)" Manufacturer="簡拼注音" UpgradeCode="5F0B53E1-DF42-4DF5-B359-C168A0F3749A">
+  <Product Id="*" Name="autokey" Language="1028" Codepage="950" Version="$(var.Version)" Manufacturer="autokey" UpgradeCode="5F0B53E1-DF42-4DF5-B359-C168A0F3749A">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Languages="1028" SummaryCodepage="950" />
-    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="這台電腦已經裝了較新版本的簡拼注音。" />
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="這台電腦已經裝了較新版本的 autokey。" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <!-- Block any command-line override that clears or downgrades ALLUSERS (e.g. ALLUSERS="" or ALLUSERS=2) or sets MSIINSTALLPERUSER=1,
          which would redirect ProgramMenuFolder to per-user %APPDATA% or produce a mixed install. An installed product can always be repaired or removed. -->
-    <Condition Message="簡拼注音只能裝給這台電腦的所有使用者，不能只裝給目前的使用者。">Installed OR (ALLUSERS="1" AND MSIINSTALLPERUSER&lt;&gt;1)</Condition>
+    <Condition Message="autokey 只能裝給這台電腦的所有使用者，不能只裝給目前的使用者。">Installed OR (ALLUSERS="1" AND MSIINSTALLPERUSER&lt;&gt;1)</Condition>
 
     <!-- The two uninstall options: no default value, so "not defined" means the command line did not give it (SetKEEPSETTINGS and SetKEEPMEMORY
          turn anything but 0 into 1 after AskKeep). Both are asked in AskKeep (basic/reduced UI) and KeepDlg (full UI). -->
@@ -38,13 +38,13 @@
     <!-- Hide the MSI's own Add/Remove Programs entry; CArp below registers shanjie-maintain.exe transactionally (WIN-W11 S4). -->
     <Property Id="ARPSYSTEMCOMPONENT" Value="1" />
     <!-- The exit page's sentence. check-msi.ps1 checks that WiX's OptionalText control of ExitDialog shows it only when NOT Installed. -->
-    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="簡拼注音已經裝好。首次安裝可直接切輸入法使用；若為升級，請重開已開啟的程式或登出再登入。" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="autokey 已經裝好。首次安裝可直接切輸入法使用；若為升級，請重開已開啟的程式或登出再登入。" />
 
     <!-- Every non-standard directory id below has lower-case letters: a private property, so the command line cannot move the install folder.
          ProgramMenuFolder is Windows Installer's standard Start Menu Programs folder (under %ProgramData% because ALLUSERS="1" is enforced). -->
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
-        <Directory Id="InstallDir" Name="Jianpin">
+        <Directory Id="InstallDir" Name="autokey">
           <!-- One data folder per version (docs/spec/windows-tip.md §6.13). -->
           <Directory Id="DataDir" Name="data-$(var.Version)">
             <Directory Id="LexiconDir" Name="lexicon" />
@@ -60,11 +60,11 @@
 
     <!-- The one list of installed files. Each file is its own component, key path in the install folder; the Run value's key path is in HKLM.
          CSettings also owns the single per-machine non-advertised Start Menu shortcut (no HKCU, removed on uninstall). -->
-    <Feature Id="Main" Title="簡拼注音" Level="1" Absent="disallow" AllowAdvertise="no">
+    <Feature Id="Main" Title="autokey" Level="1" Absent="disallow" AllowAdvertise="no">
       <Component Id="CTipDll" Directory="InstallDir" Guid="*"><File Id="FTipDll" Source="$(var.Bin)\shanjie_tip.dll" KeyPath="yes" /></Component>
       <Component Id="CTipDll32" Directory="InstallDir" Guid="*" Win64="yes"><File Id="FTipDll32" Source="$(var.Bin)\shanjie_tip32.dll" KeyPath="yes" /></Component>
       <Component Id="CHost" Directory="InstallDir" Guid="*"><File Id="FHost" Source="$(var.Bin)\shanjie-host.exe" KeyPath="yes" /></Component>
-      <Component Id="CSettings" Directory="InstallDir" Guid="*"><File Id="FSettings" Source="$(var.Bin)\shanjie-settings.exe" KeyPath="yes"><Shortcut Id="StartMenuSettings" Directory="ProgramMenuFolder" Name="簡拼注音設定" WorkingDirectory="InstallDir" Advertise="no" /></File></Component>
+      <Component Id="CSettings" Directory="InstallDir" Guid="*"><File Id="FSettings" Source="$(var.Bin)\shanjie-settings.exe" KeyPath="yes"><Shortcut Id="StartMenuSettings" Directory="ProgramMenuFolder" Name="autokey 設定" WorkingDirectory="InstallDir" Advertise="no" /></File></Component>
       <Component Id="CMaintain" Directory="InstallDir" Guid="*"><File Id="FMaintain" Source="$(var.Bin)\shanjie-maintain.exe" KeyPath="yes" /></Component>
       <Component Id="CLicense" Directory="InstallDir" Guid="*"><File Id="FLicense" Source="$(var.Repo)\LICENSE" KeyPath="yes" /></Component>
       <Component Id="CModelsTsv" Directory="DataDir" Guid="*"><File Id="FModelsTsv" Source="$(var.Repo)\data\models.tsv" KeyPath="yes" /></Component>
@@ -131,6 +131,8 @@
       <Component Id="COpenccChars" Directory="OpenccDir" Guid="*" Win64="yes"><File Id="FOpenccChars" Source="$(var.Repo)\data\opencc\TSCharacters.txt" KeyPath="yes" /></Component>
       <Component Id="COpenccPhrases" Directory="OpenccDir" Guid="*" Win64="yes"><File Id="FOpenccPhrases" Source="$(var.Repo)\data\opencc\TSPhrases.txt" KeyPath="yes" /></Component>
 
+      <Component Id="CNotice" Directory="InstallDir" Guid="*"><File Id="FNotice" Source="$(var.Repo)\NOTICE" KeyPath="yes" /></Component>
+      <Component Id="CLicUpstream" Directory="LicensesDir" Guid="*"><File Id="FLicUpstream" Source="$(var.Repo)\LICENSES\BopoMola-Apache-2.0.txt" KeyPath="yes" /></Component>
       <Component Id="CLicMcbpmf" Directory="LicensesDir" Guid="*"><File Id="FLicMcbpmf" Source="$(var.Repo)\LICENSES\McBopomofo-MIT.txt" KeyPath="yes" /></Component>
       <Component Id="CLicData" Directory="LicensesDir" Guid="*"><File Id="FLicData" Source="$(var.Repo)\LICENSES\data.md" KeyPath="yes" /></Component>
       <Component Id="CLicNsi" Directory="LicensesDir" Guid="*"><File Id="FLicNsi" Source="$(var.Repo)\LICENSES\name-suggestion-index-BSD-3-Clause.txt" KeyPath="yes" /></Component>
@@ -151,15 +153,15 @@
 
       <!-- Logon start of the resident host (Explorer starts it as the user, Medium); given the logon argument it ends at once unless 善解 is enabled for that user. -->
       <Component Id="CRun" Directory="InstallDir" Guid="*">
-        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="Jianpin" Type="string" Value="&quot;[InstallDir]shanjie-host.exe&quot; --resident --logon" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="autokey" Type="string" Value="&quot;[InstallDir]shanjie-host.exe&quot; --resident --logon" KeyPath="yes" />
       </Component>
 
       <!-- 64-bit Add/Remove Programs registration owned transactionally by MSI (WIN-W11 S4, ARP Way 1). -->
       <Component Id="CArp" Directory="InstallDir" Guid="*" Win64="yes">
-        <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Jianpin">
-          <RegistryValue Name="DisplayName" Type="string" Value="簡拼注音" KeyPath="yes" />
+        <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\autokey">
+          <RegistryValue Name="DisplayName" Type="string" Value="autokey" KeyPath="yes" />
           <RegistryValue Name="DisplayVersion" Type="string" Value="$(var.Version)" />
-          <RegistryValue Name="Publisher" Type="string" Value="簡拼注音" />
+          <RegistryValue Name="Publisher" Type="string" Value="autokey" />
           <RegistryValue Name="UninstallString" Type="string" Value="&quot;[InstallDir]shanjie-maintain.exe&quot; --uninstall" />
           <RegistryValue Name="ModifyPath" Type="string" Value="&quot;[InstallDir]shanjie-maintain.exe&quot; --modify" />
           <RegistryValue Name="QuietUninstallString" Type="string" Value="&quot;[InstallDir]shanjie-maintain.exe&quot; --uninstall --quiet" />
@@ -201,11 +203,11 @@
     <SetProperty Id="KillHost" Value="[#FHost]" Before="KillHost" Sequence="execute">REMOVE="ALL" OR REINSTALL&lt;&gt;""</SetProperty>
     <CustomAction Id="KillHost" BinaryKey="InstallerCa" DllEntry="KillHost" Execute="deferred" Impersonate="no" Return="ignore" />
 
-    <!-- As the user who uninstalls: HKCU\Software\Jianpin, only when KEEPSETTINGS is 0. -->
+    <!-- As the user who uninstalls: HKCU\Software\autokey, only when KEEPSETTINGS is 0. -->
     <!-- 接管輸入法 (docs/spec/windows-tip.md §6.12): a full uninstall puts back the input methods it took off the user's list. -->
     <CustomAction Id="RestoreTakeOver" BinaryKey="InstallerCa" DllEntry="RestoreTakeOver" Execute="deferred" Impersonate="yes" TerminalServerAware="yes" Return="ignore" />
     <CustomAction Id="DeleteSettings" BinaryKey="InstallerCa" DllEntry="DeleteSettings" Execute="deferred" Impersonate="yes" TerminalServerAware="yes" Return="ignore" />
-    <!-- As the user who uninstalls: %LOCALAPPDATA%\Jianpin\learning and host.lock, only when KEEPMEMORY is 0. -->
+    <!-- As the user who uninstalls: %LOCALAPPDATA%\autokey\learning and host.lock, only when KEEPMEMORY is 0. -->
     <CustomAction Id="DeleteMemory" BinaryKey="InstallerCa" DllEntry="DeleteMemory" Execute="deferred" Impersonate="yes" TerminalServerAware="yes" Return="ignore" />
 
     <!-- Started by the exit dialog's Finish button only (as the user who ran the UI); not in any sequence. -->
@@ -290,7 +292,7 @@
           <Publish Event="EndDialog" Value="Exit">1</Publish>
         </Control>
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
-        <Control Id="Text" Type="Text" X="20" Y="53" Width="330" Height="36" NoPrefix="yes" Text="下列程式正在使用簡拼注音元件。直接按「忽略」即可繼續（覆蓋升級時會出現兩次，請兩次都按「忽略」；完成後重開這些程式即套用新版），或先關閉這些程式再按「重試」。" />
+        <Control Id="Text" Type="Text" X="20" Y="53" Width="330" Height="36" NoPrefix="yes" Text="下列程式正在使用 autokey 元件。直接按「忽略」即可繼續（覆蓋升級時會出現兩次，請兩次都按「忽略」；完成後重開這些程式即套用新版），或先關閉這些程式再按「重試」。" />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Description" Type="Text" X="20" Y="23" Width="280" Height="20" Transparent="yes" NoPrefix="yes" Text="有些需要更新或移除的檔案目前正在使用中。" />
@@ -309,7 +311,7 @@
           <Publish Property="WixUI_InstallMode" Value="Remove">1</Publish>
           <Publish Event="NewDialog" Value="KeepDlg">1</Publish>
         </Control>
-        <Control Id="RemoveText" Type="Text" X="60" Y="138" Width="280" Height="20" NoPrefix="yes" Text="從這台電腦移除簡拼注音。" />
+        <Control Id="RemoveText" Type="Text" X="60" Y="138" Width="280" Height="20" NoPrefix="yes" Text="從這台電腦移除 autokey。" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
           <Publish Event="NewDialog" Value="MaintenanceWelcomeDlg">1</Publish>
         </Control>
@@ -321,7 +323,7 @@
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}修復或移除" />
-        <Control Id="Description" Type="Text" X="25" Y="23" Width="340" Height="20" Transparent="yes" NoPrefix="yes" Text="選擇要對簡拼注音做的事。" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="340" Height="20" Transparent="yes" NoPrefix="yes" Text="選擇要對 autokey 做的事。" />
       </Dialog>
 
       <!-- After Remove: two check boxes. Next writes an explicit 0 or 1 into KEEPSETTINGS and KEEPMEMORY. -->

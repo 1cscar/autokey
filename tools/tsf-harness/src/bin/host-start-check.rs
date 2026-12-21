@@ -24,7 +24,7 @@ fn call(class: &GUID) -> i32 {
 }
 
 fn sandbox(extra: &str) -> Result<i32> {
-    let name = w!("jianpin.host-start-check");
+    let name = w!("autokey.host-start-check");
     unsafe {
         let sid = CreateAppContainerProfile(name, name, name, None)?;
         let caps = SECURITY_CAPABILITIES { AppContainerSid: sid, ..Default::default() };

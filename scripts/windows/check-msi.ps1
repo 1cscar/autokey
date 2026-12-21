@@ -146,7 +146,7 @@ $expectedDirs = [Collections.Specialized.OrderedDictionary]::new([StringComparer
 $expectedDirs.Add('TARGETDIR',            @{ Parent = $null;                  Name = 'SourceDir'; ExactName = $true })
 $expectedDirs.Add('ProgramFiles64Folder', @{ Parent = 'TARGETDIR';            Name = '.';         ExactName = $false })
 $expectedDirs.Add('ProgramMenuFolder',    @{ Parent = 'TARGETDIR';            Name = '.';         ExactName = $false })
-$expectedDirs.Add('InstallDir',           @{ Parent = 'ProgramFiles64Folder'; Name = 'Jianpin';   ExactName = $true })
+$expectedDirs.Add('InstallDir',           @{ Parent = 'ProgramFiles64Folder'; Name = 'autokey';   ExactName = $true })
 $expectedDirs.Add('DataDir',              @{ Parent = 'InstallDir';           Name = "data-$(Attr @(Nodes '//w:Product')[0] 'Version')"; ExactName = $true })
 $expectedDirs.Add('LexiconDir',           @{ Parent = 'DataDir';              Name = 'lexicon';   ExactName = $true })
 $expectedDirs.Add('PacksDir',             @{ Parent = 'DataDir';              Name = 'packs';     ExactName = $true })
@@ -248,7 +248,7 @@ if ($seenDirs.ContainsKey('InstallDir')) {
     if ($installId -cnotmatch '[a-z]') { Fail 'Directory' "the install folder's id $installId has no lower-case letter (a public property can be set from the command line)" }
 }
 $expectedFiles = @(
-    'shanjie_tip.dll', 'shanjie-host.exe', 'shanjie-settings.exe', 'shanjie-maintain.exe', 'LICENSE', 'data\models.tsv',
+    'shanjie_tip.dll', 'shanjie-host.exe', 'shanjie-settings.exe', 'shanjie-maintain.exe', 'LICENSE', 'NOTICE', 'data\models.tsv',
     'data\lexicon\mcbpmf-data.txt', 'data\lexicon\overlay-add.tsv', 'data\lexicon\sandhi-add.tsv', 'data\lexicon\names-add.tsv', 'data\lexicon\lexicon-core.sjlx', 'data\lexicon\predidx-core.sjpi', 'data\lexicon\demote.tsv',
     'data\lexicon\variant-order.tsv', 'data\lexicon\std-exempt.tsv', 'data\lexicon\rerank-protect.tsv', 'data\lexicon\word-boost.tsv', 'data\lexicon\digits.tsv', 'data\lexicon\english.tsv', 'data\lexicon\mixed-words.tsv',
     'data\packs\acg-add.tsv', 'data\packs\acg-sources.tsv', 'data\packs\acg.json',
@@ -262,7 +262,7 @@ $expectedFiles = @(
     'data\packs\acgmeme-add.tsv', 'data\packs\acgmeme.json',
     'data\lm\bigram.sjlm', 'data\lm\bigram.sjli', 'data\lm\classes.sjc', 'data\lm\kn.sjkn', 'data\lm\trigram.sjt3', 'data\lm\trigram-chat.sjt3', 'data\lm\tinylm.sjtl', 'data\lm\colloquial.sjlm',
     'data\opencc\TSCharacters.txt', 'data\opencc\TSPhrases.txt',
-    'LICENSES\McBopomofo-MIT.txt', 'LICENSES\data.md', 'LICENSES\name-suggestion-index-BSD-3-Clause.txt', 'LICENSES\colloquial-attribution.tsv',
+    'LICENSES\BopoMola-Apache-2.0.txt', 'LICENSES\McBopomofo-MIT.txt', 'LICENSES\data.md', 'LICENSES\name-suggestion-index-BSD-3-Clause.txt', 'LICENSES\colloquial-attribution.tsv',
     'LICENSES\ESDB-Copyright.txt', 'LICENSES\Linguist-MIT.txt', 'LICENSES\Homebrew-BSD-2-Clause.txt', 'LICENSES\GoogleBooksNgram-CC-BY-3.0.txt', 'LICENSES\SymSpell-MIT.txt',
     'LICENSES\MOE-dict-revised-terms.txt', 'LICENSES\MOE-dict-concised-terms.txt',
     'LICENSES\CC-BY-SA-4.0-attribution.txt', 'LICENSES\OpenCC-Apache-2.0.txt', 'LICENSES\NotoSerifTC-OFL-1.1.txt'
@@ -609,7 +609,7 @@ $productNode = @(Nodes '/w:Wix/w:Product')
 $msiProductName = if ($productNode.Count -eq 1) { Attr $productNode[0] 'Name' } else { '' }
 $msiVersion = if ($productNode.Count -eq 1) { Attr $productNode[0] 'Version' } else { '' }
 Write-Host "MSI Product: Name='$msiProductName' Version='$msiVersion'"
-if ($msiProductName -cne '簡拼注音') { Fail 'Product' "MSI Product/@Name is '$msiProductName', expected '簡拼注音'" }
+if ($msiProductName -cne 'autokey') { Fail 'Product' "MSI Product/@Name is '$msiProductName', expected 'autokey'" }
 
 $forbiddenNetDlls = @(
     'winhttp.dll', 'wininet.dll', 'ws2_32.dll', 'wsock32.dll', 'dnsapi.dll', 'urlmon.dll',
@@ -1803,7 +1803,7 @@ foreach ($c in Nodes '//w:Control') {
     }
 }
 # The exit page's sentence: shown by WiX's OptionalText control only when NOT Installed (the whole condition, as shanjie.wxs gets it from WiX).
-$finishText = '簡拼注音已經裝好。首次安裝可直接切輸入法使用；若為升級，請重開已開啟的程式或登出再登入。'
+$finishText = 'autokey 已經裝好。首次安裝可直接切輸入法使用；若為升級，請重開已開啟的程式或登出再登入。'
 $optional = @(Nodes "//w:Dialog[@Id='ExitDialog']/w:Control[@Id='OptionalText']")
 if ($optional.Count -ne 1) { Fail 'Dialogs' 'ExitDialog has no OptionalText control' }
 elseif (-not (@(Nodes "w:Condition[@Action='show']" $optional[0]) | Where-Object { $_.InnerText.Trim() -ceq 'WIXUI_EXITDIALOGOPTIONALTEXT AND NOT Installed' })) { Fail 'Dialogs' 'ExitDialog/OptionalText is not shown only when NOT Installed' }
@@ -1882,7 +1882,7 @@ if ($shortcuts.Count -ne 1) {
     }
     if ((Attr $sc 'Id') -cne 'StartMenuSettings') { Fail 'Shortcut' "Id is '$(Attr $sc 'Id')', expected 'StartMenuSettings'" }
     if ((Attr $sc 'Directory') -cne 'ProgramMenuFolder') { Fail 'Shortcut' "Directory is '$(Attr $sc 'Directory')', expected 'ProgramMenuFolder'" }
-    if ((Attr $sc 'Name') -cne '簡拼注音設定') { Fail 'Shortcut' "Name is '$(Attr $sc 'Name')', expected '簡拼注音設定'" }
+    if ((Attr $sc 'Name') -cne 'autokey 設定') { Fail 'Shortcut' "Name is '$(Attr $sc 'Name')', expected 'autokey 設定'" }
     $sn = Attr $sc 'ShortName'
     if ($null -ne $sn -and $sn -cnotmatch '^[A-Za-z0-9_~-]{1,8}(\.[A-Za-z0-9_~-]{1,3})?$') {
         Fail 'Shortcut' "ShortName '$sn' does not match 8.3 pattern"
@@ -1903,12 +1903,12 @@ foreach ($t in 'Class', 'Extension', 'RemoveFile', 'RemoveFolder', 'CreateFolder
 }
 
 # ---- registry: the Run value + the 8 64-bit ARP rows (WIN-W11 S4) ----
-$arpKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Jianpin'
+$arpKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\autokey'
 $expectedReg = [ordered]@{
-    "HKLM|Software\Microsoft\Windows\CurrentVersion\Run|Jianpin" = @{ Type = 'string'; Value = "`"[$installId]shanjie-host.exe`" --resident --logon" }
-    "HKLM|$arpKey|DisplayName"                                   = @{ Type = 'string'; Value = '簡拼注音' }
+    "HKLM|Software\Microsoft\Windows\CurrentVersion\Run|autokey" = @{ Type = 'string'; Value = "`"[$installId]shanjie-host.exe`" --resident --logon" }
+    "HKLM|$arpKey|DisplayName"                                   = @{ Type = 'string'; Value = 'autokey' }
     "HKLM|$arpKey|DisplayVersion"                                = @{ Type = 'string'; Value = $msiVersion }
-    "HKLM|$arpKey|Publisher"                                     = @{ Type = 'string'; Value = '簡拼注音' }
+    "HKLM|$arpKey|Publisher"                                     = @{ Type = 'string'; Value = 'autokey' }
     "HKLM|$arpKey|UninstallString"                               = @{ Type = 'string'; Value = "`"[$installId]shanjie-maintain.exe`" --uninstall" }
     "HKLM|$arpKey|ModifyPath"                                    = @{ Type = 'string'; Value = "`"[$installId]shanjie-maintain.exe`" --modify" }
     "HKLM|$arpKey|QuietUninstallString"                          = @{ Type = 'string'; Value = "`"[$installId]shanjie-maintain.exe`" --uninstall --quiet" }
