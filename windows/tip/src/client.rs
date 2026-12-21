@@ -389,8 +389,60 @@ pub fn attempted() -> bool {
     ATTEMPTED.load(Ordering::Acquire)
 }
 
+/// docs/spec/windows-tip.md §6.12: the host has been of no use for this long, over this many keys, before the takeover is paused and
+/// Microsoft Bopomofo put back (`shanjie-settings.exe --takeover-rescue`).
+pub const RESCUE_AFTER_MS: u64 = 10_000;
+pub const RESCUE_AFTER_KEYS: u32 = 8;
+
+/// `since` is the first failure plus one (0: none since the last good connection), `now` the time plus one.
+pub fn rescue_due(since: u64, now: u64, keys: u32) -> bool {
+    since != 0 && keys >= RESCUE_AFTER_KEYS && now.saturating_sub(since) >= RESCUE_AFTER_MS
+}
+
+#[cfg(windows)]
+static DOWN_SINCE: AtomicU64 = AtomicU64::new(0);
+#[cfg(windows)]
+static DOWN_KEYS: AtomicU32 = AtomicU32::new(0);
+#[cfg(windows)]
+static RESCUED: AtomicBool = AtomicBool::new(false);
+
+/// A key that the host should have taken and did not (it is missing, not ours, refuses this build or does not answer).
+#[cfg(windows)]
+fn note_down() {
+    let now = now_ms() + 1;
+    let _ = DOWN_SINCE.compare_exchange(0, now, Ordering::AcqRel, Ordering::Acquire);
+    let keys = DOWN_KEYS.fetch_add(1, Ordering::AcqRel) + 1;
+    if rescue_due(DOWN_SINCE.load(Ordering::Acquire), now, keys) && !RESCUED.load(Ordering::Acquire) && takeover_on() && !RESCUED.swap(true, Ordering::AcqRel) {
+        let _ = crate::tip::launch_settings_with(Some("--takeover-rescue"));
+    }
+}
+
+/// The host answered: the count starts again.
+#[cfg(windows)]
+fn note_up() {
+    DOWN_SINCE.store(0, Ordering::Release);
+    DOWN_KEYS.store(0, Ordering::Release);
+}
+
+/// `HKCU\<settings key>\TakeOver` is 1 and `TakeOverPaused` is not (read only; the DLL writes nothing).
+#[cfg(windows)]
+fn takeover_on() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let key: Vec<u16> = proto::ids::IDS.settings_key.encode_utf16().chain([0]).collect();
+    let read = |name: &str| -> Option<u32> {
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let mut v = 0u32;
+        let mut n = 4u32;
+        // SAFETY: NUL-terminated names and a 4-byte buffer.
+        let rc = unsafe { RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), RRF_RT_REG_DWORD, None, Some((&mut v as *mut u32).cast()), Some(&mut n)) };
+        (rc == ERROR_SUCCESS).then_some(v)
+    };
+    read("TakeOver") == Some(1) && read("TakeOverPaused") != Some(1)
+}
+
 #[cfg(windows)]
 fn failed(code: u32) {
+    note_down();
     timing::diag_value(timing::EV_IO_FAILED, u64::from(code));
     if code == ERR_TIMEOUT {
         if TIMEOUTS.fetch_add(1, Ordering::AcqRel) + 1 >= 2 {
@@ -404,6 +456,9 @@ fn failed(code: u32) {
 
 #[cfg(windows)]
 fn passed(reason: u64) {
+    if matches!(reason, pass::BACKOFF | pass::LAUNCH_FAILED | pass::STILL_MISSING | pass::SERVER_CHECK | pass::REFUSE_PROTO | pass::UNEXPECTED) {
+        note_down();
+    }
     timing::diag_value(timing::EV_PASS, reason);
 }
 
@@ -1612,6 +1667,7 @@ fn handshake(link: &mut Link, pid: u32, tid: u32) -> bool {
     let hello = ClientMsg::Hello { build_hash: proto::BUILD_HASH, pid, tid, app_id: appinfo::hello_app_id() };
     match link.send(&hello, deadline).and_then(|seq| link.answer(seq, deadline)) {
         Ok(ServerMsg::Welcome { build_hash, config }) => {
+            note_up();
             let (cfg, mismatch) = apply_welcome(build_hash, config);
             link.core.version_mismatch = mismatch;
             link.core.config = cfg;
@@ -1931,6 +1987,21 @@ fn spawn(me: &Me) -> Option<isize> {
         }
         let _ = CloseHandle(pi.hThread);
         Some(pi.hProcess.0 as isize)
+    }
+}
+
+#[cfg(test)]
+mod rescue_tests {
+    use super::{rescue_due, RESCUE_AFTER_KEYS, RESCUE_AFTER_MS};
+
+    /// §6.12: only a host that has been of no use for 10 s over 8 keys pauses the takeover; a short outage (the host restarting) does not.
+    #[test]
+    fn the_takeover_is_paused_only_after_a_long_outage() {
+        assert!(!rescue_due(0, 1_000_000, 100), "no failure since the last good connection");
+        assert!(!rescue_due(1, RESCUE_AFTER_MS, 100), "one millisecond short");
+        assert!(!rescue_due(1, RESCUE_AFTER_MS + 1, RESCUE_AFTER_KEYS - 1), "one key short");
+        assert!(rescue_due(1, RESCUE_AFTER_MS + 1, RESCUE_AFTER_KEYS));
+        assert!(!rescue_due(5_000, 6_900, 50), "the host coming back after 1.9 s, as in check A29");
     }
 }
 

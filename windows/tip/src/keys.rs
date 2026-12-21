@@ -406,10 +406,11 @@ pub fn passthrough_ascii(vk: u32, m: Mods) -> Option<char> {
     None
 }
 
-/// The key schemes in which Caps Lock does not stop Zhuyin, as in Microsoft Bopomofo: 1, and 3 (docs/spec/mobile-scheme.md §4), whose English has its own
-/// mode. A program that makes Caps Lock a language key can leave its light on without anyone having asked for capitals.
+/// The key schemes in which Caps Lock does not stop Zhuyin or Pinyin: every one (0.2.0, docs/spec/windows-tip.md §3.14). Chinese and
+/// English are switched with Shift; a program that makes Caps Lock a language key (as Mac-style key programs do) can leave its light on
+/// without anyone having asked for capitals. `None` (no configuration from the host yet) keeps rule 1.
 pub const fn caps_types_zhuyin(scheme: Option<u8>) -> bool {
-    matches!(scheme, Some(1 | 3))
+    scheme.is_some()
 }
 
 /// Caps Lock on, key scheme 1 (the Windows default) or 3, Chinese mode (`!effective_ascii`), without Ctrl: clears `caps` so
@@ -1210,10 +1211,10 @@ mod tests {
         ] {
             assert!(route_caps(vk, m, Some(1), false, true) == cleared(m), "vk {vk:#x}");
         }
-        // Scheme 0, scheme 2, no config yet, English mode, Ctrl: untouched (rule 1 keeps refusing `MOD_CAPS`).
+        // Schemes 0 and 2 as scheme 1 (0.2.0).
+        assert!(route_caps(0xBC, caps_shift, Some(0), false, true) == cleared(caps_shift) && route_caps(0x41, caps, Some(2), false, true) == cleared(caps));
+        // No config yet, English mode, Ctrl: untouched (rule 1 keeps refusing `MOD_CAPS`).
         for (scheme, ascii, m) in [
-            (Some(0), false, caps_shift),
-            (Some(2), false, caps_shift),
             (None, false, caps_shift),
             (Some(1), true, caps_shift),
             (Some(1), false, Mods { ctrl: true, ..caps_shift }),
@@ -1249,14 +1250,13 @@ mod tests {
     }
 
     #[test]
-    fn scheme_0_caps_keys_stay_refused() {
-        // WIN-CAPS-SHIFT-1 §3: scheme 0 keeps rule 1 (passthrough).
+    fn scheme_0_types_zhuyin_with_caps_on() {
+        // 0.2.0: Caps Lock no longer stops Chinese in scheme 0 either; Shift+ a letter while idle still passes through (lower case).
         let c0 = ClientConfig { key_scheme: 0, ..ClientConfig::default() };
         let caps = Mods { caps: true, ..plain() };
-        for (vk, m) in [(0x41, Mods { shift: true, ..caps }), (0xBC, Mods { shift: true, ..caps }), (0x20, caps)] {
-            let routed = route_caps(vk, m, Some(0), false, true);
-            assert!(!may_eat(&c0, false, false, key(vk, routed)), "vk {vk:#x}");
-        }
+        assert!(may_eat(&c0, false, false, key(0x41, route_caps(0x41, caps, Some(0), false, true))), "a Zhuyin key composes");
+        let caps_shift_letter = route_caps(0x41, Mods { shift: true, ..caps }, Some(0), false, true);
+        assert!(caps_shift_letter.caps && !may_eat(&c0, false, false, key(0x41, caps_shift_letter)));
     }
 
     #[test]

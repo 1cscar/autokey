@@ -1,4 +1,4 @@
-//! The text service object (docs/spec/windows-tip.md §3.5): activation, the key sink, the focus sinks and the composition sink.
+﻿//! The text service object (docs/spec/windows-tip.md §3.5): activation, the key sink, the focus sinks and the composition sink.
 //! One instance per UI thread. The core, in the resident host, decides what a key does (`client` carries it there and back,
 //! docs/spec/windows-tip.md §5); this file maps keys in, applies the answer to the document (`doc`), and ends compositions in time.
 //!
@@ -5512,6 +5512,13 @@ fn rate_limit_allow(last: &mut Option<Instant>, now: Instant) -> bool {
 /// Shared single entry point for BOTH `ITfFnConfigure::Show` AND the candidate window settings gear button.
 #[cfg(windows)]
 pub(crate) fn launch_settings() -> Result<()> {
+    launch_settings_with(None)
+}
+
+/// `launch_settings` with one closed-world argument (`--takeover-rescue`, docs/spec/windows-tip.md §6.12); the 2-second rate limit is only for the
+/// plain start, the rescue is started at most once per process by `client::note_down`.
+#[cfg(windows)]
+pub(crate) fn launch_settings_with(arg: Option<&str>) -> Result<()> {
     // 1. Strict caller token gate (unconditionally enforced even on spoofed clicks).
     let Some(f) = token::process_facts() else {
         return Err(Error::from_hresult(E_ACCESSDENIED));
@@ -5521,7 +5528,7 @@ pub(crate) fn launch_settings() -> Result<()> {
     }
 
     // 2. 2-second rate limit so repeated clicks/calls cannot spawn a storm of settings processes.
-    {
+    if arg.is_none() {
         let mut last = LAST_SHOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !rate_limit_allow(&mut last, Instant::now()) {
             return Ok(());
@@ -5533,6 +5540,9 @@ pub(crate) fn launch_settings() -> Result<()> {
     let exe = dir.join("shanjie-settings.exe");
     let app_w: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
     let dir_w: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    // `"<exe>" <arg>`: CreateProcessW may write into the buffer, so each attempt gets its own copy.
+    let cmd_w: Option<Vec<u16>> =
+        arg.map(|a| std::iter::once(u16::from(b'"')).chain(exe.as_os_str().encode_wide()).chain(format!("\" {a}").encode_utf16()).chain([0]).collect());
 
     // 4. Build a clean user environment block (no host app env vars inherited).
     let mut htok = HANDLE::default();
@@ -5559,7 +5569,7 @@ pub(crate) fn launch_settings() -> Result<()> {
         unsafe {
             if CreateProcessW(
                 PCWSTR(app_w.as_ptr()),
-                None,
+                cmd_w.clone().as_mut().map(|c| windows::core::PWSTR(c.as_mut_ptr())),
                 None,
                 None,
                 false,
@@ -5581,7 +5591,7 @@ pub(crate) fn launch_settings() -> Result<()> {
             *pi = PROCESS_INFORMATION::default();
             CreateProcessW(
                 PCWSTR(app_w.as_ptr()),
-                None,
+                cmd_w.clone().as_mut().map(|c| windows::core::PWSTR(c.as_mut_ptr())),
                 None,
                 None,
                 false,
@@ -6684,9 +6694,9 @@ mod tests {
         let caps = Mods { caps: true, ..Mods::default() };
         let s1 = ClientConfig { key_scheme: 1, ..ClientConfig::default() };
         let s0 = ClientConfig { key_scheme: 0, ..ClientConfig::default() };
-        // Zhuyin key with Caps on: eaten under scheme 1 (Caps cleared), refused under scheme 0 (rule 1), whatever scheme decided first.
+        // Zhuyin key with Caps on: eaten under scheme 1 and, since 0.2.0, under scheme 0 too (Caps cleared in every scheme).
         assert!(eat_after_ready(0x41, caps, &s1, false, false));
-        assert!(!eat_after_ready(0x41, caps, &s0, false, false));
+        assert!(eat_after_ready(0x41, caps, &s0, false, false));
         // Shift+A (A1): refused under scheme 1 with english on or off, and under scheme 0.
         assert!(!eat_after_ready(0x41, Mods { shift: true, ..caps }, &s1, false, false));
         assert!(!eat_after_ready(0x41, Mods { shift: true, ..caps }, &ClientConfig { english: false, ..s1 }, false, false));
@@ -6707,8 +6717,8 @@ mod tests {
         let f = |vk, m, idle, ascii, live| key_down_needs_ready(vk, m, idle, ascii, live, false);
         // Cold thread, or a cached scheme from before an idle close: a Zhuyin key connects first.
         assert!(f(0x41, caps, true, false, None));
-        // Live scheme 0 may be stale relative to a scheme-1 decision: connect (a cheap peek on a live pipe), as OnTestKeyDown does.
-        assert!(f(0x41, caps, true, false, Some(s0)));
+        // Live scheme 0 routes Caps keys as scheme 1 does since 0.2.0: no connection first.
+        assert!(!f(0x41, caps, true, false, Some(s0)));
         // Live scheme 1 already routes correctly.
         assert!(!f(0x41, caps, true, false, Some(s1)));
         // So does live scheme 3, which takes the same keys as without Caps, marks included.
@@ -6755,7 +6765,7 @@ mod tests {
         assert_eq!(run(0x41, Mods { caps: true, ..shift }, false), off);
         assert_eq!(off.1, vec!['A']);
 
-        // If `reap_pending_key` refreshes `key_scheme` from scheme 1 to scheme 0, K+1 routes under live scheme 0 (keeps MOD_CAPS).
+        // If `reap_pending_key` refreshes `key_scheme` from scheme 1 to scheme 0, K+1 routes under live scheme 0, which clears MOD_CAPS too (0.2.0).
         let mut port = MockTipPort::new(PendingKeyMeta { vk: 0x41, mods: 0, composing_before: true, t_start_us: 1_000 });
         port.key_scheme = Some(1);
         port.key_scheme_after_reap = Some(Some(0));
@@ -6765,7 +6775,7 @@ mod tests {
         port.send_reply = Reply::Out(reply_k1);
         let _ = process_next_key_during_pending(&mut port, 0x41, Mods { caps: true, ..plain }, false, false, 2_000);
         assert_eq!(port.sent_keys.len(), 1);
-        assert_ne!(port.sent_keys[0].0.modifiers & keys::MOD_CAPS, 0);
+        assert_eq!(port.sent_keys[0].0.modifiers & keys::MOD_CAPS, 0);
     }
 
     #[test]

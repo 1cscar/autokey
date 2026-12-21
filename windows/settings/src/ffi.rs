@@ -259,8 +259,8 @@ pub extern "C" fn sj_settings_preflight_and_headless() -> i32 {
         #[cfg(windows)]
         {
             use crate::helpers::{
-                activate_existing_gui_window, clear_learning_mutex_name, mutex_name, open_update_mutex_name, parse_cli_mode, run_clear_learning_dialog, self_check, updater_mutex_name,
-                CliMode,
+                activate_existing_gui_window, clear_learning_mutex_name, mutex_name, open_update_mutex_name, parse_cli_mode, run_clear_learning_dialog, self_check,
+                takeover_rescue_mutex_name, updater_mutex_name, CliMode,
             };
             use crate::{token, updater};
             use windows::core::PCWSTR;
@@ -347,6 +347,41 @@ pub extern "C" fn sj_settings_preflight_and_headless() -> i32 {
                     let already = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
                     if !already {
                         guard::run((), updater::run_open_update);
+                    }
+                    // SAFETY: handle created above.
+                    unsafe {
+                        let _ = CloseHandle(mutex);
+                    }
+                    0
+                }
+                CliMode::TakeoverRescue => {
+                    // SAFETY: constant Win32 flag.
+                    if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }.is_err() {
+                        return EXIT_SETUP;
+                    }
+                    let mname: Vec<u16> = takeover_rescue_mutex_name(&sid, me.session).encode_utf16().chain([0]).collect();
+                    // SAFETY: NUL-terminated mutex name; closed before return.
+                    let Ok(mutex) = (unsafe { CreateMutexW(None, false, PCWSTR(mname.as_ptr())) }) else {
+                        return EXIT_SETUP;
+                    };
+                    // SAFETY: reads Win32 last error immediately after `CreateMutexW`.
+                    let already = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+                    if !already {
+                        guard::run((), || {
+                            if crate::takeover::rescue() {
+                                use windows::core::w;
+                                use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST};
+                                // SAFETY: constant NUL-terminated strings; no owner window.
+                                unsafe {
+                                    MessageBoxW(
+                                        None,
+                                        w!("簡拼注音暫時沒辦法打字，已經先換回微軟注音，讓你可以繼續打字。\n\n之後到「簡拼注音設定」的「狀態」頁按「恢復接管」，就會再換回簡拼注音。"),
+                                        w!("簡拼注音"),
+                                        MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST,
+                                    );
+                                }
+                            }
+                        });
                     }
                     // SAFETY: handle created above.
                     unsafe {
@@ -842,6 +877,57 @@ pub extern "C" fn sj_status_start_host() -> i32 {
         }
         #[cfg(not(windows))]
         {
+            0
+        }
+    })
+}
+
+/// 接管輸入法 (docs/spec/windows-tip.md §6.12): 0 off, 1 on, 2 paused by the rescue.
+#[no_mangle]
+pub extern "C" fn sj_takeover_state() -> i32 {
+    guard::run(0, || {
+        #[cfg(windows)]
+        {
+            match crate::takeover::state() {
+                crate::takeover::State::Off => 0,
+                crate::takeover::State::On => 1,
+                crate::takeover::State::Paused => 2,
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            0
+        }
+    })
+}
+
+/// Turns the takeover on (1) or off (0), or resumes it after a pause (2), on a background thread: the list changes in a moment and
+/// the host, started if it does not run, keeps it so. 1 when the work was started.
+#[no_mangle]
+pub extern "C" fn sj_takeover_set(what: i32) -> i32 {
+    guard::run(0, || {
+        #[cfg(windows)]
+        {
+            if !(0..=2).contains(&what) {
+                return 0;
+            }
+            i32::from(
+                std::thread::Builder::new()
+                    .name("takeover".into())
+                    .spawn(move || {
+                        guard::run((), || {
+                            let _ = if what == 2 { crate::takeover::resume() } else { crate::takeover::set(what == 1) };
+                            if what != 0 {
+                                crate::status::start_host();
+                            }
+                        })
+                    })
+                    .is_ok(),
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = what;
             0
         }
     })

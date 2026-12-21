@@ -865,6 +865,30 @@ muxc::Border MainWindow::MakeBoolToggleCard(
     return MakeSettingCard(title, subtitle, rightPanel);
 }
 
+namespace {
+// 中文輸入 (0 注音, 1 拼音) of a layout, and the layout a choice gives: the Zhuyin or Pinyin layout chosen last.
+int ChineseInputOf(SettingsData const& s) {
+    return s.layout <= 1 ? 0 : 1;
+}
+
+void WriteLayout(SettingsData& s, uint8_t layout) {
+    s.layout = layout;
+    if (layout <= 1) {
+        s.zhuyin_layout = layout;
+    } else {
+        s.pinyin_layout = layout;
+    }
+    sj_settings_write_dword("Layout", s.layout);
+}
+
+void ChooseChineseInput(SettingsData& s, int idx) {
+    const uint8_t next = idx == 0 ? s.zhuyin_layout : s.pinyin_layout;
+    if (next != s.layout) {
+        WriteLayout(s, next);
+    }
+}
+} // namespace
+
 muxc::ComboBox MainWindow::MakeCombo(
     uint32_t automationId,
     std::wstring_view accessibleName,
@@ -960,11 +984,26 @@ mux::UIElement MainWindow::BuildPage0General() {
             sj_settings_write_dword("KeyScheme", s.key_scheme);
         })));
     root.Children().Append(MakeSettingCard(
-        L"鍵盤排列",
-        L"選擇注音、雙拼或拼音對應的實體鍵位",
-        MakeCombo(202, L"鍵盤排列", {L"標準", L"倚天", L"雙拼", L"漢語拼音"}, s.layout, [&s](int idx) {
-            s.layout = static_cast<uint8_t>(std::clamp(idx, 0, 3));
-            sj_settings_write_dword("Layout", s.layout);
+        L"中文輸入",
+        L"用注音或拼音打中文，二選一；單按 Shift 在它和英文之間切換",
+        MakeCombo(202, L"中文輸入", {L"注音", L"拼音"}, ChineseInputOf(s), [&s](int idx) { ChooseChineseInput(s, idx); })));
+    root.Children().Append(MakeSettingCard(
+        L"注音鍵盤",
+        L"選注音時用的鍵位",
+        MakeCombo(220, L"注音鍵盤", {L"標準", L"倚天"}, s.zhuyin_layout == 1 ? 1 : 0, [&s](int idx) {
+            s.zhuyin_layout = static_cast<uint8_t>(idx == 1 ? 1 : 0);
+            if (s.layout <= 1) {
+                WriteLayout(s, s.zhuyin_layout);
+            }
+        })));
+    root.Children().Append(MakeSettingCard(
+        L"拼音方式",
+        L"選拼音時用的打法",
+        MakeCombo(221, L"拼音方式", {L"漢語拼音", L"雙拼"}, s.pinyin_layout == 2 ? 1 : 0, [&s](int idx) {
+            s.pinyin_layout = static_cast<uint8_t>(idx == 1 ? 2 : 3);
+            if (s.layout >= 2) {
+                WriteLayout(s, s.pinyin_layout);
+            }
         })));
     {
         // SHUANGPIN-SCHEME-2: the Double Pinyin scheme card, shown only while the layout is 雙拼 (UpdateDynamicControls).
@@ -2463,6 +2502,34 @@ mux::UIElement MainWindow::BuildPage6Status() {
         });
         root.Children().Append(MakeSettingCard(L"切換輸入法的按鍵", L"", btn, &m_ctrls.statusKeys));
     }
+    {
+        // 接管輸入法 (docs/spec/windows-tip.md §6.12).
+        auto binding = MakeToggle(809, L"接管輸入法", sj_takeover_state() != 0, [weak](bool on) {
+            sj_takeover_set(on ? 1 : 0);
+            if (auto self = weak.lock()) {
+                self->RefreshStatus(true);
+            }
+        });
+        m_ctrls.takeoverToggle = binding;
+        muxc::Button resume;
+        muxa::AutomationProperties::SetAutomationId(resume, L"810");
+        resume.Content(winrt::box_value(L"恢復接管"));
+        resume.FontFamily(FontText());
+        resume.Click([weak](auto&&, auto&&) {
+            sj_takeover_set(2);
+            if (auto self = weak.lock()) {
+                self->RefreshStatus(true);
+            }
+        });
+        m_ctrls.takeoverResume = resume;
+        muxc::StackPanel right;
+        right.Orientation(muxc::Orientation::Horizontal);
+        right.Spacing(12.0);
+        right.Children().Append(resume);
+        right.Children().Append(binding.stateLabel);
+        right.Children().Append(binding.toggle);
+        root.Children().Append(MakeSettingCard(L"接管輸入法", L"", right, &m_ctrls.takeoverNote));
+    }
 
     root.Children().Append(MakeSectionHeader(L"簡拼注音"));
     {
@@ -2479,12 +2546,9 @@ mux::UIElement MainWindow::BuildPage6Status() {
         root.Children().Append(MakeSettingCard(L"選字程式", L"", btn, &m_ctrls.statusHost));
     }
     root.Children().Append(MakeSettingCard(
-        L"鍵盤排列",
-        L"用注音或拼音打中文",
-        MakeCombo(804, L"鍵盤排列", {L"標準注音", L"倚天注音", L"雙拼", L"漢語拼音"}, s.layout, [&s](int idx) {
-            s.layout = static_cast<uint8_t>(std::clamp(idx, 0, 3));
-            sj_settings_write_dword("Layout", s.layout);
-        })));
+        L"中文輸入",
+        L"注音或拼音二選一，單按 Shift 在它和英文之間切換（鍵位在「一般」頁）",
+        MakeCombo(804, L"中文輸入", {L"注音", L"拼音"}, ChineseInputOf(s), [&s](int idx) { ChooseChineseInput(s, idx); })));
     root.Children().Append(MakeBoolToggleCard(
         L"英文候選字",
         L"英文模式打字時列出單字（手機式按鍵習慣適用）",
@@ -2588,6 +2652,18 @@ void MainWindow::RefreshStatus(bool force) {
     if (m_ctrls.statusModeKeys) {
         const winrt::hstring extra = d.ime_toggle.empty() ? winrt::hstring(L"") : L"Windows 的 " + json::Utf8ToHstring(d.ime_toggle) + L" 也可以切換。";
         m_ctrls.statusModeKeys.Text(L"每個視窗各自記住中文或英文模式。" + extra);
+    }
+    if (m_ctrls.takeoverNote) {
+        const int32_t t = sj_takeover_state();
+        if (m_ctrls.takeoverToggle.toggle && m_ctrls.takeoverToggle.toggle.IsOn() != (t != 0)) {
+            SyncGuard guard(m_syncing);
+            m_ctrls.takeoverToggle.toggle.IsOn(t != 0);
+        }
+        m_ctrls.takeoverResume.Visibility(t == 2 ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+        m_ctrls.takeoverNote.Text(
+            t == 2 ? L"已暫停：簡拼注音曾經沒辦法打字，所以先放回了微軟注音。確定能打字後按「恢復接管」。"
+            : t == 1 ? L"開啟中：輸入法清單只留簡拼注音，其他程式或 Windows 設定改了也會被換回來。關閉就還原原本的清單。"
+                     : L"開啟後，輸入法清單只留簡拼注音，中英文都用它，切換只用 Shift。簡拼注音卡住時會自動放回微軟注音。");
     }
     if (m_ctrls.statusHost) {
         m_ctrls.statusHost.Text(d.host_running ? L"執行中" : (m_startingHost ? L"正在啟動…" : L"沒有執行。開始打字時會自動啟動，也可以現在啟動。"));

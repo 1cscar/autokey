@@ -1156,6 +1156,76 @@ fn install_tip_layout(h: MSIHANDLE) -> u32 {
     ERROR_SUCCESS.0
 }
 
+/// Deferred, impersonated, `Return="ignore"`, on a full uninstall only, after `KillHost` (so no host takes the list again): when 接管輸入法
+/// (docs/spec/windows-tip.md §6.12) had taken input methods off the user's list, puts them back (`InstallLayoutOrTip(id, 0)` for each id of
+/// `HKCU\<settings key>\TakeOverSaved`) and turns the switch off. Logs counts only; always succeeds.
+#[no_mangle]
+pub extern "system" fn RestoreTakeOver(h: MSIHANDLE) -> u32 {
+    guarded(h, "RestoreTakeOver", ERROR_SUCCESS.0, restore_takeover)
+}
+
+fn restore_takeover(h: MSIHANDLE) -> u32 {
+    use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegSetKeyValueW, KEY_SET_VALUE, REG_DWORD, RRF_RT_REG_MULTI_SZ};
+    if !tokens_are_a_users(|_| true) {
+        log(h, "RestoreTakeOver: a service account or an unreadable token, nothing done");
+        return ERROR_SUCCESS.0;
+    }
+    let mut root = HKEY::default();
+    // SAFETY: closed below.
+    let r = unsafe { RegOpenCurrentUser((KEY_READ | KEY_SET_VALUE).0, &mut root) };
+    if r != ERROR_SUCCESS {
+        log(h, &format!("RestoreTakeOver: RegOpenCurrentUser error {}", r.0));
+        return ERROR_SUCCESS.0;
+    }
+    let key = wide(shanjie_win_proto::ids::IDS.settings_key);
+    let saved_name = wide("TakeOverSaved");
+    let mut ids: Vec<String> = Vec::new();
+    let mut bytes = 0u32;
+    // SAFETY: size query, then a buffer of that size; NUL-separated UTF-16.
+    unsafe {
+        if RegGetValueW(root, PCWSTR(key.as_ptr()), PCWSTR(saved_name.as_ptr()), RRF_RT_REG_MULTI_SZ, None, None, Some(&mut bytes)) == ERROR_SUCCESS {
+            let mut buf = vec![0u16; (bytes as usize).div_ceil(2) + 2];
+            let mut n = (buf.len() * 2) as u32;
+            if RegGetValueW(root, PCWSTR(key.as_ptr()), PCWSTR(saved_name.as_ptr()), RRF_RT_REG_MULTI_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut n)) == ERROR_SUCCESS {
+                buf.truncate(n as usize / 2);
+                ids = buf.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect();
+            }
+        }
+        // Off first: a host started meanwhile then puts back, never takes off.
+        let off = 0u32;
+        let _ = RegSetKeyValueW(root, PCWSTR(key.as_ptr()), w!("TakeOver"), REG_DWORD.0, Some((&off as *const u32).cast()), 4);
+        let _ = RegDeleteKeyValueW(root, PCWSTR(key.as_ptr()), w!("TakeOverPaused"));
+    }
+    let (mut ok, mut bad) = (0u32, 0u32);
+    if !ids.is_empty() {
+        // SAFETY: a System32 DLL, kept loaded for the life of the custom action host (as `InstallTipLayout` does).
+        let func = unsafe {
+            LoadLibraryExW(w!("input.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok().and_then(|lib| GetProcAddress(lib, s!("InstallLayoutOrTip"))).map(|p| {
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "system" fn(PCWSTR, u32) -> BOOL>(p)
+            })
+        };
+        for id in &ids {
+            let w = wide(id);
+            // SAFETY: NUL-terminated id; ABI as above.
+            if func.is_some_and(|f| unsafe { f(PCWSTR(w.as_ptr()), 0) }.as_bool()) {
+                ok += 1;
+            } else {
+                bad += 1;
+            }
+        }
+        if bad == 0 {
+            // SAFETY: NUL-terminated names.
+            let _ = unsafe { RegDeleteKeyValueW(root, PCWSTR(key.as_ptr()), PCWSTR(saved_name.as_ptr())) };
+        }
+    }
+    // SAFETY: opened above.
+    unsafe {
+        let _ = RegCloseKey(root);
+    }
+    log(h, &format!("RestoreTakeOver: restored {ok} failed {bad}"));
+    ERROR_SUCCESS.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -43,6 +43,12 @@ pub fn clear_learning_mutex_name(user_sid: &str, session: u32) -> String {
     format!(r"Local\{}clear-learning-{user_sid}-{session}", IDS.pipe_prefix)
 }
 
+/// Single-instance mutex name for `--takeover-rescue` (docs/spec/windows-tip.md §6.12): many apps may ask at once.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn takeover_rescue_mutex_name(user_sid: &str, session: u32) -> String {
+    format!(r"Local\{}takeover-rescue-{user_sid}-{session}", IDS.pipe_prefix)
+}
+
 /// Independent single-instance mutex name for `--open-update` (WIN-W12 S5, S7).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn open_update_mutex_name(user_sid: &str, session: u32) -> String {
@@ -57,6 +63,7 @@ pub enum CliMode {
     CheckUpdate,
     ClearLearning,
     OpenUpdate,
+    TakeoverRescue,
 }
 
 /// Parses CLI arguments (without argv[0]) strictly against the closed allowlist (WIN-W12 S4, S5).
@@ -68,6 +75,7 @@ pub fn parse_cli_mode(args: &[String]) -> Option<CliMode> {
         [a] if a == "--check-update" => Some(CliMode::CheckUpdate),
         [a] if a == "--clear-learning" => Some(CliMode::ClearLearning),
         [a] if a == "--open-update" => Some(CliMode::OpenUpdate),
+        [a] if a == "--takeover-rescue" => Some(CliMode::TakeoverRescue),
         _ => None,
     }
 }
@@ -925,6 +933,7 @@ mod tests {
         assert_eq!(parse_cli_mode(&["--check-update".to_owned()]), Some(CliMode::CheckUpdate));
         assert_eq!(parse_cli_mode(&["--clear-learning".to_owned()]), Some(CliMode::ClearLearning));
         assert_eq!(parse_cli_mode(&["--open-update".to_owned()]), Some(CliMode::OpenUpdate));
+        assert_eq!(parse_cli_mode(&["--takeover-rescue".to_owned()]), Some(CliMode::TakeoverRescue));
 
         for bad in [
             vec!["--check-update".to_owned(), "--extra".to_owned()],

@@ -1067,7 +1067,7 @@ Rust、`cdylib`、靜態 CRT，五個匯出函式（`windows/installer-ca`）：
 
 ### 6.10 怎麼打英文
 
-善解是目前輸入法時怎麼打英文：Win+Space 換到別的輸入法；Ctrl+Space 交由 Windows 自己的快速鍵切換；Caps Lock 開著時，英數模式與按鍵習慣 0／2 的大寫字母直通（按鍵習慣 1 的中文模式照微軟注音：注音鍵照常組字，不吃直通鍵如 `Space`、`Shift+` 數字／符號；組字區空時 `Shift+A..Z` 直通出小寫，不開英文段）；啟用中英混打時（預設開）可直接以 `Shift+A..Z` 接行內英文段（顯示「空白：英文斷開」提示，數字與英文亦自動比對 `english.tsv`／`digits.tsv`／`mixed-words.tsv`）；也可按工作列「解／英」模式圖示左鍵依每份文件暫時切到英數（游標旁浮現善解朱紅印章「中／英」提示，§3.14），或以單按 Shift 切換（`ShiftToggle`，預設開；可至「善解輸入法設定 → 選字 → 單按 Shift 切換中英」開關，或選 `ShiftSide` 兩側／右／左 Shift 避開系統熱鍵，開啟時換視窗或停打 ≥ 30 秒首鍵亦提示一次「中／英」），並與工作列「解／英」圖示及 `Ctrl+Space` 保持雙向一致、無須連按兩次（§3.14、§4.6、§7）。
+善解是目前輸入法時怎麼打英文：Win+Space 換到別的輸入法；Ctrl+Space 交由 Windows 自己的快速鍵切換；Caps Lock 開著時，英數模式的大寫字母直通；中文模式不論哪個按鍵習慣（0.2.0 起含 0 與 2）都照微軟注音：注音鍵照常組字，不吃直通鍵如 `Space`、`Shift+` 數字／符號；組字區空時 `Shift+A..Z` 直通出小寫，不開英文段）；啟用中英混打時（預設開）可直接以 `Shift+A..Z` 接行內英文段（顯示「空白：英文斷開」提示，數字與英文亦自動比對 `english.tsv`／`digits.tsv`／`mixed-words.tsv`）；也可按工作列「解／英」模式圖示左鍵依每份文件暫時切到英數（游標旁浮現善解朱紅印章「中／英」提示，§3.14），或以單按 Shift 切換（`ShiftToggle`，預設開；可至「善解輸入法設定 → 選字 → 單按 Shift 切換中英」開關，或選 `ShiftSide` 兩側／右／左 Shift 避開系統熱鍵，開啟時換視窗或停打 ≥ 30 秒首鍵亦提示一次「中／英」），並與工作列「解／英」圖示及 `Ctrl+Space` 保持雙向一致、無須連按兩次（§3.14、§4.6、§7）。
 
 ### 6.11 已知限制
 
@@ -1094,6 +1094,17 @@ Rust、`cdylib`、靜態 CRT，五個匯出函式（`windows/installer-ca`）：
 - `DeleteSettings`、`DeleteMemory` 只刪執行解除安裝的那個使用者的設定／選字記憶；`KillHost`、`DeleteSettings`、`DeleteMemory` 出錯時解除安裝照常完成，只記進 MSI 的 log（§6.8）。
 - 常駐程序在 HKCU 留下的 WER 排除項，解除安裝後留著（§6.7）。
 - MSI 未簽章：使用者會看到 SmartScreen 的攔阻與 UAC 的「發行者: 未知」（UAC 的畫面量到）。SmartScreen 的畫面沒量。
+
+### 6.12 接管輸入法（0.2.0）
+
+設定程式「狀態」頁的「接管輸入法」開關（`HKCU\<設定機碼>\TakeOver`，DWORD，只有 1 算開；預設關）。程式在 `windows/settings/src/takeover.rs`，常駐程序以 `#[path]` 共用同一份。
+
+- **開**：使用者的輸入法清單（`HKCU\Control Panel\International\User Profile` 的 `Languages` 與各語言子機碼的值，等於 Windows 設定裡看到的）只留簡拼注音。其他每一個先記進 `TakeOverSaved`（REG_MULTI_SZ，照原本順序，已記的不重複），再以 `input.dll!InstallLayoutOrTip(id, ILOT_UNINSTALL)` 拿掉；簡拼注音不在清單時先加回；預設輸入法（`InputMethodOverride`）不是簡拼注音時以 `SetDefaultLayoutOrTip` 設回；有拿掉東西時以 `ActivateProfile(TF_IPPMF_FORSESSION)` 把工作階段換成簡拼注音。拿掉一個語言的最後一個鍵盤時 Windows 連那個語言一起拿掉（實測：美式鍵盤拿掉後 en-US 不在 `Languages`，加回後回到原位）。中英文都用簡拼注音，切換只剩單按 Shift。
+- **守著**：常駐程序開一條執行緒，監看設定機碼與 `User Profile`（`RegNotifyChangeKeyValue`，含子機碼），有變動等 300 ms 後重套一次，另每 10 秒重套一次；重套是冪等的。所以別的程式或 Windows 設定加回的輸入法、改掉的預設，一兩秒內會被改回。常駐程序登入時就啟動（§6.4），所以從登入起就守著。
+- **關**：把 `TakeOverSaved` 裡的每一個以 `InstallLayoutOrTip(id, 0)` 加回，然後刪掉 `TakeOverSaved`。設定程式在背景執行緒直接套用，不必等常駐程序。
+- **卡住時（rescue）**：文字服務數「該由常駐程序處理卻沒處理」的鍵（常駐程序不在且啟動中、啟動失敗、啟動後仍不在、§5.5 的檢查不過、協定不合、答非所問、逾時與 I/O 錯誤；不算沙箱等本來就不能連的情況），連上就歸零。從第一次失敗起滿 10 秒而且滿 8 個鍵，若 `TakeOver` 是 1 且沒有暫停，這個程序就啟動一次 `shanjie-settings.exe --takeover-rescue`（同 §3.5 的權杖檢查；每個程序最多一次）。它以 mutex 保證同時只有一份，在開著時：寫 `TakeOverPaused = 1`、把 `TakeOverSaved` 與微軟注音加回清單、把工作階段換成微軟注音，再跳一個訊息說明，並告訴使用者到「狀態」頁按「恢復接管」。暫停時常駐程序不動清單；「恢復接管」或把開關關掉再開都會清掉暫停。單元測試 `rescue_tests` 確認 A29（常駐程序中途死掉約 1.9 秒後回來）不會觸發。
+- **解除安裝**：自訂動作 `RestoreTakeOver`（延後、模擬使用者、`Return="ignore"`，完整解除安裝且不是升級時，排在 `KillHost` 之後）先把開關寫成 0、刪掉暫停，再把 `TakeOverSaved` 加回，全部成功才刪 `TakeOverSaved`。只處理執行解除安裝的那位使用者。
+- **限制**：Windows 不讓一般程式禁止使用者改自己的清單，只能改回來；登入畫面、UAC 等安全桌面仍用 Windows 自己的輸入法；開發版與正式版各看自己的設定機碼，兩者同時開會互相拿掉對方。
 
 ## 7. 設定程式（`windows/settings` + `windows/settings-ui`，`shanjie-settings.exe`）
 

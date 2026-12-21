@@ -196,6 +196,8 @@
     <CustomAction Id="KillHost" BinaryKey="InstallerCa" DllEntry="KillHost" Execute="deferred" Impersonate="no" Return="ignore" />
 
     <!-- As the user who uninstalls: HKCU\Software\Jianpin, only when KEEPSETTINGS is 0. -->
+    <!-- 接管輸入法 (docs/spec/windows-tip.md §6.12): a full uninstall puts back the input methods it took off the user's list. -->
+    <CustomAction Id="RestoreTakeOver" BinaryKey="InstallerCa" DllEntry="RestoreTakeOver" Execute="deferred" Impersonate="yes" TerminalServerAware="yes" Return="ignore" />
     <CustomAction Id="DeleteSettings" BinaryKey="InstallerCa" DllEntry="DeleteSettings" Execute="deferred" Impersonate="yes" TerminalServerAware="yes" Return="ignore" />
     <!-- As the user who uninstalls: %LOCALAPPDATA%\Jianpin\learning and host.lock, only when KEEPMEMORY is 0. -->
     <CustomAction Id="DeleteMemory" BinaryKey="InstallerCa" DllEntry="DeleteMemory" Execute="deferred" Impersonate="yes" TerminalServerAware="yes" Return="ignore" />
@@ -211,6 +213,7 @@
       <Custom Action="UnregisterRollback" Before="Unregister">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="Unregister" Before="SetKillHost">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="KillHost" Before="RemoveFiles">REMOVE="ALL" OR REINSTALL&lt;&gt;""</Custom>
+      <Custom Action="RestoreTakeOver" After="KillHost">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="RegisterRollback" Before="Register">NOT Installed AND NOT WIX_UPGRADE_DETECTED</Custom>
       <Custom Action="Register" After="InstallFiles">NOT REMOVE="ALL"</Custom>
       <Custom Action="RegisterRollback32" Before="Register32">NOT Installed</Custom>

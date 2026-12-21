@@ -1615,7 +1615,7 @@ else {
     if ($caImports -match '(?i)delay load') { Fail 'Binary' 'installer-ca.dll has delay-loaded imports' }
     Check-NetworkDlls 'Binary' 'installer-ca.dll' $deps $caImports $false
     $exports = Invoke-Dumpbin '/exports' $caPath
-    foreach ($e in 'AskKeep', 'KillHost', 'InstallTipLayout', 'DeleteSettings', 'DeleteMemory') { if (-not ($exports -match "\s$e(\s|$)")) { Fail 'Binary' "installer-ca.dll does not export $e" } }
+    foreach ($e in 'AskKeep', 'KillHost', 'RestoreTakeOver', 'InstallTipLayout', 'DeleteSettings', 'DeleteMemory') { if (-not ($exports -match "\s$e(\s|$)")) { Fail 'Binary' "installer-ca.dll does not export $e" } }
     if ($exports -match '\sSjMarkTiming(\s|$)') { Fail 'Binary' 'installer-ca.dll exports SjMarkTiming (a timing build)' }
     if ($exports -match '\sSjMarkUpdateTest(\s|$)') { Fail 'Binary' 'installer-ca.dll exports SjMarkUpdateTest (an update-test build)' }
     if ($exports -match '\sSjMarkTestFail(\s|$)') { Fail 'Binary' 'installer-ca.dll exports SjMarkTestFail (a test-fail build)' }
@@ -1638,6 +1638,7 @@ $expectedCa = [ordered]@{
     Unregister         = @{ Directory = $installId; ExeCommand = "$regsvr /s /u `"[#FTipDll]`""; Execute = 'deferred'; Impersonate = 'no'; Return = 'ignore' }
     SetKillHost        = @{ Property = 'KillHost'; Value = '[#FHost]' }
     KillHost           = @{ BinaryKey = 'InstallerCa'; DllEntry = 'KillHost'; Execute = 'deferred'; Impersonate = 'no'; Return = 'ignore' }
+    RestoreTakeOver    = @{ BinaryKey = 'InstallerCa'; DllEntry = 'RestoreTakeOver'; Execute = 'deferred'; Impersonate = 'yes'; TerminalServerAware = 'yes'; Return = 'ignore' }
     RegisterRollback   = @{ Directory = $installId; ExeCommand = "$regsvr /s /u `"[#FTipDll]`""; Execute = 'rollback'; Impersonate = 'no'; Return = 'ignore' }
     Register           = @{ Directory = $installId; ExeCommand = "$regsvr /s `"[#FTipDll]`""; Execute = 'deferred'; Impersonate = 'no'; Return = 'check' }
     InstallTipLayout   = @{ BinaryKey = 'InstallerCa'; DllEntry = 'InstallTipLayout'; Execute = 'deferred'; Impersonate = 'yes'; TerminalServerAware = 'yes'; Return = 'ignore' }
@@ -1693,6 +1694,7 @@ $expectedConditions = [ordered]@{
     Unregister         = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
     SetKillHost        = 'REMOVE="ALL" OR REINSTALL<>""'
     KillHost           = 'REMOVE="ALL" OR REINSTALL<>""'
+    RestoreTakeOver    = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
     RegisterRollback   = 'NOT Installed AND NOT WIX_UPGRADE_DETECTED'
     Register           = 'NOT REMOVE="ALL"'
     InstallTipLayout   = 'NOT Installed AND NOT WIX_UPGRADE_DETECTED'
@@ -1712,7 +1714,7 @@ foreach ($id in $expectedConditions.Keys) {
 foreach ($c in $customs) { if (-not $expectedConditions.Contains($c.Name)) { Fail "InstallExecuteSequence $($c.Name)" 'not in the table (unexpected scheduled action)' } }
 # Positions: each chain is consecutive in the sequence.
 $order = @($exec | ForEach-Object Name)
-$unregisterChain = @('UnregisterRollback32', 'Unregister32', 'UnregisterRollback', 'Unregister', 'SetKillHost', 'KillHost', 'RemoveFiles')
+$unregisterChain = @('UnregisterRollback32', 'Unregister32', 'UnregisterRollback', 'Unregister', 'SetKillHost', 'KillHost', 'RestoreTakeOver', 'RemoveFiles')
 $registerChain = @('InstallFiles', 'RegisterRollback', 'Register', 'RegisterRollback32', 'Register32', 'InstallTipLayout')
 foreach ($chain in @(
         @('InstallValidate', 'AskKeep', 'SetKEEPSETTINGS', 'SetKEEPMEMORY'),

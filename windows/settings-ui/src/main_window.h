@@ -196,6 +196,9 @@ private:
         winrt::Microsoft::UI::Xaml::Controls::Button statusHostBtn{nullptr};
         winrt::Microsoft::UI::Xaml::Controls::TextBlock statusKeys{nullptr};
         winrt::Microsoft::UI::Xaml::Controls::TextBlock statusModeKeys{nullptr};
+        ToggleBinding takeoverToggle{};
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock takeoverNote{nullptr};
+        winrt::Microsoft::UI::Xaml::Controls::Button takeoverResume{nullptr};
 
         // Page 5
         ToggleBinding autoCheckToggle{};

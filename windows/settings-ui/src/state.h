@@ -25,6 +25,9 @@ struct ModelRow {
 struct SettingsData {
     uint8_t key_scheme = 3; // 0 Mac, 1 Microsoft, 3 phone style (docs/spec/mobile-scheme.md)
     uint8_t layout = 0;
+    // The Zhuyin and Pinyin layouts last chosen (0 standard or 1 ETen; 2 Double Pinyin or 3 Hanyu Pinyin), so that 注音／拼音 returns to them.
+    uint8_t zhuyin_layout = 0;
+    uint8_t pinyin_layout = 3;
     uint8_t punct_layout = 0;
     bool ctrl_punct = false;
     uint8_t space_behavior = 0;
@@ -185,6 +188,11 @@ inline AppState LoadInitialState() {
             dst.key_scheme = static_cast<uint8_t>((v == 0u || v == 1u) ? v : 3u);
         }
         if (auto* p = s->Get("layout")) dst.layout = static_cast<uint8_t>(std::min<uint32_t>(p->AsUInt32(0), 3));
+        if (dst.layout <= 1) {
+            dst.zhuyin_layout = dst.layout;
+        } else {
+            dst.pinyin_layout = dst.layout;
+        }
         if (auto* p = s->Get("punct_layout")) {
             const uint32_t v = p->AsUInt32(0);
             dst.punct_layout = static_cast<uint8_t>((v == 0u || v == 1u || v == 3u) ? v : 0u);

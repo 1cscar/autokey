@@ -137,6 +137,10 @@ int32_t sj_status_activate(const char* id_utf8);
 int32_t sj_status_start_host(void);
 // Opens the advanced keyboard page of Windows Settings. Returns 1 on success, 0 on failure.
 int32_t sj_status_open_keyboard_settings(intptr_t hwnd);
+/* 接管輸入法 (docs/spec/windows-tip.md §6.12): 0 off, 1 on, 2 paused. */
+int32_t sj_takeover_state(void);
+/* 0 off, 1 on, 2 resume after a pause; the work runs on a background thread. 1 when started. */
+int32_t sj_takeover_set(int32_t what);
 
 // Opens https://bopomola.dev/ in the default browser. Returns 1 on success, 0 on failure.
 int32_t sj_settings_open_website(intptr_t hwnd);

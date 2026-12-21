@@ -51,10 +51,12 @@ pub(crate) fn switch_keys(language: Option<&str>, layout: Option<&str>) -> Strin
     keys.join("、")
 }
 
-pub(crate) fn build_status_json(host_running: bool, methods: &[Method], switch_keys: &str, ime_toggle: &str) -> String {
+/// `takeover`: 0 off, 1 on, 2 paused (§6.12); part of the page's state so that the page redraws when it changes.
+pub(crate) fn build_status_json(host_running: bool, takeover: u32, methods: &[Method], switch_keys: &str, ime_toggle: &str) -> String {
     let mut j = JsonWriter::new();
     j.obj(|o| {
         o.kv_bool("host_running", host_running);
+        o.kv_u32("takeover", takeover);
         o.kv_str("switch_keys", switch_keys);
         o.kv_str("ime_toggle", ime_toggle);
         o.kv_arr("methods", |a| {
@@ -239,7 +241,12 @@ mod win {
     pub(crate) fn status_json() -> String {
         let (language, layout) = crate::reg::read_win_toggle();
         let toggle = crate::reg::read_win_ime_toggle().map(|(m, k)| hot_key_text(m, k)).unwrap_or_default();
-        build_status_json(host_running(), &methods().unwrap_or_default(), &switch_keys(language.as_deref(), layout.as_deref()), &toggle)
+        let takeover = match crate::takeover::state() {
+            crate::takeover::State::Off => 0,
+            crate::takeover::State::On => 1,
+            crate::takeover::State::Paused => 2,
+        };
+        build_status_json(host_running(), takeover, &methods().unwrap_or_default(), &switch_keys(language.as_deref(), layout.as_deref()), &toggle)
     }
 
     /// Windows' own page for input method keys and the default input method.
@@ -270,8 +277,8 @@ mod tests {
     fn the_status_is_one_json_object() {
         let m = Method { id: "1|1028|a|b|0".into(), name: "簡拼注音".into(), active: true, ours: true };
         assert_eq!(
-            build_status_json(true, &[m], "Win + 空白鍵", ""),
-            r#"{"host_running":true,"switch_keys":"Win + 空白鍵","ime_toggle":"","methods":[{"id":"1|1028|a|b|0","name":"簡拼注音","active":true,"ours":true}]}"#
+            build_status_json(true, 2, &[m], "Win + 空白鍵", ""),
+            r#"{"host_running":true,"takeover":2,"switch_keys":"Win + 空白鍵","ime_toggle":"","methods":[{"id":"1|1028|a|b|0","name":"簡拼注音","active":true,"ours":true}]}"#
         );
     }
 

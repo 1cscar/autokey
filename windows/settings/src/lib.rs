@@ -35,6 +35,8 @@ mod shuangpin_store;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod status;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod takeover;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod updater;
 
 pub use ffi::*;
