@@ -10,6 +10,8 @@ enum KeyMap {
         delete: UInt32 = 5, esc: UInt32 = 6, left: UInt32 = 7, right: UInt32 = 8, up: UInt32 = 9,
         down: UInt32 = 10, home: UInt32 = 11, end: UInt32 = 12, tab: UInt32 = 13, pageUp: UInt32 = 14, pageDown: UInt32 = 15,
         keypad: UInt32 = 16
+    /// docs/spec/mobile-scheme.md §11: the modifier bit of a letter typed in the English state, which opens an English word.
+    static let english: UInt32 = 1 << 5
 
     /// kVK_PageUp and kVK_PageDown. Deliberately not in `specials` or `translate`: the shell turns them into the core's
     /// kinds 14 / 15 only while a vertical candidate window is open and no modifier is held (docs/spec/macos-shell.md §8.6.2, `Session.handle`); every other time they are keys outside the tables.

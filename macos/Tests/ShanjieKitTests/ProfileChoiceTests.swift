@@ -111,7 +111,7 @@ final class ProfileChoiceTests: XCTestCase {
         let titles = textEdit.session.menu.map(\.title)
         let at = titles.firstIndex(of: "這個 App 用聊天設定")
         XCTAssertEqual(at.map { titles[$0 - 1] }, "語意校正", "no pack file in this fixture, so no pack line before it")
-        XCTAssertEqual(at.map { titles[$0 + 1] }, "善解設定…")
+        XCTAssertEqual(at.map { titles[$0 + 1] }, "autokey 設定…")
         XCTAssertEqual(item(textEdit)?.checked, false)
         XCTAssertEqual(item(textEdit)?.enabled, true)
         XCTAssertEqual(item(discord)?.checked, true)
@@ -133,7 +133,7 @@ final class ProfileChoiceTests: XCTestCase {
         for bundle in [nil, ""] as [String?] {
             let none = Controller(shell, bundle: bundle)
             XCTAssertNil(item(none), "no bundle ID: no item")
-            XCTAssertTrue(none.session.menu.contains { $0.title == "善解設定…" })
+            XCTAssertTrue(none.session.menu.contains { $0.title == "autokey 設定…" })
         }
     }
 

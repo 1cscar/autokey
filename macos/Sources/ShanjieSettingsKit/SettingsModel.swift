@@ -50,6 +50,9 @@ public final class SettingsModel: ObservableObject {
     // MARK: values (read from the snapshot)
 
     public var layout: InputMode { snapshot.layout }
+    /// docs/spec/mobile-scheme.md.
+    public var mobile: Bool { snapshot.bool(.mobile) }
+    public var englishCandidates: Bool { snapshot.bool(.englishCandidates) }
     public var prediction: Bool { snapshot.bool(.prediction) }
     public var simplifiedOutput: Bool { snapshot.bool(.simplifiedOutput) }
     /// 速度優先 (docs/spec/c-abi.md §5.6).
@@ -122,6 +125,15 @@ public final class SettingsModel: ObservableObject {
     public var spaceBehavior: SpaceBehavior { snapshot.spaceBehavior }
     public var spaceBehaviorEnabled: Bool { snapshot.spaceBehaviorEnabled }
     public static let spaceBehaviorTitle = "空白鍵"
+    /// The same three stored values under 手機式 (docs/spec/mobile-scheme.md §4), worded as in the Windows version.
+    public static func mobileSpaceLabel(_ b: SpaceBehavior) -> String {
+        switch b {
+        case .original: "確定並送出"
+        case .commit: "先標一聲，再按一次送出"
+        case .compose: "確定後留在組字區"
+        }
+    }
+    public static let mobileSpaceNote = "「先標一聲」給習慣用空白鍵打一聲的人；「留在組字區」可以連續選幾個詞，再按一次空白整段送出。"
     public static func spaceBehaviorLabel(_ b: SpaceBehavior) -> String {
         switch b {
         case .original: "選字（原有規則）"
@@ -146,6 +158,8 @@ public final class SettingsModel: ObservableObject {
     public var backupExcluded: Bool { status.backupExcluded }
     public var pausedSecure: Bool { status.pausedSecure }
     public var unavailable: Bool { status.unavailable }
+    public var engineReady: Bool { status.engineReady }
+    public var modelReady: Bool { status.modelReady }
     /// 診斷 (docs/spec/macos-shell.md §13.3): the switch, and whether there is anything to copy.
     public var diagLog: Bool { status.diagLog }
     public var diagLogEmpty: Bool { status.diagLogEmpty }
@@ -169,6 +183,9 @@ public final class SettingsModel: ObservableObject {
         diagPreviewID = nil
     }
 
+    public func setMobile(_ on: Bool) { set(.bool(.mobile, on)) }
+    public func setEnglishCandidates(_ on: Bool) { set(.bool(.englishCandidates, on)) }
+    public func editUserWords() { backend.send(.editUserWords) }
     public func selectLayout(_ m: InputMode) { set(.layout(m)) }
     public func setPrediction(_ on: Bool) { set(.bool(.prediction, on)) }
     public func setAbbreviation(_ on: Bool) { set(.bool(.abbreviation, on)) }

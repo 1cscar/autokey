@@ -121,7 +121,7 @@ final class DiagLogTests: XCTestCase {
     private static let outcomePattern = "(" + ShiftTap.Outcome.allCases.map(\.rawValue).joined(separator: "|") + ")"
     /// docs/spec/macos-shell.md §13.2: the closed grammar of an exported line.
     private static let headerLine = try! NSRegularExpression(
-        pattern: #"^shanjie [A-Za-z0-9._-]+ macOS [0-9]+\.[0-9]+\.[0-9]+ exported [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"#)
+        pattern: #"^autokey [A-Za-z0-9._-]+ macOS [0-9]+\.[0-9]+\.[0-9]+ exported [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"#)
     private static let eventLine = try! NSRegularExpression(pattern: "^-[0-9]+\\.[0-9]{3} (shift (left|right) \(outcomePattern)"
         + "|toggle \(bundlePattern) (en|zh) (hint|nohint)|(activate|deactivate) \(bundlePattern) (owner|notowner) (en|zh)"
         + "|owner \(bundlePattern)|ascii \(bundlePattern) (en|zh)|flags \(bundlePattern) (all|some|none))$")

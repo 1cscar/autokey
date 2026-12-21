@@ -41,7 +41,7 @@ public enum VerticalLayout {
         public var kind: Int
         public var rows: Int
         public var width: CGFloat
-        /// Room reserved at the right for the scroll indicator: only the candidate window, only when its list is longer than
+        /// Room reserved at the right for the scroll indicator: only when the list is longer than
         /// the rows it shows. Decided here once; the panel uses this and no other condition.
         public var gutter: CGFloat
         public var size: CGSize { CGSize(width: width, height: VerticalLayout.height(rows: rows)) }
@@ -63,7 +63,7 @@ public enum VerticalLayout {
         guard kind != 0 else { return .horizontal }
         let base = resets(previous: previous, kind: kind) ? nil : previous
         let rows = kind == predictions ? min(count, visibleRows) : (base?.rows ?? min(count, visibleRows))
-        let gutter = kind == candidates && total > count ? scrollGutter : 0
+        let gutter = total > count ? scrollGutter : 0
         return Plan(kind: kind, rows: rows,
                     width: width(contentWidths: contentWidths, current: base?.width ?? 0, gutter: gutter), gutter: gutter)
     }

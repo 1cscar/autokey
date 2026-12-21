@@ -173,13 +173,16 @@ final class VerticalLayoutTests: XCTestCase {
         XCTAssertEqual(VerticalLayout.plan(previous: nil, kind: 1, count: 4, total: 4, contentWidths: [100]).rows, 4)
     }
 
-    /// The scroll gutter is decided once, in the plan: only the candidate window, only with a list longer than its rows.
+    /// The scroll gutter is decided once, in the plan: only with a list longer than its rows.
     func testPlanGutterIsDecidedOnceInThePlan() {
         let long = VerticalLayout.plan(previous: nil, kind: 1, count: 9, total: 30, contentWidths: [300])
         XCTAssertEqual(long.gutter, VerticalLayout.scrollGutter)
         XCTAssertEqual(long.width, 300 + VerticalLayout.sideInset * 2 + VerticalLayout.scrollGutter)
         XCTAssertEqual(VerticalLayout.plan(previous: nil, kind: 1, count: 9, total: 9, contentWidths: [300]).gutter, 0, "the list fits")
-        XCTAssertEqual(VerticalLayout.plan(previous: nil, kind: 2, count: 9, total: 30, contentWidths: [300]).gutter, 0, "a prediction row has none")
+        XCTAssertEqual(VerticalLayout.plan(previous: nil, kind: 2, count: 9, total: 9, contentWidths: [300]).gutter, 0,
+                       "a prediction row shows its whole list")
+        // The mobile scheme's list is kind 2 before a selection starts and can be longer than the rows: the indicator must not cover the capsule.
+        XCTAssertEqual(VerticalLayout.plan(previous: nil, kind: 2, count: 9, total: 30, contentWidths: [300]).gutter, VerticalLayout.scrollGutter)
         XCTAssertEqual(VerticalLayout.plan(previous: nil, kind: 0, count: 9, total: 30, contentWidths: []).gutter, 0)
         XCTAssertTrue(VerticalLayout.resets(previous: nil, kind: 1))
         XCTAssertFalse(VerticalLayout.resets(previous: long, kind: 1))

@@ -25,8 +25,8 @@ final class InstallerPlanTests: XCTestCase {
     }
 
     func testBundledZipBaseNameUsesBopomolaPrefix() {
-        XCTAssertEqual(InstallerPlan.bundledZipBaseName(version: "0.10.0"), "bopomola-0.10.0-macos")
-        XCTAssertEqual(InstallerPlan.bundledZipBaseName(version: "0.0.0"), "bopomola-0.0.0-macos")
+        XCTAssertEqual(InstallerPlan.bundledZipBaseName(version: "0.10.0"), "autokey-0.10.0-macos")
+        XCTAssertEqual(InstallerPlan.bundledZipBaseName(version: "0.0.0"), "autokey-0.0.0-macos")
     }
 
     // docs/spec/install-and-update.md §5.3, §5.8, one test per row of the table (bundled 0.5.0).
@@ -102,7 +102,7 @@ final class InstallerPlanTests: XCTestCase {
                       .account(plan), moves: false, password: false, moved: false)
             }
         }
-        // Only the legacy shanjie.app: an account copy without a readable 善解輸入法.app version.
+        // Only the legacy shanjie.app: an account copy without a readable autokey.app version.
         check(InstallDecision.decide(choice: .accountOnly, system: nil, accountCopy: true, account: nil, bundled: "0.5.0", listedBeforeCopy: true),
               .account(.install), moves: false, password: false, moved: false)
     }

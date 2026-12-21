@@ -55,7 +55,7 @@ final class InstallerFlowTests: XCTestCase {
     }
 
     func testPicksTheSelectableZhuyinMode() {
-        let id = "com.nyanako.inputmethod.shanjie"
+        let id = "io.github.1cscar.inputmethod.autokey"
         // The input method itself, a leftover mode of an earlier version, then the one mode.
         let listed: [(modeID: String?, selectable: Bool)] = [(nil, false), ("\(id).standard", true), ("\(id).zhuyin", true)]
         XCTAssertEqual(InstallerFlow.modeIndex(listed, bundleID: id), 2)
@@ -68,7 +68,7 @@ final class InstallerFlowTests: XCTestCase {
         override func set(_ value: Any?, forKey key: String) { store[key] = value }
         override func synchronize() -> Bool { true }
     }
-    private let id = "com.nyanako.inputmethod.shanjie"
+    private let id = "io.github.1cscar.inputmethod.autokey"
     private func memory() -> MemoryDefaults { MemoryDefaults(suiteName: "InstallerFlowTests.\(UUID().uuidString)")! }
 
     /// docs/spec/install-and-update.md §5.10, the installer's copy path (main.swift calls exactly this): with an
@@ -138,7 +138,7 @@ final class InstallerFlowTests: XCTestCase {
 
     /// Only an ETen-only setup with no chosen layout carries over; a chosen layout is never rewritten.
     func testEtenCarryOverDecision() {
-        let id = "com.nyanako.inputmethod.shanjie"
+        let id = "io.github.1cscar.inputmethod.autokey"
         let eten: Set<String> = ["\(id).eten"]
         XCTAssertTrue(Registration.carriesOverEten(layout: nil, enabledModeIDs: eten, bundleID: id))
         XCTAssertFalse(Registration.carriesOverEten(layout: "standard", enabledModeIDs: eten, bundleID: id))
@@ -149,7 +149,7 @@ final class InstallerFlowTests: XCTestCase {
     }
 
     func testNoModeWhenMissingOrNotSelectable() {
-        let id = "com.nyanako.inputmethod.shanjie"
+        let id = "io.github.1cscar.inputmethod.autokey"
         XCTAssertNil(InstallerFlow.modeIndex([(nil, false), ("\(id).eten", true)], bundleID: id))
         XCTAssertNil(InstallerFlow.modeIndex([("\(id).zhuyin", false)], bundleID: id))
         XCTAssertNil(InstallerFlow.modeIndex([("other.zhuyin", true)], bundleID: id))

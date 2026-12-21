@@ -171,7 +171,7 @@ public final class SampleCandidateBar: NSView {
 
     public init() {
         let row = GridView()
-        let update = CandidateCells().update(candidates: ["善", "解", "輸入法"], notes: [nil, nil, nil], selected: 0, first: 0, columns: 0)
+        let update = CandidateCells().update(candidates: ["明天", "每天", "媒體"], notes: [nil, nil, nil], selected: -1, first: 0, columns: 0, preselect: true)
         var x = Metrics.barInset
         for cell in update.cells {
             cell.setFrameOrigin(NSPoint(x: x, y: (Metrics.barHeight - Metrics.capsuleHeight) / 2))

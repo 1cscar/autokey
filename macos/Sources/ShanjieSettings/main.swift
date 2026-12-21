@@ -3,7 +3,7 @@ import Darwin
 import ShanjieSettingsKit
 import SwiftUI
 
-// 善解設定.app (SETTINGS-PROC-1): the settings window in its own process, so the input method never loads SwiftUI. The input method
+// autokey 設定.app (SETTINGS-PROC-1): the settings window in its own process, so the input method never loads SwiftUI. The input method
 // starts it with posix_spawn: fd 0 is the input method's events, fd 1 this program's commands, fd 2 /dev/null, no environment. It
 // owns no setting: it reads none and writes no preference or container file; every value comes in a snapshot and every control
 // goes out as a command. It ends when its window closes, when fd 0 reaches EOF (the input method is gone) or a write gets EPIPE.
@@ -42,7 +42,7 @@ final class RemoteBackend: SettingsBackend {
 /// before an update, which started a newer settings program, is caught at the handshake. `dev` when absent (swift run, tests).
 let buildID = (Bundle.main.object(forInfoDictionaryKey: "ShanjieBuildID") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "dev"
 
-/// A non-activating panel (SETTINGS-PROC-1 §9, erratum 1): it takes the keyboard without activating this program, so 善解設定…
+/// A non-activating panel (SETTINGS-PROC-1 §9, erratum 1): it takes the keyboard without activating this program, so autokey 設定…
 /// gives a window that can be typed into at once while the frontmost app stays as it is. No main menu (an accessory program):
 /// ⌘W and ⌘Q close it, and the text field's editing keys are sent to the first responder here.
 final class SettingsPanel: NSPanel {
@@ -136,7 +136,7 @@ final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func mismatch() {
         let alert = NSAlert()
         alert.messageText = "請重新開啟輸入法"
-        alert.informativeText = "善解已更新，請切換到別的輸入法再切回善解，或登出再登入。"
+        alert.informativeText = "autokey 已更新，請切換到別的輸入法再切回 autokey，或登出再登入。"
         alert.window.level = .floating
         alert.runModal()
         exit(0)
@@ -163,35 +163,18 @@ final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DispatchQueue.main.async { exit(0) }
     }
 
-    /// The glass runs under the title bar (docs/spec/macos-shell.md §9.2). 32 pt on the machine (review probe).
-    static let titleBarHeight = NSWindow.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled, .closable]).height - 100
-
     private func makeWindow() -> SettingsPanel {
-        // The system's frosted material behind the content, never around it; the SwiftUI form sits on top with its own background hidden.
-        let glass = NSVisualEffectView()
-        glass.material = SettingsWindowStyle.backgroundMaterial
-        glass.blendingMode = .behindWindow
-        glass.state = .active
-        let host = NSHostingView(rootView: SettingsForm(model: model, appLabels: appLabels, navigation: navigation))
-        host.safeAreaRegions = []
+        let host = NSHostingController(rootView: SettingsForm(model: model, appLabels: appLabels, navigation: navigation))
+        // The page's name and the sidebar's own title bar area come from SwiftUI; the size stays the window's.
+        host.sceneBridgingOptions = [.title, .toolbars]
         host.sizingOptions = []
-        let container = NSView()
-        let layers: [(NSView, CGFloat)] = [(glass, 0), (host, Self.titleBarHeight)]
-        for (v, top) in layers {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(v)
-            NSLayoutConstraint.activate([
-                v.leadingAnchor.constraint(equalTo: container.leadingAnchor), v.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                v.topAnchor.constraint(equalTo: container.topAnchor, constant: top), v.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            ])
-        }
-        let w = SettingsPanel(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
+        let w = SettingsPanel(contentRect: .zero, styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
                               backing: .buffered, defer: false)
-        w.titlebarAppearsTransparent = true
-        w.contentView = container
-        w.title = "善解設定"
-        w.isOpaque = false
-        w.backgroundColor = .clear
+        w.contentViewController = host
+        w.title = "autokey 設定"
+        w.toolbarStyle = .unified
+        w.contentMinSize = NSSize(width: SettingsForm.width, height: 360)
+        w.contentMaxSize = NSSize(width: SettingsForm.width, height: .greatestFiniteMagnitude)
         w.isReleasedWhenClosed = false
         w.isRestorable = false
         // Above ordinary app windows (docs/spec/macos-shell.md §9.1); the input method's import panel is one level higher.

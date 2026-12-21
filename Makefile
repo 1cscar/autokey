@@ -5,13 +5,11 @@
 
 SWIFT_OUT := macos/.build/out
 # The bundle folders (docs/spec/macos-shell.md §1.3, docs/spec/install-and-update.md §2.1, §2.6, §6.1): APP_NAME for the shipping bundle ID,
-# DEV_APP_NAME for any other (the default local build and the selftest's throwaway IDs). LEGACY_APP_NAME is the earlier name,
-# still cleaned up by clean-bundle.
-APP_NAME := 善解輸入法.app
-DEV_APP_NAME := 善解（開發版）.app
-LEGACY_APP_NAME := shanjie.app
-INSTALLER_NAME := 安裝善解輸入法.app
-SHIPPING_ID := com.nyanako.inputmethod.shanjie
+# DEV_APP_NAME for any other (the default local build and the selftest's throwaway IDs).
+APP_NAME := autokey.app
+DEV_APP_NAME := autokey-dev.app
+INSTALLER_NAME := 安裝 autokey.app
+SHIPPING_ID := io.github.1cscar.inputmethod.autokey
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 rust:
@@ -20,7 +18,7 @@ rust:
 build: rust
 	@$(call relink_if_stale,Debug)
 	@$(call rebuild_if_header_stale,Debug)
-	swift build --package-path macos --force-resolved-versions
+	swift build --package-path macos
 
 # Everything, in the order it always ran. docs/spec/release-and-ci.md §7 says which part a change runs before a commit. CI runs cargo test, swift test
 # and only part of test-python, so any Python change runs test-python locally.
@@ -114,63 +112,62 @@ test-swift: rust
 	cargo build --release --locked -p cli --bin shanjie-eval
 	@$(call relink_if_stale,Debug)
 	@$(call rebuild_if_header_stale,Debug)
-	swift test --package-path macos --force-resolved-versions
+	swift test --package-path macos
 
 # The timing build's tests (docs/spec/semantic-rerank.md §8.6): the same suite with the SHANJIE_TIMING blocks compiled in, so it runs more tests.
 test-swift-timing: rust
 	cargo build --release --locked -p cli --bin shanjie-eval
 	@$(call relink_if_stale,Debug)
 	@$(call rebuild_if_header_stale,Debug)
-	swift test --package-path macos --force-resolved-versions -Xswiftc -DSHANJIE_TIMING
+	swift test --package-path macos -Xswiftc -DSHANJIE_TIMING
 
 # build/$(DEV_APP_NAME) with the development bundle ID by default; build/$(APP_NAME) with
-# `make bundle BUNDLE_ID=com.nyanako.inputmethod.shanjie` (scripts/build-app.sh reads BUNDLE_ID and OUT_DIR from the
-# environment; make exports command-line variables to it). Both are sandboxed: build only, do not run them locally until CI
-# has shown that a build without a migration list moves no data (docs/spec/install-and-update.md §2.6).
+# `make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey` (scripts/build-app.sh reads BUNDLE_ID and OUT_DIR from the
+# environment; make exports command-line variables to it). Both are sandboxed: neither moves data of an
+# earlier version (docs/spec/install-and-update.md §2.6).
 bundle: rust
 	@$(call relink_if_stale,Release)
 	@$(call rebuild_if_header_stale,Release)
 	scripts/build-app.sh
 
 # The installer (docs/spec/install-and-update.md §5.2, §7.1, §7.2) around the existing build/$(APP_NAME), the shipping-ID build only
-# (run `make bundle BUNDLE_ID=com.nyanako.inputmethod.shanjie` first; not rebuilt here, so the app check-app.sh verified is
+# (run `make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey` first; not rebuilt here, so the app check-app.sh verified is
 # the one wrapped), zipped the way release.yml zips it. Before packaging, the bundle must carry the shipping ID and pass
 # scripts/check-entitlements.sh. Never launched; scripts/check-installer.sh inspects it.
 installer:
-	@[ -d 'build/$(APP_NAME)' ] || { echo "error: build/$(APP_NAME) is missing; run make bundle BUNDLE_ID=com.nyanako.inputmethod.shanjie first (the installer wraps only the shipping-ID build)" >&2; exit 1; }
+	@[ -d 'build/$(APP_NAME)' ] || { echo "error: build/$(APP_NAME) is missing; run make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey first (the installer wraps only the shipping-ID build)" >&2; exit 1; }
 	@[ "$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' 'build/$(APP_NAME)/Contents/Info.plist' 2>/dev/null)" = '$(SHIPPING_ID)' ] || { echo "error: build/$(APP_NAME) does not have the bundle ID $(SHIPPING_ID); run make bundle BUNDLE_ID=$(SHIPPING_ID)" >&2; exit 1; }
 	scripts/check-entitlements.sh 'build/$(APP_NAME)'
 	@V=$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' 'build/$(APP_NAME)/Contents/Info.plist'); \
-	rm -f build/bopomola-$$V-macos.zip; \
-	ditto -c -k --keepParent 'build/$(APP_NAME)' build/bopomola-$$V-macos.zip; \
-	SHANJIE_VERSION=$$V scripts/build-installer.sh build build/bopomola-$$V-macos.zip
+	rm -f build/autokey-$$V-macos.zip; \
+	ditto -c -k --keepParent 'build/$(APP_NAME)' build/autokey-$$V-macos.zip; \
+	SHANJIE_VERSION=$$V scripts/build-installer.sh build build/autokey-$$V-macos.zip
 
 # The selftest from the configuration that ships: release, sandboxed, inside a .app, run from the bundle's own Resources. The
-# bundle ID is the one knob and is always a throwaway ID with no migration list (CI passes one per run); the shipping ID's
-# selftest runs only in CI, in scripts/test-sandbox-migration.sh and check-app.sh (docs/spec/install-and-update.md §10.2). Nothing is
+# bundle ID is the one knob and is always a throwaway ID (CI passes one per run); the shipping ID's
+# selftest runs only in CI, in check-app.sh (docs/spec/install-and-update.md §10.2). Nothing is
 # installed or registered. The selftest itself writes no files or preferences, but its first run in the sandbox creates
-# ~/Library/Containers/<that ID> (docs/spec/macos-shell.md §6). Until CI has shown that a build without a migration list
-# moves no data, this is not run on a developer machine (docs/spec/install-and-update.md §2.6).
-SELFTEST_BUNDLE_ID ?= com.nyanako.inputmethod.shanjie.selftest
+# ~/Library/Containers/<that ID> (docs/spec/macos-shell.md §6).
+SELFTEST_BUNDLE_ID ?= io.github.1cscar.inputmethod.autokey.selftest
 # The folder the ID builds into, by the same rule as scripts/build-app.sh (the shipping ID, else the development name).
 SELFTEST_APP = build/selftest/$(if $(filter $(SHIPPING_ID),$(SELFTEST_BUNDLE_ID)),$(APP_NAME),$(DEV_APP_NAME))
 selftest-bundled: rust
 	@$(call relink_if_stale,Release)
 	@$(call rebuild_if_header_stale,Release)
 	BUNDLE_ID=$(SELFTEST_BUNDLE_ID) OUT_DIR=build/selftest scripts/build-app.sh
-	'$(SELFTEST_APP)/Contents/MacOS/shanjie' --selftest
+	'$(SELFTEST_APP)/Contents/MacOS/autokey' --selftest
 
-# Unregisters the local bundles, under the current and the legacy name, from LaunchServices
+# Unregisters the local bundles, from LaunchServices
 # (errors ignored: usually never registered or not there) and deletes them, with the entitlement files build-app.sh writes
-# next to them. Every OUT_DIR used here and in ci.yml: build, build/selftest, build/default, build/nomanifest. Touches
+# next to them. Every OUT_DIR used here and in ci.yml: build, build/selftest, build/default. Touches
 # nothing else.
-CLEAN_DIRS := build build/selftest build/default build/nomanifest
-CLEAN_APPS := $(foreach d,$(CLEAN_DIRS),$(d)/$(APP_NAME) $(d)/$(DEV_APP_NAME) $(d)/$(LEGACY_APP_NAME)) build/$(INSTALLER_NAME)
+CLEAN_DIRS := build build/selftest build/default
+CLEAN_APPS := $(foreach d,$(CLEAN_DIRS),$(d)/$(APP_NAME) $(d)/$(DEV_APP_NAME))
 clean-bundle:
-	@for a in $(CLEAN_APPS); do \
+	@for a in $(CLEAN_APPS) 'build/$(INSTALLER_NAME)'; do \
 		echo "$(LSREGISTER) -u $$a"; $(LSREGISTER) -u "$$a" 2>/dev/null || true; \
 	done
-	rm -rf $(CLEAN_APPS) build/bopomola-*.zip build/shanjie-*.zip
+	rm -rf $(CLEAN_APPS) 'build/$(INSTALLER_NAME)' build/autokey-*.zip
 	rm -f $(foreach d,$(CLEAN_DIRS),$(d)/.entitlements-*.plist)
 
 # SwiftPM may not treat the Rust staticlib as an input. Measured 2026-10-03 with Swift 6.4: it

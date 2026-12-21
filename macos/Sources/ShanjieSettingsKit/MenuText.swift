@@ -25,6 +25,19 @@ public enum MenuText {
     /// The Shift-toggle switch in the settings window and the line under it (docs/spec/keys-and-composition.md §9.1).
     public static let shiftToggle = "單按 Shift 切換中英"
     public static let shiftToggleNote = "單按一下 Shift 在中文和英文之間切換（用哪一側可以在下面選），游標旁會短暫顯示「英」或「中」，換 App 或停打一陣子後開始打字時也會顯示。每個 App 各自記住；組字區有字時，之後打的字母接在後面當英文；倚天鍵盤或開著可省略韻母時，會先送出組字區。中英混打關著，或用倚天鍵盤、開著可省略韻母時，還沒打完的注音會丟掉。"
+    /// 手機式 (docs/spec/mobile-scheme.md): the settings window's words, as in the Windows version where they are the same.
+    public static let mobile = "手機式"
+    public static let completeZhuyin = "完整注音"
+    public static let inputHabit = "輸入方式"
+    public static let mobileNote = "每個字只打第一個注音就出候選；空白鍵送出第一個，Tab 換下一個。漢語拼音也適用，雙拼不適用。"
+    public static let completeNote = "打完整的注音，自動選字；空白鍵是一聲，按 ↓ 選字。"
+    public static let mobileShiftNote = "換 App 或停打一陣子後開始打字時，游標旁會短暫顯示「英」或「中」。每個 App 各自記住。"
+    public static let switchNote = "切換輸入法照系統的方式：選單列圖示、Control+空白鍵、地球鍵或大寫鎖定鍵，autokey 不攔截。"
+    public static let englishCandidates = "英文候選字"
+    public static let englishCandidatesNote = "切到英文時打字母就列出單字；空白鍵送出打的字，Tab 選下一個。密碼欄與終端機不使用。"
+    public static let userWords = "自訂詞"
+    public static let editUserWords = "編輯…"
+    public static let userWordsNote = "每行一個詞與它的注音，存檔後下次開始打字就會生效。只在手機式使用。"
     /// The picker under the switch (docs/spec/keys-and-composition.md §9.1) and its three choices.
     public static let shiftSide = "用哪一側的 Shift"
     public static let shiftSideBoth = "左右都可"
@@ -54,7 +67,7 @@ public enum MenuText {
     public static let shuangpinReset = "恢復預設"
     /// The open panel's confirm button.
     public static let shuangpinImportPrompt = "匯入"
-    public static let shuangpinNote = "可匯入 vChewing、Fcitx5、Rime 的雙拼方案檔或善解自己的 JSON（64 KB 以內）。切回內建方案時保留匯入的檔案；按「恢復預設」才刪除並改回微軟雙拼。"
+    public static let shuangpinNote = "可匯入 vChewing、Fcitx5、Rime 的雙拼方案檔或 autokey 自己的 JSON（64 KB 以內）。切回內建方案時保留匯入的檔案；按「恢復預設」才刪除並改回微軟雙拼。"
     public static func shuangpinCustomFile(_ name: String) -> String { "自訂方案：\(name)" }
     /// One fixed message per failure (R2: no path, name, length or system error).
     public static func shuangpinError(_ f: ShuangpinImportFailure) -> String {
@@ -68,7 +81,7 @@ public enum MenuText {
     public static let halfPunctPinyinNote = "漢語拼音下 = 用於候選翻頁（組字區空時直接送出半形）。"
     /// The spacing toggle in the settings window and the line under it (docs/spec/english-mixed.md §9, §11).
     public static let spacing = "中英文之間自動加空格"
-    public static let spacingNote = "在漢字和半形英文、數字之間自動加一個空格（俗稱「盤古之白」）。只改善解送出的文字。"
+    public static let spacingNote = "在漢字和半形英文、數字之間自動加一個空格（俗稱「盤古之白」）。只改 autokey 送出的文字。"
     public static let abbreviation = "可省略韻母"
     /// The line under the settings toggle (docs/spec/prediction.md §6; English mixing does not act while it is on: no shadow, ASCII
     /// is not sent to the core).
@@ -94,7 +107,7 @@ public enum MenuText {
     public static let packsHeader = "已開啟的詞包"
     /// No app name in the title (docs/spec/macos-shell.md §5.3).
     public static let appChat = "這個 App 用聊天設定"
-    public static let settings = "善解設定…"
+    public static let settings = "autokey 設定…"
     public static let clear = "清除選字記憶…"
     public static let excludeBackup = "不要備份選字記憶"
     public static let unavailable = "選字記憶無法存檔"

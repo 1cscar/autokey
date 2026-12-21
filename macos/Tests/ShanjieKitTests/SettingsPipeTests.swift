@@ -210,7 +210,7 @@ final class SettingsPipeTests: XCTestCase {
     /// The diagnostics preview always fits the settings program's line cap (security review F5): the header and the newest
     /// entries stay.
     func testTheDiagnosticsPreviewFitsTheLineCap() {
-        let header = "shanjie 1.3.0 macOS 26.0.0 exported 2026-12-17T00:00:00Z"
+        let header = "autokey 1.3.0 macOS 26.0.0 exported 2026-12-17T00:00:00Z"
         let entries = (0..<1000).map { "-\($0).000 deactivate " + String(repeating: "a", count: 255) + " notowner en" }
         let text = ([header] + entries).joined(separator: "\n") + "\n"
         let fitted = SettingsHost.fitted(text, id: 1 << 53)

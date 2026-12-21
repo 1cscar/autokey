@@ -8,18 +8,18 @@ import Security
 /// quoted. Pure: the tests run the built command with /bin/sh against a temporary root they own.
 public enum RootStage {
     public static let systemFolder = "/Library/Input Methods"
-    public static let appName = "善解輸入法.app"
-    /// The requirement the copy must satisfy: the shipping ID, signed by this project's team with a
-    /// Developer ID Application certificate. The two marker fields (the Developer ID intermediate
-    /// CA, 1.2.840.113635.100.6.2.6, and the Developer ID Application leaf, …6.1.13) are hardening:
-    /// the team's OU alone also accepts its Apple Development and Mac App Store
-    /// certificates.
-    public static let requirement =
-        #"anchor apple generic and identifier "com.nyanako.inputmethod.shanjie" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "2LJ882GPY8""#
+    public static let appName = "autokey.app"
+    /// The requirement the copy must satisfy: the shipping ID and exactly the code this installer was built around, by the code directory
+    /// hash of each architecture (scripts/build-installer.sh links them in). autokey has no Developer ID, so there is no signer to name;
+    /// the hash is narrower than a signer would be: nothing but that one build passes.
+    public static func requirement(cdhashes: [String]) -> String? {
+        guard !cdhashes.isEmpty, cdhashes.allSatisfy({ $0.count == 40 && $0.allSatisfy { "0123456789abcdef".contains($0) } }) else { return nil }
+        return #"identifier "io.github.1cscar.inputmethod.autokey" and ("# + cdhashes.map { "cdhash H\"\($0)\"" }.joined(separator: " or ") + ")"
+    }
 
     /// Removes this Mac's copy (docs/spec/install-and-update.md §5.3), shown when "My Account Only" is blocked; the same line
     /// install-ime.sh prints and the website's install page (site/install.html, uninstall) gives.
-    public static let removalCommand = #"sudo rm -rf "/Library/Input Methods/善解輸入法.app" "/Library/Input Methods/.shanjie-previous""#
+    public static let removalCommand = #"sudo rm -rf "/Library/Input Methods/autokey.app" "/Library/Input Methods/.autokey-previous""#
 
     public struct Parameters: Equatable, Sendable {
         /// The input methods folder the copy goes into.
@@ -39,9 +39,9 @@ public enum RootStage {
             self.version = version
         }
 
-        /// The values that ship: /Library/Input Methods, root:wheel (0:0), the Developer ID requirement.
-        public static func production(version: String) -> Parameters {
-            Parameters(root: systemFolder, ownerUID: 0, ownerGID: 0, requirement: RootStage.requirement, version: version)
+        /// The values that ship: /Library/Input Methods, root:wheel (0:0), the bundled build's hashes.
+        public static func production(version: String, requirement: String) -> Parameters {
+            Parameters(root: systemFolder, ownerUID: 0, ownerGID: 0, requirement: requirement, version: version)
         }
     }
 
@@ -77,13 +77,13 @@ public enum RootStage {
         "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
-    /// The shell script, steps 1 to 7. `source` is the folder holding the extracted 善解輸入法.app.
+    /// The shell script, steps 1 to 7. `source` is the folder holding the extracted autokey.app.
     /// The staging folder stays as mktemp made it (0700, root's) until it is removed; owner and
     /// modes are set on the copy inside it only. Nothing that follows a symbolic link runs on the
     /// copy before its signature is verified (`chmod -RN` follows a link one
     /// level, so a planted link made root strip ACLs outside the bundle even when the bundle was
     /// then refused): `chown -R` and `chmod -R <mode>` do not follow links; `--strict` refuses
-    /// links that point out of the bundle; the ACLs are then removed per entry, links skipped. The old .shanjie-previous is moved into the staging
+    /// links that point out of the bundle; the ACLs are then removed per entry, links skipped. The old .autokey-previous is moved into the staging
     /// folder, not deleted, and is deleted with it only once the new copy is in place.
     static func script(source: String, _ p: Parameters) -> String {
         """
@@ -98,7 +98,7 @@ public enum RootStage {
         WANT=\(shellQuote(p.version))
         N=\(shellQuote(appName))
         D="$R/$N"
-        P="$R/.shanjie-previous"
+        P="$R/.autokey-previous"
         S=
         trap '[ -z "$S" ] || /bin/rm -rf "$S"' EXIT
         # Puts the kept previous version back from the staging folder. If that fails, the staging
@@ -127,7 +127,7 @@ public enum RootStage {
         else
           /bin/mkdir -m 755 "$R" && /usr/sbin/chown "$OWNER" "$R" || fail "cannot create $R"
         fi
-        S=$(/usr/bin/mktemp -d "$R/.shanjie-staging.XXXXXX") || { S=; fail "cannot create a staging folder"; }
+        S=$(/usr/bin/mktemp -d "$R/.autokey-staging.XXXXXX") || { S=; fail "cannot create a staging folder"; }
         /usr/bin/ditto --noqtn --noacl "$SRC/$N" "$S/$N" || fail "copy failed"
         /usr/sbin/chown -R "$OWNER" "$S/$N" && /bin/chmod -R u+rwX,go+rX,go-w,ug-s "$S/$N" || fail "cannot set owner and modes"
         /usr/bin/codesign --verify --strict --deep -R="$REQ" "$S/$N" || fail "the copy does not satisfy the signing requirement"

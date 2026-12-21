@@ -22,8 +22,8 @@ package enum EnableCommand {
         package let messages: [String]
     }
 
-    static let waitingMessage = "enable: click Allow when macOS asks whether to let “善解輸入法” enable the input method. Press Ctrl-C at any time to skip waiting and add it in System Settings."
-    private static let settingsSteps = "enable: System Settings > Keyboard > Input Sources > Edit… > + > Chinese (Traditional), choose 善解輸入法 (BopoMola) or 善解（開發版）, then press Add"
+    static let waitingMessage = "enable: click Allow when macOS asks whether to let “autokey” enable the input method. Press Ctrl-C at any time to skip waiting and add it in System Settings."
+    private static let settingsSteps = "enable: System Settings > Keyboard > Input Sources > Edit… > + > Chinese (Traditional), choose autokey or autokey-dev, then press Add"
 
     package static func acceptsArguments(_ arguments: [String]) -> Bool {
         arguments.isEmpty
@@ -45,7 +45,7 @@ package enum EnableCommand {
     ) -> Host? {
         guard let executable = realPath(executablePath),
               let bundle = UpdateHost.host(helper: URL(fileURLWithPath: executable), roots: UpdateHost.roots(home: home)),
-              executable == bundle.path + "/Contents/Helpers/善解輸入法",
+              executable == bundle.path + "/Contents/Helpers/autokey",
               let data = try? Data(contentsOf: bundle.appendingPathComponent("Contents/Info.plist")),
               let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let bundleID = info["CFBundleIdentifier"] as? String else { return nil }
@@ -57,9 +57,9 @@ package enum EnableCommand {
         bundle: URL, bundleID: String, selfIsDeveloperID: Bool, hostSatisfiesRequirement: (URL) -> Bool
     ) -> Host? {
         switch (bundle.lastPathComponent, bundleID) {
-        case ("善解輸入法.app", "com.nyanako.inputmethod.shanjie"):
+        case ("autokey.app", "io.github.1cscar.inputmethod.autokey"):
             guard !selfIsDeveloperID || hostSatisfiesRequirement(bundle) else { return nil }
-        case ("善解（開發版）.app", "com.nyanako.inputmethod.shanjie.dev"):
+        case ("autokey-dev.app", "io.github.1cscar.inputmethod.autokey.dev"):
             guard !selfIsDeveloperID else { return nil }
         default: return nil
         }
@@ -155,9 +155,9 @@ package enum EnableCommand {
     package static func report(_ outcome: Outcome) -> Report {
         switch outcome {
         case .usage:
-            return Report(exitCode: 2, messages: ["usage: 善解輸入法"])
+            return Report(exitCode: 2, messages: ["usage: autokey"])
         case .invalidHost:
-            return Report(exitCode: 1, messages: ["enable: expected 善解輸入法 or 善解（開發版） installed in Library/Input Methods"])
+            return Report(exitCode: 1, messages: ["enable: expected autokey or autokey-dev installed in Library/Input Methods"])
         case .registration(let result):
             var messages: [String] = []
             if result.registerFailed, result.outcome != .registrationFailed {

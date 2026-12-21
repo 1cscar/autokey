@@ -28,6 +28,10 @@ public enum CellMetrics {
     /// that Tab enters the row (it turns into "1" when entered). U+21E5 is the symbol macOS menus use for the Tab key; it is
     /// drawn in the number font and colour for now, and its size, colour and place wait for on-screen rounds.
     public static let tabGlyph = "⇥"
+    /// docs/spec/mobile-scheme.md §8: the preselected item's mark in the number's place, a short accent bar.
+    static let preselectBar = NSSize(width: 3, height: 12)
+    /// The longest candidate text drawn in full; a longer one ends in "…". The panel lowers it when the row would be wider than the screen.
+    public static let maxTextWidth: CGFloat = 240
 }
 
 /// One cell of the bar or grid: number, candidate, optional name, all drawn in `draw(_:)`. The
@@ -53,7 +57,22 @@ public final class CandidateCell: NSView {
     /// The least room the number gets (the bar's first cell: wide enough for both "1" and `tabGlyph`, so the candidate does not
     /// move when the prediction row is entered or left).
     private let minNumberWidth: CGFloat
-    private let candidateWidth: CGFloat, nameWidth: CGFloat
+    /// The candidate's own width, and the room it gets (`textLimit`).
+    private let naturalWidth: CGFloat, nameWidth: CGFloat
+    private var candidateWidth: CGFloat { min(naturalWidth, textLimit) }
+    /// The item Space takes while nothing is selected (docs/spec/mobile-scheme.md §8): a faint capsule and an accent bar, never the selection's colour.
+    public private(set) var isPreselected: Bool
+    /// The room for the candidate's text; the owner of the row sets it so that the row fits the screen.
+    public var textLimit = CellMetrics.maxTextWidth {
+        didSet {
+            guard textLimit != oldValue else { return }
+            contentWidth = Self.width(numberWidth: numberWidth, candidateWidth: candidateWidth, nameWidth: nameWidth, hasNote: note != nil)
+            needsDisplay = true
+        }
+    }
+    /// The content's width without the candidate's text, and the text's room before any limit of the row.
+    public var chromeWidth: CGFloat { contentWidth - candidateWidth }
+    public var textWidth: CGFloat { min(naturalWidth, CellMetrics.maxTextWidth) }
     /// The width the content needs (number, candidate, name), whatever the frame is now: the vertical window stretches every
     /// cell to the row's width, so the layout code reads this, never `frame.width`.
     public private(set) var contentWidth: CGFloat
@@ -82,7 +101,7 @@ public final class CandidateCell: NSView {
     static let numberSlot: CGFloat = ((1...9).map(String.init) + [CellMetrics.tabGlyph]).map { measure($0, CellMetrics.numberFont) }.max() ?? 0
 
     /// The room of the bar's first cell: "1" or `tabGlyph`, whichever is wider.
-    static let firstCellNumberRoom: CGFloat = ["1", CellMetrics.tabGlyph].map { measure($0, CellMetrics.numberFont) }.max() ?? 0
+    static let firstCellNumberRoom: CGFloat = ["1", "2", CellMetrics.tabGlyph].map { measure($0, CellMetrics.numberFont) }.max() ?? 0
 
     private var numberRoom: CGFloat {
         fixedNumberSlot ? Self.numberSlot : max(Self.measure(numberText, CellMetrics.numberFont), minNumberWidth)
@@ -96,7 +115,7 @@ public final class CandidateCell: NSView {
     /// The cell is as wide as its content; `showsNumber` false keeps the number's room but hides it
     /// (grid rows other than the selected one, so the rows line up).
     init(position: Int, numberText: String, showsNumber: Bool, text: String, note: String?, selected: Bool,
-         fixedNumberSlot: Bool = false, minNumberWidth: CGFloat = 0) {
+         fixedNumberSlot: Bool = false, minNumberWidth: CGFloat = 0, preselected: Bool = false) {
         self.fixedNumberSlot = fixedNumberSlot
         self.minNumberWidth = minNumberWidth
         self.position = position
@@ -105,16 +124,17 @@ public final class CandidateCell: NSView {
         self.text = text
         self.note = note
         self.isSelected = selected
+        isPreselected = preselected
         numberWidth = fixedNumberSlot ? Self.numberSlot : max(Self.measure(numberText, CellMetrics.numberFont), minNumberWidth)
-        candidateWidth = Self.measure(text, CellMetrics.candidateFont)
+        naturalWidth = Self.measure(text, CellMetrics.candidateFont)
         nameWidth = note.map { Self.measure($0, CellMetrics.nameFont) } ?? 0
-        let width = Self.width(numberWidth: numberWidth, candidateWidth: candidateWidth, nameWidth: nameWidth, hasNote: note != nil)
+        let width = Self.width(numberWidth: numberWidth, candidateWidth: min(naturalWidth, CellMetrics.maxTextWidth), nameWidth: nameWidth, hasNote: note != nil)
         contentWidth = width
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: CellMetrics.capsuleHeight))
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(note.map { text + " " + $0 } ?? text)
-        setAccessibilitySelected(selected)
+        setAccessibilitySelected(selected || preselected)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -124,15 +144,16 @@ public final class CandidateCell: NSView {
 
     /// Refreshes everything about the cell that can differ between two outputs showing the same
     /// candidate: its position, whether it is selected, and whether the number shows.
-    func update(position: Int, selected: Bool, showsNumber: Bool) {
+    func update(position: Int, selected: Bool, showsNumber: Bool, preselected: Bool = false) {
         self.position = position
         if showsNumber != self.showsNumber {
             self.showsNumber = showsNumber
             needsDisplay = true
         }
-        if selected != isSelected {
+        if selected != isSelected || preselected != isPreselected {
             isSelected = selected
-            setAccessibilitySelected(selected)
+            isPreselected = preselected
+            setAccessibilitySelected(selected || preselected)
             needsDisplay = true
         }
     }
@@ -151,14 +172,35 @@ public final class CandidateCell: NSView {
         if isSelected {
             NSColor.controlAccentColor.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+        } else if isPreselected {
+            NSColor.labelColor.withAlphaComponent(0.10).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+            // 增加對比: the capsule's edge as a line.
+            if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+                NSColor.labelColor.setStroke()
+                NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: bounds.height / 2, yRadius: bounds.height / 2).stroke()
+            }
+            let bar = CellMetrics.preselectBar
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: NSRect(x: CellMetrics.numberLeading + (numberWidth - bar.width) / 2 + 1, y: (bounds.height - bar.height) / 2,
+                                             width: bar.width, height: bar.height), xRadius: bar.width / 2, yRadius: bar.width / 2).fill()
         }
         func put(_ s: String, _ font: NSFont, _ h: CGFloat, _ color: NSColor, x: CGFloat) {
             let y = ((bounds.height - h) / 2).rounded()
-            s.draw(at: NSPoint(x: x, y: y), withAttributes: [.font: font, .foregroundColor: isSelected ? NSColor.white : color])
+            s.draw(at: NSPoint(x: x, y: y), withAttributes: [.font: font, .foregroundColor: isSelected ? NSColor.alternateSelectedControlTextColor : color])
         }
         if showsNumber { put(numberText, CellMetrics.numberFont, Self.numberHeight, .secondaryLabelColor, x: CellMetrics.numberLeading) }
         let cx = candidateMinX
-        put(text, CellMetrics.candidateFont, Self.candidateHeight, .labelColor, x: cx)
+        if naturalWidth <= textLimit {
+            put(text, CellMetrics.candidateFont, Self.candidateHeight, .labelColor, x: cx)
+        } else {
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byTruncatingTail
+            let color = isSelected ? NSColor.alternateSelectedControlTextColor : .labelColor
+            text.draw(with: NSRect(x: cx, y: ((bounds.height - Self.candidateHeight) / 2).rounded(), width: candidateWidth, height: Self.candidateHeight),
+                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                      attributes: [.font: CellMetrics.candidateFont, .foregroundColor: color, .paragraphStyle: style])
+        }
         if let note { put(note, CellMetrics.nameFont, Self.nameHeight, .secondaryLabelColor, x: cx + candidateWidth + CellMetrics.candidateToName) }
     }
 
@@ -167,6 +209,22 @@ public final class CandidateCell: NSView {
     public override func mouseDown(with event: NSEvent) { click() }
     /// What a mouse-down does; also the tests' way to click.
     public func click() { if !ignoresMouse { onClick?(position) } }
+}
+
+/// How much room each candidate's text gets so that a row fits (docs/spec/mobile-scheme.md §8): the longest are cut first, all to one width.
+public enum CandidateFit {
+    /// `texts`: the text room each column asks for. `rest`: everything else in the row. `nil`: it fits as it is.
+    public static func limit(texts: [CGFloat], rest: CGFloat, available: CGFloat) -> CGFloat? {
+        var room = max(available - rest, 0)
+        guard texts.reduce(0, +) > room else { return nil }
+        let sorted = texts.sorted()
+        for (i, w) in sorted.enumerated() {
+            let share = room / CGFloat(sorted.count - i)
+            if w > share { return max(share.rounded(.down), 24) }
+            room -= w
+        }
+        return nil
+    }
 }
 
 /// The cells of the candidate bar or grid and the decision which of them survive the next output
@@ -199,8 +257,9 @@ public final class CandidateCells {
     /// number a fixed slot. Off (the bar and the grid), the number is part of the key and sizes its own cell as before.
     /// `numbered` false (the English-run hint, docs/spec/english-mixed.md §4.6): the cells have no number at all, so no room is kept
     /// for one either (an empty number text, and no fixed slot).
+    /// `preselect` (docs/spec/mobile-scheme.md §8): with nothing selected the first item is the one Space takes, and the Tab glyph is on the second.
     public func update(candidates: [String], notes: [String?], selected: Int, first newFirst: Int, columns newColumns: Int,
-                       renumber: Bool = false, numbered: Bool = true) -> Update {
+                       renumber: Bool = false, numbered: Bool = true, preselect: Bool = false) -> Update {
         let grid = newColumns > 0
         let selectedRow = grid ? selected / newColumns : 0
         // Candidate at global index g sat at old position g - first.
@@ -214,7 +273,8 @@ public final class CandidateCells {
         for (i, text) in candidates.enumerated() {
             // docs/spec/prediction.md §8: the not-entered prediction row (no selection, never a grid) shows the Tab glyph where the
             // first cell's number goes.
-            let tab = numbered && selected < 0 && i == 0
+            let ready = preselect && selected < 0 && !grid
+            let tab = numbered && selected < 0 && i == (ready ? 1 : 0)
             let numberText = numbered ? (tab ? CellMetrics.tabGlyph : String(grid ? i % newColumns + 1 : i + 1)) : ""
             let shows = tab || (selected >= 0 && (!grid || i / newColumns == selectedRow))
             let old = newFirst + i - first
@@ -225,14 +285,14 @@ public final class CandidateCells {
                renumber || cells[old].numberText == numberText || (!grid && old == i) {
                 let cell = cells[old]
                 cell.setNumber(numberText)
-                cell.update(position: i, selected: i == selected, showsNumber: shows)
+                cell.update(position: i, selected: i == selected, showsNumber: shows, preselected: ready && i == 0)
                 next.append(cell)
                 reused.append(true)
                 kept.insert(ObjectIdentifier(cell))
             } else {
                 let cell = CandidateCell(position: i, numberText: numberText, showsNumber: shows, text: text,
                                          note: notes[i], selected: i == selected, fixedNumberSlot: renumber && numbered,
-                                         minNumberWidth: numbered && !grid && i == 0 ? CandidateCell.firstCellNumberRoom : 0)
+                                         minNumberWidth: numbered && !grid && (i == 0 || preselect && i == 1) ? CandidateCell.firstCellNumberRoom : 0, preselected: ready && i == 0)
                 cell.onClick = { [weak self] position in self?.onSelect?(position) }
                 next.append(cell)
                 reused.append(false)

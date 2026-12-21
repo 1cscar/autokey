@@ -11,7 +11,7 @@ final class UpdatesTests: XCTestCase {
     private let day = Updates.interval
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    /// `opens` counts launches of 善解更新; `events` records the order of closing the settings window and launching it.
+    /// `opens` counts launches of autokey 更新; `events` records the order of closing the settings window and launching it.
     final class Counter {
         var probes = 0, events: [String] = []
         var opens: Int { events.filter { $0 == "launch" }.count }
@@ -30,15 +30,15 @@ final class UpdatesTests: XCTestCase {
     /// The 關於 page's note follows the folder the bundle sits in: the system's one names the password prompt, any other says no
     /// password, and (with U2) points to the installer's 「這台 Mac」.
     func testLocationNote() {
-        XCTAssertEqual(UpdateText.location(bundleURL: URL(fileURLWithPath: "/Library/Input Methods/善解輸入法.app")), UpdateText.locationSystem)
-        XCTAssertTrue(UpdateText.locationSystem.contains("善解更新 wants permission to update 善解輸入法."))
+        XCTAssertEqual(UpdateText.location(bundleURL: URL(fileURLWithPath: "/Library/Input Methods/autokey.app")), UpdateText.locationSystem)
+        XCTAssertTrue(UpdateText.locationSystem.contains("autokey 更新 wants permission to update autokey."))
         // The dialog itself is the system's (Chinese on a Chinese system); only that line is Sparkle's fixed English.
         XCTAssertTrue(UpdateText.locationSystem.contains("請你輸入密碼來允許更新；框裡有一行說明固定是英文"))
-        for path in ["/Users/a/Library/Input Methods/善解輸入法.app", "/Users/a/Desktop/善解輸入法.app",
-                     "/Library/Input Methods/sub/善解輸入法.app"] {
+        for path in ["/Users/a/Library/Input Methods/autokey.app", "/Users/a/Desktop/autokey.app",
+                     "/Library/Input Methods/sub/autokey.app"] {
             XCTAssertEqual(UpdateText.location(bundleURL: URL(fileURLWithPath: path)), UpdateText.locationUser, path)
         }
-        XCTAssertTrue(UpdateText.locationUser.contains("系統會暫時停用善解"))
+        XCTAssertTrue(UpdateText.locationUser.contains("系統會暫時停用 autokey"))
         XCTAssertTrue(UpdateText.locationUser.hasSuffix("請重新下載安裝程式並選「這台 Mac」。"), "U2 ships the installer's 這台 Mac")
     }
 
@@ -124,7 +124,7 @@ final class UpdatesTests: XCTestCase {
         XCTAssertEqual(c.probes, 1, "ignored while checking")
         XCTAssertEqual(c.opens, 0, "our own silent check has no Sparkle window to bring up")
         u.finished(.available, version: "0.4.9")
-        XCTAssertEqual(c.events, ["close", "launch"], "confirmed: the settings window closes, then 善解更新 opens")
+        XCTAssertEqual(c.events, ["close", "launch"], "confirmed: the settings window closes, then autokey 更新 opens")
         XCTAssertEqual(u.available, "0.4.9")
 
         u.install(now: now)
@@ -147,7 +147,7 @@ final class UpdatesTests: XCTestCase {
         XCTAssertEqual(dc.opens, 0)
     }
 
-    /// A press while the input method's Sparkle session runs starts no check and opens 善解更新 again (it checks by itself;
+    /// A press while the input method's Sparkle session runs starts no check and opens autokey 更新 again (it checks by itself;
     /// already running, LaunchServices only activates it).
     func testInstallWhileBusyFocuses() {
         let (u, c) = updates(answer: .busy)
@@ -194,7 +194,7 @@ final class UpdatesTests: XCTestCase {
 
     /// Only an app bundle marked as a release or an update test build starts the updater; a local build never does.
     func testUpdaterRunsOnlyFromAReleaseOrTestBundle() {
-        let app = URL(fileURLWithPath: "/Users/x/Library/Input Methods/善解輸入法.app")
+        let app = URL(fileURLWithPath: "/Users/x/Library/Input Methods/autokey.app")
         XCTAssertTrue(Updates.runsUpdater(bundleURL: app, build: "release"))
         XCTAssertTrue(Updates.runsUpdater(bundleURL: app, build: "test"))
         XCTAssertFalse(Updates.runsUpdater(bundleURL: app, build: "local"), "a local build never reads the production feed")
@@ -331,7 +331,7 @@ final class UpdatesTests: XCTestCase {
         XCTAssertFalse(u.showsPermissionLine)
     }
 
-    /// A click on the notification while the background check runs is kept: when that check finds a newer version, 善解更新 opens.
+    /// A click on the notification while the background check runs is kept: when that check finds a newer version, autokey 更新 opens.
     func testInstallDuringARunningCheckIsKept() {
         let (u, c) = updates()
         var posted: [String] = []
@@ -343,7 +343,7 @@ final class UpdatesTests: XCTestCase {
         XCTAssertEqual(c.opens, 0)
         u.finished(.available, version: "0.8.0")
         XCTAssertEqual(c.events, ["close", "launch"])
-        XCTAssertEqual(posted, [])  // 善解更新 opened: no second notification replacing the clicked one
+        XCTAssertEqual(posted, [])  // autokey 更新 opened: no second notification replacing the clicked one
     }
 
     /// Up to date clears the update notification left in Notification Center; other results leave it.
@@ -383,9 +383,9 @@ final class UpdatesTests: XCTestCase {
 
     /// The fixed strings of the notification and the 關於 page.
     func testNotificationText() {
-        XCTAssertEqual(UpdateText.notificationTitle("0.8.0"), "善解有新版本 0.8.0")
+        XCTAssertEqual(UpdateText.notificationTitle("0.8.0"), "autokey 有新版本 0.8.0")
         XCTAssertEqual(UpdateText.notificationBody, "按這裡更新；也可以從輸入選單更新。")
-        XCTAssertEqual(UpdateText.permissionOff, "系統設定裡關閉了善解的通知")
+        XCTAssertEqual(UpdateText.permissionOff, "系統設定裡關閉了 autokey 的通知")
         XCTAssertEqual(UpdateText.openNotificationSettings, "打開通知設定")
     }
 }

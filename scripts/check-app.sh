@@ -4,41 +4,32 @@
 # (TISCreateInputSourceList), never registered or enabled, and the app is never launched as an
 # input method: it runs only with `--selftest` and with arguments it must refuse.
 #
-# docs/spec/install-and-update.md §2.1, §2.6, §6.1: the bundle is sandboxed, so check 6 creates the bundle ID's container on its first run, and for
-# the shipping ID moves the user's learning data and preferences into it. Outside CI (CI is not `true`) check 6 therefore
-# refuses a shipping-ID build and exits non-zero: an ad-hoc local build must not create the shipping container first.
-# SKIP_RUN=1 runs checks 2 and 3 only, never executes the bundle, and exits 0 when they pass (any ID). Until CI has shown
-# that a build without a migration list moves no data, run this locally only with SKIP_RUN=1 (docs/spec/install-and-update.md §2.6).
+# The bundle is sandboxed, so check 6 creates the bundle ID's container on its first run; outside CI it therefore refuses the
+# shipping ID. SKIP_RUN=1 runs checks 2 and 3 only and never executes the bundle.
 #
 #   [EXPECTED_BUNDLE_ID=<id>] [SKIP_RUN=1] scripts/check-app.sh [app]
 #
 # EXPECTED_BUNDLE_ID defaults to the shipping ID; the folder and names follow from it (the table in docs/spec/install-and-update.md
 # §2.1, the same as scripts/build-app.sh). The app defaults to build/<folder>.
 #
-# The Sparkle keys are compared with the production values below (docs/spec/install-and-update.md §10.2). An update
-# test build (scripts/build-app.sh with SHANJIE_UPDATE_TEST_FEED and SHANJIE_UPDATE_TEST_KEY) passes only when the same two
-# variables are set here, and never with the production key. The update build marker (Info.plist ShanjieUpdateBuild) must be
-# `local` by default, `test` for an update test build, and `release` with SHANJIE_RELEASE_BUILD=1 (a build from release.yml).
+# autokey has no updater: no Sparkle, no feed or update key in any Info.plist, no network entitlement, and no string of the
+# upstream project's identity or update source in the executables (docs/spec/install-and-update.md §3).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "error: $*" >&2; exit 1; }
-SHIPPING_ID=com.nyanako.inputmethod.shanjie
+SHIPPING_ID=io.github.1cscar.inputmethod.autokey
 ID="${EXPECTED_BUNDLE_ID:-$SHIPPING_ID}"
 if [ "$ID" = "$SHIPPING_ID" ]; then
-  NAME_ZH=善解輸入法 NAME_EN=BopoMola
+  NAME_ZH=autokey NAME_EN=autokey
 else
-  NAME_ZH=善解（開發版） NAME_EN="BopoMola (Dev)"
+  NAME_ZH=autokey-dev NAME_EN="autokey-dev"
 fi
 APP="${1:-$ROOT/build/$NAME_ZH.app}"
-BIN="$APP/Contents/MacOS/shanjie"
+BIN="$APP/Contents/MacOS/autokey"
 PLIST="$APP/Contents/Info.plist"
 pb() { /usr/libexec/PlistBuddy -c "Print :$1" "${2:-$PLIST}" 2>/dev/null; }
 MODE="$ID.zhuyin"
-MIGRATION="$APP/Contents/Resources/container-migration.plist"
-# Production Sparkle values, written out again rather than read from build-app.sh, so a wrong value there fails here.
-SPARKLE_PUBLIC_KEY='cM3S7qQf78Hi2yH5gwD+nZm5T/6Vw05tD9ZWET3Rcew='
-SPARKLE_FEED_URL='https://raw.githubusercontent.com/Nanako0129/BopoMola/main/appcast.xml'
 
 # --- 2: Info.plist and Resources (one input mode, the folder and the zh-Hant / en names; with
 # docs/spec/install-and-update.md §2.1: the migration list only for the shipping ID)
@@ -50,12 +41,7 @@ plutil -lint "$PLIST" >/dev/null || fail "Info.plist does not lint"
 [ "$(pb LSHasLocalizedDisplayName)" = true ] || fail "LSHasLocalizedDisplayName"
 [ "$(pb CFBundleIdentifier)" = "$ID" ] || fail "bundle ID is not $ID"
 [ "$(pb InputMethodConnectionName)" = "${ID}_Connection" ] || fail "InputMethodConnectionName"
-if [ "$ID" = "$SHIPPING_ID" ]; then
-  python3 -I -c 'import plistlib, sys; sys.exit(plistlib.load(open(sys.argv[1], "rb")) != {"Move": ["${ApplicationSupport}/shanjie"]})' \
-    "$MIGRATION" 2>/dev/null || fail "container-migration.plist is not exactly Move = [\${ApplicationSupport}/shanjie]"
-else
-  [ ! -e "$MIGRATION" ] || fail "a non-shipping build carries container-migration.plist"
-fi
+[ ! -e "$APP/Contents/Resources/container-migration.plist" ] || fail "the bundle carries container-migration.plist (it would move another program's data)"
 [ "$(pb InputMethodServerControllerClass)" = ShanjieInputController ] || fail "InputMethodServerControllerClass"
 [ "$(pb InputMethodServerDelegateClass)" = ShanjieInputController ] || fail "InputMethodServerDelegateClass"
 [ "$(pb LSUIElement)" = true ] || fail "LSUIElement"
@@ -75,9 +61,9 @@ for lp in "zh-Hant|$NAME_ZH" "en|$NAME_EN"; do
     [ "$(pb "$k" "$S")" = "$name" ] || fail "$l InfoPlist.strings: $k"
   done
 done
-for f in mcbpmf-data.txt overlay-add.tsv sandhi-add.tsv names-add.tsv lexicon-core.sjlx predidx-core.sjpi bigram.sjli demote.tsv variant-order.tsv std-exempt.tsv rerank-protect.tsv word-boost.tsv digits.tsv mixed-words.tsv english.tsv chewing-symbols.dat models.tsv shanjie.tiff \
+for f in mcbpmf-data.txt overlay-add.tsv sandhi-add.tsv names-add.tsv lexicon-core.sjlx predidx-core.sjpi bigram.sjli demote.tsv variant-order.tsv std-exempt.tsv rerank-protect.tsv word-boost.tsv digits.tsv mixed-words.tsv english.tsv chewing-symbols.dat models.tsv autokey.tiff \
          packs/acg-add.tsv packs/acg-sources.tsv packs/acg.json packs/it-add.tsv packs/it-sources.tsv packs/it.json packs/beauty-add.tsv packs/beauty-sources.tsv packs/beauty.json packs/meme-add.tsv packs/meme-sources.tsv packs/meme.json packs/medical-add.tsv packs/medical-boost.tsv packs/medical-protect.tsv packs/medical-sources.tsv packs/medical.json packs/legal-add.tsv packs/legal-boost.tsv packs/legal-protect.tsv packs/legal-sources.tsv packs/legal.json packs/astro-add.tsv packs/astro-boost.tsv packs/astro-protect.tsv packs/astro-sources.tsv packs/astro.json packs/acgmeme-add.tsv packs/acgmeme.json packs/quotes-add.tsv packs/quotes.json LICENSES/LICENSE LICENSES/McBopomofo-MIT.txt LICENSES/data.md LICENSES/CC-BY-SA-4.0-attribution.txt \
-         LICENSES/name-suggestion-index-BSD-3-Clause.txt LICENSES/ESDB-Copyright.txt LICENSES/Linguist-MIT.txt LICENSES/Homebrew-BSD-2-Clause.txt LICENSES/GoogleBooksNgram-CC-BY-3.0.txt LICENSES/Sparkle-MIT.txt LICENSES/colloquial-attribution.tsv LICENSES/MOE-dict-revised-terms.txt LICENSES/MOE-dict-concised-terms.txt LICENSES/libchewing-data-CC-BY-4.0.txt; do
+         LICENSES/name-suggestion-index-BSD-3-Clause.txt LICENSES/ESDB-Copyright.txt LICENSES/Linguist-MIT.txt LICENSES/Homebrew-BSD-2-Clause.txt LICENSES/GoogleBooksNgram-CC-BY-3.0.txt LICENSES/colloquial-attribution.tsv LICENSES/MOE-dict-revised-terms.txt LICENSES/MOE-dict-concised-terms.txt LICENSES/libchewing-data-CC-BY-4.0.txt; do
   [ -s "$R/$f" ] || fail "Resources/$f is missing or empty"
 done
 # The models: the bundled models.tsv is the list (docs/spec/models.md §1.3), checked both ways against the files.
@@ -274,38 +260,29 @@ done
 # The Kneser-Ney side file (docs/spec/models.md §3.5, §8.1): against the hash recorded in git, like tinylm.sjtl; the bundled selftest then
 # shows the small model paired with it (a mismatch would leave 語意校正 off).
 grep -q 'kn.sjkn' "$R/LICENSES/CC-BY-SA-4.0-attribution.txt" || fail "the attribution file does not list kn.sjkn"
-# Sparkle's keys, verbatim (docs/spec/install-and-update.md §2.2, §3.7, §7.2–§7.4). A key missing from Info.plist reads as empty and fails.
-WANT_FEED="$SPARKLE_FEED_URL"; WANT_KEY="$SPARKLE_PUBLIC_KEY"; WANT_BUILD=local
-[ "${SHANJIE_RELEASE_BUILD:-}" != 1 ] || WANT_BUILD=release
-if [ -n "${SHANJIE_UPDATE_TEST_FEED:-}${SHANJIE_UPDATE_TEST_KEY:-}" ]; then
-  [ -n "${SHANJIE_UPDATE_TEST_FEED:-}" ] && [ -n "${SHANJIE_UPDATE_TEST_KEY:-}" ] || fail "SHANJIE_UPDATE_TEST_FEED and SHANJIE_UPDATE_TEST_KEY go together"
-  [ "$SHANJIE_UPDATE_TEST_KEY" != "$SPARKLE_PUBLIC_KEY" ] || fail "an update test build must not carry the production key"
-  [ "$WANT_BUILD" = local ] || fail "SHANJIE_RELEASE_BUILD and the update test variables exclude each other"
-  WANT_FEED="$SHANJIE_UPDATE_TEST_FEED"; WANT_KEY="$SHANJIE_UPDATE_TEST_KEY"; WANT_BUILD="test"
-  echo "note: checking an UPDATE TEST BUILD (test feed and key); it must never ship"
-fi
-# plutil -expect checks the type too: a string "true" is not the boolean Sparkle reads.
-sparkle_key() {  # sparkle_key <key> <type> <value>
-  [ "$(plutil -extract "$1" raw -expect "$2" -o - "$PLIST" 2>/dev/null)" = "$3" ] || fail "Info.plist $1 is not the $2 $3"
-}
-# Only a release or an update test build starts the updater (Updates.runsUpdater); a local build never reads the feed.
-sparkle_key ShanjieUpdateBuild string "$WANT_BUILD"
-sparkle_key SUFeedURL string "$WANT_FEED"
-sparkle_key SUPublicEDKey string "$WANT_KEY"
-sparkle_key SURequireSignedFeed bool true
-sparkle_key SUVerifyUpdateBeforeExtraction bool true
-sparkle_key SUAllowsAutomaticUpdates bool false
-sparkle_key SUEnableAutomaticChecks bool false
-# docs/spec/install-and-update.md §2.2, §2.3, §3.6: the installer service off (the install is 善解更新.app's), the downloader service never set.
-sparkle_key SUEnableInstallerLauncherService bool false
-! pb SUEnableDownloaderService >/dev/null || fail "Info.plist sets SUEnableDownloaderService"
-sparkle_key SUEnableSystemProfiling bool false
-# An EdDSA public key is 32 bytes: 44 base64 characters ending in one '='; an empty or placeholder value fails.
-[[ "$(pb SUPublicEDKey)" =~ ^[A-Za-z0-9+/]{43}=$ ]] || fail "SUPublicEDKey is not a 44-character base64 key"
-! pb SUEnableJavaScript >/dev/null || fail "Info.plist sets SUEnableJavaScript"
-# Sparkle's licence (MIT, with the third-party notices its LICENSE carries): the bundled copy is the committed one.
-cmp -s "$R/LICENSES/Sparkle-MIT.txt" "$ROOT/LICENSES/Sparkle-MIT.txt" || fail "Resources/LICENSES/Sparkle-MIT.txt differs from LICENSES/Sparkle-MIT.txt"
-grep -q 'EXTERNAL LICENSES' "$R/LICENSES/Sparkle-MIT.txt" || fail "Sparkle-MIT.txt lacks the third-party notices"
+# No updater (docs/spec/install-and-update.md §3): no Sparkle key in any Info.plist, no framework, and no string that names the
+# upstream project's bundle ID, signing team, feed or key in any executable. The attribution (NOTICE, LICENSES, the About page) names
+# BopoMola on purpose, so the name itself is not searched for.
+while IFS= read -r -d '' f; do
+  K="$(python3 -I -c 'import plistlib, sys
+print(" ".join(sorted(k for k in plistlib.load(open(sys.argv[1], "rb")) if k.startswith("SU") or k == "ShanjieUpdateBuild")))' "$f")" || fail "cannot read $f"
+  [ -z "$K" ] || fail "$f sets $K"
+done < <(find "$APP" -name Info.plist -print0)
+[ -z "$(find "$APP" -iname '*sparkle*' -print -quit)" ] || fail "the bundle carries Sparkle"
+[ ! -e "$APP/Contents/Frameworks" ] || fail "the bundle has a Frameworks folder"
+while IFS= read -r -d '' f; do
+  [[ "$(file -b "$f")" == Mach-O* ]] || continue
+  STR="$(strings -a - "$f")" || fail "strings $f"
+  for w in com.nyanako 2LJ882GPY8 SUFeedURL appcast.xml bopomola.dev Sparkle.framework; do
+    ! grep -qF "$w" <<<"$STR" || fail "$f contains $w"
+  done
+done < <(find "$APP" -type f -perm -u+x -print0)
+for f in NOTICE BopoMola-Apache-2.0.txt BopoMola-pinyin-Apache-2.0.txt LICENSE; do
+  [ -s "$APP/Contents/Resources/LICENSES/$f" ] || fail "Resources/LICENSES/$f is missing"
+done
+# No file names the account that built it (docs/spec/macos-autokey.md §1).
+HOMES="$(LC_ALL=C find "$APP" -type f -exec grep -laE "/Users/[A-Za-z0-9._-]+" {} +)" || true
+[ -z "$HOMES" ] || fail "the bundle carries a home folder path: $HOMES"
 # The Ministry of Education's notices of use for the two dictionaries (docs/spec/decoder.md §8.7): the bundled copies are the committed ones, whole.
 # The English table's source notices (docs/spec/english-mixed.md §16.5), whole.
 for f in ESDB-Copyright.txt Linguist-MIT.txt Homebrew-BSD-2-Clause.txt GoogleBooksNgram-CC-BY-3.0.txt SymSpell-MIT.txt; do
@@ -319,61 +296,34 @@ grep -q 'trigram.sjt3' "$R/LICENSES/CC-BY-SA-4.0-attribution.txt" || fail "the a
 grep -q 'trigram-chat.sjt3' "$R/LICENSES/CC-BY-SA-4.0-attribution.txt" || fail "the attribution file does not list trigram-chat.sjt3"
 echo "check 2: ok"
 
-# --- 3: signature: valid, exactly the four App Sandbox entitlements on the app (docs/spec/install-and-update.md §2.3,
-# scripts/check-entitlements.sh), and the layout and permissions of docs/spec/install-and-update.md §2.4, §2.5, §7.2, the same assertions as
-# release.yml's verify() except Team and hardened runtime: the ad-hoc build has no runtime (scripts/build-app.sh: library
-# validation refuses the ad-hoc Sparkle.framework) and no Team.
+# --- 3: signature: valid, exactly the three App Sandbox entitlements on the app (docs/spec/install-and-update.md §2.3,
+# scripts/check-entitlements.sh), and the layout and permissions of docs/spec/install-and-update.md §2.4, §2.5, §7.2, ad-hoc: no hardened runtime and no Team.
 # No XPC service anywhere (the system has nothing to remember by path), looked for first: a stray one also breaks the seals.
 [ -z "$(find "$APP" -name '*.xpc')" ] || fail "the bundle contains an .xpc"
 codesign --verify --strict --deep "$APP" || fail "codesign --verify --strict --deep"
 "$ROOT/scripts/check-entitlements.sh" "$APP" || fail "entitlements"
-# Contents/Helpers holds exactly 善解更新.app, whose Info.plist has no feed, key or SUEnable* key (Sparkle reads them from the
-# host) and which is not LSUIElement. The input method's framework (Contents/Frameworks/Updater) has no Autoupdate or
-# Updater.app, the helper's (its own Contents/Frameworks) has both. Both frameworks and the helper carry no entitlements; a
-# path that is gone fails rather than reading as "no entitlements".
-HELPER="$APP/Contents/Helpers/善解更新.app"
-ENABLE="$APP/Contents/Helpers/善解輸入法"
-SETTINGS_APP="$APP/Contents/Helpers/善解設定.app"
-[ -d "$HELPER" ] && [ -e "$ENABLE" ] && [ -d "$SETTINGS_APP" ] \
-  && [ "$(find "$APP/Contents/Helpers" -mindepth 1 -maxdepth 1 -print0 | tr -cd '\000' | wc -c)" -eq 3 ] \
-  || fail "Contents/Helpers is not exactly 善解更新.app, 善解輸入法 and 善解設定.app"
+# Contents/Helpers holds exactly the enable helper and autokey 設定.app; the enable helper carries no entitlements.
+ENABLE="$APP/Contents/Helpers/autokey"
+SETTINGS_APP="$APP/Contents/Helpers/autokey 設定.app"
+[ -e "$ENABLE" ] && [ -d "$SETTINGS_APP" ] \
+  && [ "$(find "$APP/Contents/Helpers" -mindepth 1 -maxdepth 1 -print0 | tr -cd '\000' | wc -c)" -eq 2 ] \
+  || fail "Contents/Helpers is not exactly autokey and autokey 設定.app"
 [ -f "$ENABLE" ] && [ ! -L "$ENABLE" ] && [ -x "$ENABLE" ] && [ "$(stat -f '%Lp' "$ENABLE")" = 755 ] \
   || fail "the enable helper is not a regular executable with mode 755"
 [[ "$(file -b "$ENABLE")" == Mach-O*" executable "* ]] || fail "the enable helper is not a Mach-O executable"
-HPLIST="$HELPER/Contents/Info.plist"
-plutil -lint "$HPLIST" >/dev/null || fail "the helper's Info.plist does not lint"
-[ "$(pb CFBundleIdentifier "$HPLIST")" = "$ID.updater" ] || fail "the helper's bundle ID is not $ID.updater"
-HKEY="$(python3 -I -c 'import plistlib, sys
-d = plistlib.load(open(sys.argv[1], "rb"))
-print(" ".join(sorted(k for k in d if k in ("SUFeedURL", "SUPublicEDKey", "LSUIElement") or k.startswith("SUEnable"))))' "$HPLIST")" \
-  || fail "the helper's Info.plist cannot be read"
-[ -z "$HKEY" ] || fail "the helper's Info.plist sets $HKEY"
-[ -x "$HELPER/Contents/MacOS/$(pb CFBundleExecutable "$HPLIST")" ] || fail "the helper's executable is missing"
-# Sparkle's dialogs in Chinese (build-app.sh): the helper lists zh-Hant and allows the framework's own localizations.
-pb CFBundleLocalizations "$HPLIST" | grep -qx '    zh-Hant' || fail "the helper's CFBundleLocalizations lacks zh-Hant"
-[ "$(plutil -extract CFBundleAllowMixedLocalizations raw -expect bool -o - "$HPLIST" 2>/dev/null)" = true ] \
-  || fail "the helper's CFBundleAllowMixedLocalizations is not true"
-SPARKLE="$APP/Contents/Frameworks/Updater/Sparkle.framework"
-HSPARKLE="$HELPER/Contents/Frameworks/Sparkle.framework"
-[ -z "$(find "$SPARKLE" \( -name Autoupdate -o -name Updater.app \))" ] \
-  || fail "the input method's Sparkle.framework contains Autoupdate or Updater.app"
-for code in "$SPARKLE" "$HSPARKLE" "$HSPARKLE/Versions/B/Autoupdate" "$HSPARKLE/Versions/B/Updater.app" "$HELPER" "$ENABLE"; do
-  [ -e "$code" ] || fail "$code is missing"
-  codesign --verify --strict "$code" || fail "codesign --verify --strict: $code"
-  ENT="$(codesign -d --entitlements - "$code" 2>/dev/null || true)"
-  [ -z "$ENT" ] || fail "$code carries entitlements"
-done
+codesign --verify --strict "$ENABLE" || fail "codesign --verify --strict: $ENABLE"
+[ -z "$(codesign -d --entitlements - "$ENABLE" 2>/dev/null || true)" ] || fail "$ENABLE carries entitlements"
 grep -qx "Identifier=$ID.enable" <<<"$(codesign -dv --verbose=2 "$ENABLE" 2>&1)" \
   || fail "the enable helper's signing identifier is not $ID.enable"
-# 善解設定.app (docs/spec/macos-shell.md §9.1, §9.4): LSUIElement, its own ID, the input method's build ID, a valid signature with exactly
-# app-sandbox and inherit (check-entitlements.sh). The settings program carries nothing else of the input method's (no Sparkle, no
+# autokey 設定.app (docs/spec/macos-shell.md §9.1, §9.4): LSUIElement, its own ID, the input method's build ID, a valid signature with exactly
+# app-sandbox and inherit (check-entitlements.sh). The settings program carries nothing else of the input method's (no
 # core symbols); the input method does not link SwiftUI.
 SPLIST="$SETTINGS_APP/Contents/Info.plist"
 plutil -lint "$SPLIST" >/dev/null || fail "the settings program's Info.plist does not lint"
 [ "$(pb CFBundleIdentifier "$SPLIST")" = "$ID.settings" ] || fail "the settings program's bundle ID is not $ID.settings"
 [ "$(plutil -extract LSUIElement raw -expect bool -o - "$SPLIST" 2>/dev/null)" = true ] || fail "the settings program is not LSUIElement"
 SBUILD="$(pb ShanjieBuildID "$SPLIST")"
-[ -n "$SBUILD" ] && [ "$SBUILD" = "$(pb ShanjieBuildID "$PLIST")" ] || fail "ShanjieBuildID is missing or differs between the input method and 善解設定.app"
+[ -n "$SBUILD" ] && [ "$SBUILD" = "$(pb ShanjieBuildID "$PLIST")" ] || fail "ShanjieBuildID is missing or differs between the input method and autokey 設定.app"
 # No way in but the input method's spawn: no URL scheme, document type or service that LaunchServices could open it with.
 for k in CFBundleURLTypes CFBundleDocumentTypes NSServices; do
   ! pb "$k" "$SPLIST" >/dev/null 2>&1 || fail "the settings program's Info.plist declares $k"
@@ -383,13 +333,11 @@ SEXE="$SETTINGS_APP/Contents/MacOS/$(pb CFBundleExecutable "$SPLIST")"
 codesign --verify --strict "$SETTINGS_APP" || fail "codesign --verify --strict: $SETTINGS_APP"
 grep -qx "Identifier=$ID.settings" <<<"$(codesign -dv --verbose=2 "$SETTINGS_APP" 2>&1)" \
   || fail "the settings program's signing identifier is not $ID.settings"
-SLIBS="$(otool -L "$SEXE")" || fail "otool -L $SEXE"
-! grep -q Sparkle <<<"$SLIBS" || fail "the settings program links Sparkle"
 SSYMS="$(nm -U "$SEXE" 2>/dev/null)" || fail "nm $SEXE"
 grep -q ' _main$' <<<"$SSYMS" || fail "nm $SEXE lists no _main (the core-symbol check below would pass on empty output)"
 ! grep -q '_shanjie_engine_' <<<"$SSYMS" || fail "the settings program carries the core"
-ILIBS="$(otool -L "$APP/Contents/MacOS/shanjie")" || fail "otool -L the input method"
-! grep -q SwiftUI <<<"$ILIBS" || fail "the input method links SwiftUI (the settings window belongs to 善解設定.app)"
+ILIBS="$(otool -L "$APP/Contents/MacOS/autokey")" || fail "otool -L the input method"
+! grep -q SwiftUI <<<"$ILIBS" || fail "the input method links SwiftUI (the settings window belongs to autokey 設定.app)"
 # Permissions (docs/spec/install-and-update.md §2.4: a zip extracted under umask 077 once gave 0700 bundles): a root-owned copy in
 # /Library must be readable and runnable by every user and changeable by nobody else. Symlinks are left out of the write
 # check: their own mode is not used.
@@ -414,14 +362,14 @@ if [ "${SKIP_RUN:-}" = 1 ]; then
   exit 0
 fi
 if [ "${CI:-}" != true ] && [ "$ID" = "$SHIPPING_ID" ]; then
-  fail "check 6 refused: running a shipping-ID build outside CI would create ~/Library/Containers/$SHIPPING_ID from an ad-hoc signature and move the learning data and preferences into it (docs/spec/install-and-update.md §2.1, §2.6, §6.1). Use SKIP_RUN=1 for checks 2 and 3."
+  fail "check 6 refused: running a shipping-ID build outside CI creates ~/Library/Containers/$SHIPPING_ID before the app is installed. Use SKIP_RUN=1 for checks 2 and 3."
 fi
 
 # --- 6: selftest and refused arguments, with no side effects. The sandbox container the first run creates is not part of
 # this comparison; CI checks it before and after separately (docs/spec/install-and-update.md §10.2).
 snapshot() {
   ls -laR "$HOME/Library/Input Methods" 2>&1 || true
-  shasum -a 256 "$HOME/Library/Preferences/com.nyanako.inputmethod.shanjie.plist" 2>&1 || true
+  shasum -a 256 "$HOME/Library/Preferences/io.github.1cscar.inputmethod.autokey.plist" 2>&1 || true
   swift - <<'EOF'
 import Carbon
 let all = TISCreateInputSourceList(nil, true)?.takeRetainedValue() as? [TISInputSource] ?? []

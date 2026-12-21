@@ -1,5 +1,5 @@
-// Menu bar icon (docs/spec/macos-shell.md §1): 解 in a rounded square, monochrome template,
-// drawn locally with CoreText from a system font. Nothing is downloaded.
+// Menu bar icon (docs/spec/macos-shell.md §1): ㄅ on a key cap, monochrome template, the same
+// shape as packaging/AppIcon.icon. Drawn here; no font is used.
 //
 //   swift scripts/make-icon.swift <out.tiff>
 //
@@ -22,23 +22,23 @@ func draw(pixels: Int) -> NSBitmapImageRep {
     // No scaleBy here: with rep.size at 16 pt, the context already maps points to pixels. An
     // extra scale drew only the lower-left quarter into the 32 px (Retina) representation, which
     // is what the menu bar showed.
-    let ctx = NSGraphicsContext.current!.cgContext
 
-    // The seal: a rounded square outline, inset so the stroke stays inside the 16 pt box.
+    // The key cap: a rounded square outline, inset so the stroke stays inside the 16 pt box.
     NSColor.black.setStroke()
-    let box = NSBezierPath(roundedRect: NSRect(x: 1, y: 1, width: 14, height: 14), xRadius: 3, yRadius: 3)
+    let box = NSBezierPath(roundedRect: NSRect(x: 1, y: 1, width: 14, height: 14), xRadius: 3.4, yRadius: 3.4)
     box.lineWidth = 1.2
     box.stroke()
 
-    // 解, centred on its glyph bounds.
-    let font = CTFontCreateUIFontForLanguage(.system, 10.5, "zh-Hant" as CFString)!
-    let text = NSAttributedString(string: "解", attributes: [
-        .font: font, .foregroundColor: NSColor.black,
-    ])
-    let line = CTLineCreateWithAttributedString(text)
-    let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
-    ctx.textPosition = CGPoint(x: 8 - bounds.midX, y: 8 - bounds.midY)
-    CTLineDraw(line, ctx)
+    // ㄅ: the short falling stroke, then across, down and the hook.
+    let glyph = NSBezierPath()
+    glyph.move(to: NSPoint(x: 7.2, y: 12.4))
+    glyph.curve(to: NSPoint(x: 4.7, y: 8.9), controlPoint1: NSPoint(x: 6.6, y: 11), controlPoint2: NSPoint(x: 5.8, y: 9.9))
+    glyph.line(to: NSPoint(x: 11.4, y: 8.9))
+    glyph.curve(to: NSPoint(x: 8.3, y: 3.7), controlPoint1: NSPoint(x: 11.4, y: 5.9), controlPoint2: NSPoint(x: 10.9, y: 3.9))
+    glyph.lineWidth = 1.5
+    glyph.lineCapStyle = .round
+    glyph.lineJoinStyle = .round
+    glyph.stroke()
 
     NSGraphicsContext.restoreGraphicsState()
     return rep

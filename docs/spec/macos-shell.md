@@ -1,5 +1,7 @@
 # macOS 外殼（Swift 輸入法本體）
 
+> autokey 的身分、更新、按鍵預設、候選窗樣式與設定分頁已經和這裡不同，以 [`macos-autokey.md`](macos-autokey.md) 為準。本文保留上游的設計與量測依據；`com.nyanako…`、「善解」與 Sparkle 相關的段落不適用。
+
 這份寫的是現在的行為。
 
 範圍：Swift 寫的輸入法本體（`macos/`）把 macOS 的按鍵事件交給 Rust 核心、把核心的輸出畫到 App 上的部分，包括輸入法 bundle 的組成、組字擁有者、輸入選單、自建的玻璃候選窗（橫排、展開網格、直排）、設定視窗、關於頁的模型列表、App 圖示與選單列圖示。按鍵規則本身在核心，見 `docs/spec/keys-and-composition.md`；C ABI 見 `docs/spec/c-abi.md`；安裝程式、更新與註冊見 `docs/spec/install-and-update.md`；建置、簽章與發佈見 `docs/spec/release-and-ci.md`。

@@ -2,9 +2,14 @@
 
 # autokey
 
-手機式的 Windows 注音輸入法。每個字只打第一個注音，例如打 `ㄇㄊ` 就有「明天」；英文也有候選字。選字全部在你的電腦上完成，不連網。
+手機式的注音輸入法，有 Windows 版與 Mac 版。每個字只打第一個注音，例如打 `ㄇㄊ` 就有「明天」；英文也有候選字。選字全部在你的電腦上完成，不連網。
 
-**[⬇ 下載安裝檔](https://github.com/1cscar/autokey/releases/latest)**（選 `autokey-<版本>-x64-setup.exe`；「Code → Download ZIP」是原始碼，不是安裝檔）
+| | 下載 | 需要 |
+|---|---|---|
+| **Windows** | [⬇ 最新版](https://github.com/1cscar/autokey/releases/latest)，選 `autokey-<版本>-x64-setup.exe` | Windows 10 22H2 或 11（x64） |
+| **Mac** | [⬇ 0.1.0](https://github.com/1cscar/autokey/releases/tag/mac-0.1.0)，選 `autokey-mac-0.1.0-installer.zip` | macOS 14 以上，Apple 晶片 |
+
+「Code → Download ZIP」是原始碼，不是安裝檔。兩版各自更新，版本號不同。
 
 以 [GNU AGPL 3.0](LICENSE) 開源，任何人都可以使用、修改、散布、自己建置部署。
 
@@ -17,11 +22,13 @@
 - **注音或拼音二選一**：標準、倚天、漢語拼音、雙拼；單按 `Shift` 切換中英文。
 - **英文候選字**：打英文時補完單字、猜下一個字。
 - **`Tab` 往右選字**，空白鍵送出，`Enter` 送出原文。
-- **三種按鍵習慣**：手機式、微軟注音、Mac。
-- **接管輸入法**（預設關）：打開後輸入法清單只留 autokey；打不了字時會自動換回微軟注音。
+- **三種按鍵習慣**（Windows）：手機式、微軟注音、Mac。
+- **接管輸入法**（Windows，預設關）：打開後輸入法清單只留 autokey；打不了字時會自動換回微軟注音。
 - **不連網**：輸入內容、選字記憶都只存在本機，沒有自動更新檢查。
 
 ## 安裝
+
+### Windows
 
 需要 Windows 10 22H2 或 Windows 11（x64）。
 
@@ -31,7 +38,20 @@
 
 設定在開始功能表的「autokey 設定」。移除：Windows 設定 → 應用程式 → autokey。
 
+### Mac
+
+需要 macOS 14 以上與 Apple 晶片（M1 以後）；Intel Mac 不能用。
+
+1. 下載 `autokey-mac-<版本>-installer.zip`，可用同頁的 SHA-256 核對，點兩下解壓縮。
+2. 打開「安裝 autokey」。它**沒有 Apple 的開發者簽章**，第一次會被 macOS 擋下：先關掉警告，到「系統設定 → 隱私權與安全性」往下捲，按「強制打開」。不放心的話請照下面自己建置。
+3. 照畫面安裝，再到「系統設定 → 鍵盤 → 輸入方式 → 編輯⋯」按「+」，選「繁體中文」裡的 autokey，按「加入」。
+4. 從選單列的輸入法圖示、`Control + 空白鍵` 或地球鍵切到 autokey。
+
+設定在選單列 autokey 圖示的選單裡。移除：先在「輸入方式」移除 autokey，再刪掉 `~/Library/Input Methods/autokey.app`（裝給所有帳號的在 `/Library/Input Methods`）。
+
 ## 自己建置
+
+### Windows
 
 需要：
 
@@ -57,7 +77,19 @@ $env:SHANJIE_VERSION = '0.3.2'
 msiexec /i autokey.msi /qn /norestart
 ```
 
-測試與貢獻方式見 [CONTRIBUTING.md](CONTRIBUTING.md)，行為規格在 [docs/spec/](docs/spec/)。儲存庫裡的 macOS 與 Linux 程式是上游的，autokey 目前只建置與測試 Windows 版。程式檔名與部分內部名稱仍沿用上游的 `shanjie`。
+### Mac
+
+需要 Xcode、Rust 1.99.1 與已登入的 GitHub CLI。
+
+```bash
+scripts/fetch-models.sh
+SHANJIE_VERSION=0.1.0 make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey
+make installer
+```
+
+成品是 `build/安裝 autokey.app`。
+
+測試與貢獻方式見 [CONTRIBUTING.md](CONTRIBUTING.md)，行為規格在 [docs/spec/](docs/spec/)。儲存庫裡的 Linux 程式是上游的，autokey 只建置與測試 Windows 版與 Mac 版。Mac 版和上游不同的地方見 [docs/spec/macos-autokey.md](docs/spec/macos-autokey.md)。程式檔名與部分內部名稱仍沿用上游的 `shanjie`。
 
 ## 授權
 

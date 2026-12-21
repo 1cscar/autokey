@@ -10,8 +10,10 @@ import XCTest
 final class RootStageTests: XCTestCase {
     private var tmp: URL!
     private var root: String { tmp.appendingPathComponent("Library/Input Methods").path }
-    private var dest: String { root + "/善解輸入法.app" }
-    private let shipping = "com.nyanako.inputmethod.shanjie"
+    private var dest: String { root + "/autokey.app" }
+    /// What the installer builds: the shipping ID and the bundled build's hashes.
+    private let production = RootStage.requirement(cdhashes: ["0123456789abcdef0123456789abcdef01234567", "89abcdef0123456789abcdef0123456789abcdef"])!
+    private let shipping = "io.github.1cscar.inputmethod.autokey"
     private var identifierRequirement: String { "identifier \"\(shipping)\"" }
 
     override func setUpWithError() throws {
@@ -40,20 +42,20 @@ final class RootStageTests: XCTestCase {
         return (p.terminationStatus, String(decoding: data, as: UTF8.self))
     }
 
-    /// A minimal bundle in `<folder>/善解輸入法.app`, ad-hoc signed (its executable is a script that
+    /// A minimal bundle in `<folder>/autokey.app`, ad-hoc signed (its executable is a script that
     /// is never run). Returns the folder, the root stage's source.
     private func bundle(_ name: String, id: String? = nil, version: String = "0.5.0", marker: String? = nil, sign: Bool = true,
                         links: [String: String] = [:]) throws -> String {
         let folder = tmp.appendingPathComponent("src-\(name)")
-        let app = folder.appendingPathComponent("善解輸入法.app")
+        let app = folder.appendingPathComponent("autokey.app")
         let contents = app.appendingPathComponent("Contents")
         try FileManager.default.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: contents.appendingPathComponent("Resources"), withIntermediateDirectories: true)
-        let exe = contents.appendingPathComponent("MacOS/shanjie")
+        let exe = contents.appendingPathComponent("MacOS/autokey")
         try "#!/bin/sh\nexit 1\n".write(to: exe, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
         try (marker ?? name).write(to: contents.appendingPathComponent("Resources/marker"), atomically: true, encoding: .utf8)
-        let plist: [String: Any] = ["CFBundleIdentifier": id ?? shipping, "CFBundleExecutable": "shanjie",
+        let plist: [String: Any] = ["CFBundleIdentifier": id ?? shipping, "CFBundleExecutable": "autokey",
                                     "CFBundleVersion": version, "CFBundleShortVersionString": version, "CFBundlePackageType": "APPL"]
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
         // Symbolic links in Contents/Resources (name -> destination), part of the signed bundle.
@@ -70,7 +72,7 @@ final class RootStageTests: XCTestCase {
         let src = try bundle("installed-\(marker)", version: version, marker: marker, sign: false)
         try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root)
-        try FileManager.default.moveItem(atPath: src + "/善解輸入法.app", toPath: dest)
+        try FileManager.default.moveItem(atPath: src + "/autokey.app", toPath: dest)
     }
 
     private func marker(_ app: String) -> String? {
@@ -87,7 +89,7 @@ final class RootStageTests: XCTestCase {
 
     private func noStaging(file: StaticString = #filePath, line: UInt = #line) {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
-        XCTAssertFalse(names.contains { $0.hasPrefix(".shanjie-staging.") }, "staging left: \(names)", file: file, line: line)
+        XCTAssertFalse(names.contains { $0.hasPrefix(".autokey-staging.") }, "staging left: \(names)", file: file, line: line)
     }
 
     private func hasACL(_ path: String) -> Bool {
@@ -107,7 +109,7 @@ final class RootStageTests: XCTestCase {
     func testInstallsIntoAFreshRootWithCleanModes() throws {
         let src = try bundle("v1")
         // A group-writable, setuid file in the source must not keep either bit.
-        let res = src + "/善解輸入法.app/Contents/Resources/marker"
+        let res = src + "/autokey.app/Contents/Resources/marker"
         XCTAssertEqual(sh("/bin/chmod", ["6775", res]).status, 0)
         let r = try runStage(src, params())
         XCTAssertEqual(r.status, 0, r.err)
@@ -123,18 +125,18 @@ final class RootStageTests: XCTestCase {
             XCTAssertEqual(mode & 0o6000, 0, "\(relative) keeps setuid or setgid")
             XCTAssertEqual(mode & 0o044, 0o044, "\(relative) is not readable by all")
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/.shanjie-previous"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/.autokey-previous"))
         noStaging()
     }
 
     func testReinstallSameVersionKeepsThePrevious() throws {
         try installed(version: "0.5.0", marker: "old")
-        try FileManager.default.createDirectory(atPath: root + "/.shanjie-previous", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: root + "/.autokey-previous", withIntermediateDirectories: true)
         let r = try runStage(try bundle("new"), params())
         XCTAssertEqual(r.status, 0, r.err)
         XCTAssertEqual(marker(dest), "new")
-        XCTAssertEqual(marker(root + "/.shanjie-previous"), "old", "the installed copy became the previous version")
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root).sorted(), [".shanjie-previous", "善解輸入法.app"])
+        XCTAssertEqual(marker(root + "/.autokey-previous"), "old", "the installed copy became the previous version")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root).sorted(), [".autokey-previous", "autokey.app"])
         noStaging()
     }
 
@@ -143,14 +145,14 @@ final class RootStageTests: XCTestCase {
     /// installed copy and the destination stay as they were.
     func testAFailedRenameKeepsThePreviousVersion() throws {
         try installed(version: "0.4.9", marker: "installed")
-        let previous = try bundle("kept", version: "0.4.0", marker: "kept", sign: false) + "/善解輸入法.app"
-        try FileManager.default.moveItem(atPath: previous, toPath: root + "/.shanjie-previous")
+        let previous = try bundle("kept", version: "0.4.0", marker: "kept", sign: false) + "/autokey.app"
+        try FileManager.default.moveItem(atPath: previous, toPath: root + "/.autokey-previous")
         XCTAssertEqual(sh("/usr/bin/chflags", ["uchg", dest]).status, 0)
         let r = try runStage(try bundle("new"), params())
         XCTAssertNotEqual(r.status, 0)
         XCTAssertTrue(r.err.contains("cannot keep the previous version"), r.err)
         XCTAssertEqual(marker(dest), "installed")
-        XCTAssertEqual(marker(root + "/.shanjie-previous"), "kept", "the previous version was lost")
+        XCTAssertEqual(marker(root + "/.autokey-previous"), "kept", "the previous version was lost")
         noStaging()
     }
 
@@ -172,7 +174,7 @@ final class RootStageTests: XCTestCase {
         let r = try runStage(try bundle("new"), params())
         XCTAssertEqual(r.status, 0, r.err)
         XCTAssertEqual(marker(dest), "new")
-        XCTAssertEqual(marker(root + "/.shanjie-previous"), "old")
+        XCTAssertEqual(marker(root + "/.autokey-previous"), "old")
     }
 
     /// an ACL on the source (here added before the copy; in the attack, while
@@ -180,7 +182,7 @@ final class RootStageTests: XCTestCase {
     /// macOS 27.0.1: `ditto --noacl` alone still copied this ACL, so `chmod -RN` is what removes it.
     func testAnACLOnTheSourceDoesNotReachTheCopy() throws {
         let src = try bundle("acl")
-        let app = src + "/善解輸入法.app"
+        let app = src + "/autokey.app"
         XCTAssertEqual(sh("/bin/chmod", ["+a", "everyone allow write,delete", app + "/Contents/Resources/marker"]).status, 0)
         XCTAssertEqual(sh("/bin/chmod", ["+a", "everyone allow add_file,delete_child", app + "/Contents"]).status, 0)
         XCTAssertTrue(hasACL(app), "the test did not set an ACL")
@@ -204,7 +206,7 @@ final class RootStageTests: XCTestCase {
         XCTAssertEqual(sh("/bin/chmod", ["+a", "everyone deny delete_child", outsideDir]).status, 0)
         XCTAssertEqual(sh("/bin/chmod", ["+a", "everyone deny write", outsideDir + "/file"]).status, 0)
         let src = try bundle("links", links: ["l1": outsideFile, "l2": outsideDir])
-        for requirement in [RootStage.requirement, identifierRequirement] {
+        for requirement in [production, identifierRequirement] {
             let r = try runStage(src, params(requirement: requirement))
             XCTAssertNotEqual(r.status, 0, "accepted a copy with links out of the bundle")
             XCTAssertTrue(r.err.contains("signing requirement"), r.err)
@@ -220,7 +222,7 @@ final class RootStageTests: XCTestCase {
     /// itself (the ACL step skips links but still covers every real file).
     func testALinkInsideTheCopyIsKeptAndItsTargetCleaned() throws {
         let src = try bundle("inner", links: ["alias": "marker"])
-        XCTAssertEqual(sh("/bin/chmod", ["+a", "everyone allow write,delete", src + "/善解輸入法.app/Contents/Resources/marker"]).status, 0)
+        XCTAssertEqual(sh("/bin/chmod", ["+a", "everyone allow write,delete", src + "/autokey.app/Contents/Resources/marker"]).status, 0)
         let r = try runStage(src, params())
         XCTAssertEqual(r.status, 0, r.err)
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: dest + "/Contents/Resources/alias"), "marker")
@@ -240,8 +242,8 @@ final class RootStageTests: XCTestCase {
 
     func testTheProductionRequirementRefusesAnAdHocCopy() throws {
         try installed(version: "0.4.9", marker: "old")
-        try assertRefused(try bundle("adhoc"), params(requirement: RootStage.requirement), expect: "signing requirement", keeps: "old")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/.shanjie-previous"))
+        try assertRefused(try bundle("adhoc"), params(requirement: production), expect: "signing requirement", keeps: "old")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/.autokey-previous"))
     }
 
     func testTheDevelopmentIDIsRefused() throws {
@@ -291,7 +293,7 @@ final class RootStageTests: XCTestCase {
     func testADowngradeOfTheInstalledCopyIsRefused() throws {
         try installed(version: "0.10.0", marker: "newer")  // numeric: 0.10.0 > 0.5.0
         try assertRefused(try bundle("v1"), params(), expect: "newer than 0.5.0", keeps: "newer")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/.shanjie-previous"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/.autokey-previous"))
     }
 
     func testASymlinkedDestinationIsRefused() throws {
@@ -327,12 +329,20 @@ final class RootStageTests: XCTestCase {
     }
 
     func testTheProductionParameters() {
-        let p = RootStage.Parameters.production(version: "0.5.0")
+        let p = RootStage.Parameters.production(version: "0.5.0", requirement: production)
         XCTAssertEqual(p.root, "/Library/Input Methods")
         XCTAssertEqual(p.ownerUID, 0)
         XCTAssertEqual(p.ownerGID, 0)
         XCTAssertEqual(p.requirement,
-                       #"anchor apple generic and identifier "com.nyanako.inputmethod.shanjie" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "2LJ882GPY8""#)
+                       #"identifier "io.github.1cscar.inputmethod.autokey" and (cdhash H"0123456789abcdef0123456789abcdef01234567" or cdhash H"89abcdef0123456789abcdef0123456789abcdef")"#)
+    }
+
+    /// No hash, or one that is not 40 lower-case hexadecimal digits, gives no requirement: nothing else reaches the root shell.
+    func testTheRequirementTakesOnlyHashes() {
+        XCTAssertNil(RootStage.requirement(cdhashes: []))
+        for bad in ["", "0123", String(repeating: "A", count: 40), String(repeating: "g", count: 40), String(repeating: "0", count: 39) + "\""] {
+            XCTAssertNil(RootStage.requirement(cdhashes: [bad]), bad)
+        }
     }
 
     /// the AppleScript source decodes back to exactly the command, the command
@@ -341,7 +351,7 @@ final class RootStageTests: XCTestCase {
     /// AppleScript itself evaluating only the string literal (`return "…"`, no shell).
     func testTheAppleScriptSourceRoundTrips() throws {
         let path = "/private/var/folders/x y/善解 測試/shanjie-installer-\(UUID().uuidString)"
-        let p = RootStage.Parameters.production(version: "0.5.0")
+        let p = RootStage.Parameters.production(version: "0.5.0", requirement: production)
         let source = try RootStage.appleScript(source: path, p)
         let head = "do shell script ", tail = " with administrator privileges"
         XCTAssertTrue(source.hasPrefix(head) && source.hasSuffix(tail))
@@ -359,7 +369,7 @@ final class RootStageTests: XCTestCase {
         let srcLine = try XCTUnwrap(script.split(separator: "\n").first { $0.hasPrefix("SRC=") })
         XCTAssertEqual(decodeShellSingleQuoted(String(srcLine.dropFirst(4))), path)
         let reqLine = try XCTUnwrap(script.split(separator: "\n").first { $0.hasPrefix("REQ=") })
-        XCTAssertEqual(decodeShellSingleQuoted(String(reqLine.dropFirst(4))), RootStage.requirement)
+        XCTAssertEqual(decodeShellSingleQuoted(String(reqLine.dropFirst(4))), production)
         // The script has no other variable part: rebuilt with another path it differs only in SRC.
         let other = try XCTUnwrap(decodeShellSingleQuoted(String(try RootStage.command(source: "/tmp/other", p).dropFirst(RootStage.commandPrefix.count))))
         XCTAssertEqual(script.split(separator: "\n").filter { !$0.hasPrefix("SRC=") },
@@ -410,18 +420,18 @@ final class RootStageTests: XCTestCase {
     /// requirement" case above would pass for the wrong reason.
     func testTheProductionRequirementParses() {
         var req: SecRequirement?
-        XCTAssertEqual(SecRequirementCreateWithString(RootStage.requirement as CFString, [], &req), errSecSuccess)
+        XCTAssertEqual(SecRequirementCreateWithString(production as CFString, [], &req), errSecSuccess)
         XCTAssertNotNil(req)
         var text: CFString?
         XCTAssertEqual(SecRequirementCopyString(req!, [], &text), errSecSuccess)
-        XCTAssertTrue((text as String?)?.contains("1.2.840.113635.100.6.1.13") ?? false, "\(String(describing: text))")
+        XCTAssertTrue((text as String?)?.contains("cdhash") ?? false, "\(String(describing: text))")
     }
 
     func testThePrecheckUsesTheSameRequirement() throws {
-        let app = URL(fileURLWithPath: try bundle("pre") + "/善解輸入法.app")
+        let app = URL(fileURLWithPath: try bundle("pre") + "/autokey.app")
         XCTAssertTrue(RootStage.satisfies(bundle: app, requirement: identifierRequirement))
-        XCTAssertFalse(RootStage.satisfies(bundle: app, requirement: RootStage.requirement))
-        let dev = URL(fileURLWithPath: try bundle("pre-dev", id: shipping + ".dev") + "/善解輸入法.app")
+        XCTAssertFalse(RootStage.satisfies(bundle: app, requirement: production))
+        let dev = URL(fileURLWithPath: try bundle("pre-dev", id: shipping + ".dev") + "/autokey.app")
         XCTAssertFalse(RootStage.satisfies(bundle: dev, requirement: identifierRequirement))
         XCTAssertFalse(RootStage.satisfies(bundle: tmp.appendingPathComponent("missing.app"), requirement: identifierRequirement))
     }

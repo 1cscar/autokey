@@ -3,9 +3,9 @@ import Darwin
 import OSLog
 import ShanjieKit
 
-/// 善解設定… (docs/spec/macos-shell.md §9.1, SETTINGS-PROC-1): the window runs in `Contents/Helpers/善解設定.app`, started here with
+/// autokey 設定… (docs/spec/macos-shell.md §9.1, SETTINGS-PROC-1): the window runs in `Contents/Helpers/autokey 設定.app`, started here with
 /// `posix_spawn` (only fds 0 and 1 handed over, fd 2 to /dev/null, no environment, every other fd closed), so the input method never
-/// loads SwiftUI. One child at a time; a second 善解設定… brings the open window forward. The child's commands reach `SettingsHost`;
+/// loads SwiftUI. One child at a time; a second autokey 設定… brings the open window forward. The child's commands reach `SettingsHost`;
 /// the 雙拼 import's file panel is opened here, where the user-selected-file permission is. Nothing here blocks the main thread; the
 /// only log lines are two fixed texts (§1.1, §1.2): the program ended abnormally, or it sent something undecodable.
 @MainActor
@@ -22,16 +22,12 @@ final class SettingsLauncher {
     /// helper, System Settings or a dialog): repeats closer than this are dropped. A person clicks far slower.
     static let heavyInterval: TimeInterval = 0.5
     /// After the connection closes, how long a child that has not ended gets before SIGKILL (a stopped or stuck child would
-    /// otherwise keep the one slot, and 善解設定… would do nothing). A child showing the handshake's 請重新開啟輸入法 gets longer.
+    /// otherwise keep the one slot, and autokey 設定… would do nothing). A child showing the handshake's 請重新開啟輸入法 gets longer.
     static let mismatchGrace: TimeInterval = 60
     /// `waitpid(WNOHANG)` may run before the exited child is reapable: retried this often, this many times.
     static let reapRetry: TimeInterval = 0.05
     static let reapTries = 40
-    /// SETTINGS-PROC-1 §1.6: on release builds the child must be this program's own Developer ID helper, the same anchor as the updater.
-    static let requirementText =
-        #"anchor apple generic and identifier "com.nyanako.inputmethod.shanjie.settings" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "2LJ882GPY8""#
-
-    private static let log = Logger(subsystem: "com.nyanako.inputmethod.shanjie", category: "settings")
+    private static let log = Logger(subsystem: "io.github.1cscar.inputmethod.autokey", category: "settings")
 
     private let host: SettingsHost
     private let buildID: String
@@ -62,10 +58,15 @@ final class SettingsLauncher {
         host.location = Bundle.main.bundleURL.deletingLastPathComponent().path == "/Library/Input Methods" ? .system : .user
         let localized = (Bundle.main.localizedInfoDictionary?["CFBundleDisplayName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let plain = (Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        host.displayName = localized ?? plain ?? "善解"
+        host.displayName = localized ?? plain ?? "autokey"
         buildID = (Bundle.main.object(forInfoDictionaryKey: "ShanjieBuildID") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "dev"
         host.onEvent = { [weak self] e in self?.pipe?.send(e) }
         host.onImportRequest = { [weak self] in self?.openImportPanel() }
+        // TextEdit by name: a .tsv would otherwise open in a spreadsheet, which saves another format.
+        host.onEditUserWords = { url in
+            guard let editor = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") else { return }
+            NSWorkspace.shared.open([url], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+        }
     }
 
     func show(page: SettingsPage? = nil) {
@@ -78,7 +79,7 @@ final class SettingsLauncher {
         spawn()
     }
 
-    /// Before 善解更新 or System Settings opens (docs/spec/install-and-update.md §3.6, §3.8): the window closes. Never waits here;
+    /// Before autokey 更新 or System Settings opens (docs/spec/install-and-update.md §3.6, §3.8): the window closes. Never waits here;
     /// the child that does not end in time gets SIGTERM, then SIGKILL, from timers.
     /// Sends `close`; `then` runs once the child ended or after `closeGrace` (then SIGTERM), never blocking (contract §1.2, §1.4).
     func close(then: @escaping @MainActor () -> Void = {}) {
@@ -108,11 +109,8 @@ final class SettingsLauncher {
     // MARK: child
 
     private func spawn() {
-        let app = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/善解設定.app")
+        let app = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/autokey 設定.app")
         guard let exe = Bundle(url: app)?.executableURL?.path else { return }
-        #if SHANJIE_RELEASE_BUILD
-        guard Self.isOwnHelper(app) else { return }
-        #endif
         var toChild: [Int32] = [-1, -1], fromChild: [Int32] = [-1, -1]
         guard Darwin.pipe(&toChild) == 0 else { return }
         guard Darwin.pipe(&fromChild) == 0 else {
@@ -224,23 +222,11 @@ final class SettingsLauncher {
                 guard let self, self.child == pid else { return }
                 kill(pid, SIGKILL)
                 // The exit event may have fired and run out of retries, or never fired: reap here too, or `child` stays set and
-                // 善解設定… does nothing until the input method restarts.
+                // autokey 設定… does nothing until the input method restarts.
                 self.reap(pid, tries: Self.reapTries)
             }
         }
     }
-
-    #if SHANJIE_RELEASE_BUILD
-    private static func isOwnHelper(_ app: URL) -> Bool {
-        var code: SecStaticCode?
-        var req: SecRequirement?
-        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString(requirementText as CFString, [], &req) == errSecSuccess, let req
-        else { return false }
-        let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
-        return SecStaticCodeCheckValidity(code, flags, req) == errSecSuccess
-    }
-    #endif
 
     // MARK: commands
 
@@ -255,7 +241,7 @@ final class SettingsLauncher {
                 if throttled(c, Self.debounce) { continue }
                 host.apply(c)
             case .set(.shuangpinScheme), .diagPreview, .install, .openNotificationSettings, .clearLearning, .importShuangpin,
-                 .resetShuangpinScheme:
+                 .resetShuangpinScheme, .editUserWords:
                 if throttled(c, Self.heavyInterval) { continue }
                 host.apply(c)
             default: host.apply(c)

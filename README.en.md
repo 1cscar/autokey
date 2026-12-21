@@ -2,9 +2,14 @@
 
 # autokey
 
-A phone-style Zhuyin (Bopomofo) input method for Windows. Type only the first symbol of each syllable (`ㄇㄊ` gives 明天); English has candidates too. Everything runs on your computer, with no network access.
+A phone-style Zhuyin (Bopomofo) input method for Windows and Mac. Type only the first symbol of each syllable (`ㄇㄊ` gives 明天); English has candidates too. Everything runs on your computer, with no network access.
 
-**[⬇ Download the installer](https://github.com/1cscar/autokey/releases/latest)** (`autokey-<version>-x64-setup.exe`; "Code → Download ZIP" is the source, not the installer)
+| | Download | Needs |
+|---|---|---|
+| **Windows** | [⬇ Latest](https://github.com/1cscar/autokey/releases/latest): `autokey-<version>-x64-setup.exe` | Windows 10 22H2 or 11 (x64) |
+| **Mac** | [⬇ 0.1.0](https://github.com/1cscar/autokey/releases/tag/mac-0.1.0): `autokey-mac-0.1.0-installer.zip` | macOS 14 or later, Apple silicon |
+
+"Code → Download ZIP" is the source, not the installer. The two versions are numbered and updated separately.
 
 Free software under the [GNU AGPL 3.0](LICENSE): anyone may use, change, share, build and deploy it.
 
@@ -13,11 +18,21 @@ Free software under the [GNU AGPL 3.0](LICENSE): anyone may use, change, share, 
 
 ## Install
 
-Windows 10 22H2 or Windows 11, x64. Download `autokey-<version>-x64-setup.exe` from [Releases](https://github.com/1cscar/autokey/releases), run it, then switch with `Win + Space`. The installer is **not code-signed**, so SmartScreen may warn; you can check the SHA-256 or build it yourself.
+**Windows**: Windows 10 22H2 or Windows 11, x64. Download `autokey-<version>-x64-setup.exe` from [Releases](https://github.com/1cscar/autokey/releases), run it, then switch with `Win + Space`. The installer is **not code-signed**, so SmartScreen may warn; you can check the SHA-256 or build it yourself.
+
+**Mac**: macOS 14 or later on Apple silicon; Intel Macs are not supported. Unzip `autokey-mac-<version>-installer.zip` and open the installer. It has **no Apple Developer ID**, so macOS blocks it the first time: close the warning, then use System Settings → Privacy & Security → Open Anyway. After installing, add autokey in System Settings → Keyboard → Input Sources → Edit… → + → Chinese, Traditional.
 
 ## Build
 
-You need Rust 1.99.1 (with the `i686-pc-windows-msvc` target and `llvm-tools`), Visual Studio 2022 Build Tools (C++), PowerShell 7, WiX Toolset 3.14 (`WIX` points to it), Git Bash and a logged-in GitHub CLI.
+**Mac**: Xcode, Rust 1.99.1 and a logged-in GitHub CLI.
+
+```bash
+scripts/fetch-models.sh
+SHANJIE_VERSION=0.1.0 make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey
+make installer
+```
+
+**Windows**: you need Rust 1.99.1 (with the `i686-pc-windows-msvc` target and `llvm-tools`), Visual Studio 2022 Build Tools (C++), PowerShell 7, WiX Toolset 3.14 (`WIX` points to it), Git Bash and a logged-in GitHub CLI.
 
 ```bash
 scripts/fetch-models.sh
@@ -30,7 +45,7 @@ $env:SHANJIE_VERSION = '0.3.2'
 ./scripts/windows/build-msi.ps1 setup -Msi dist/autokey.msi -Out dist/autokey-setup.exe
 ```
 
-Silent deployment: `msiexec /i autokey.msi /qn /norestart` as administrator. Only the Windows version is built and tested here; the macOS and Linux code is upstream's.
+Silent deployment: `msiexec /i autokey.msi /qn /norestart` as administrator. Only the Windows and Mac versions are built and tested here; the Linux code is upstream's.
 
 ## License
 

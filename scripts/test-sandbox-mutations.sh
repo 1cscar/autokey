@@ -5,46 +5,41 @@
 # checked on the ad-hoc build). Nothing is ever launched; the copies live in a temporary directory that is removed at the end.
 # Runs locally and in CI.
 #
-#   scripts/test-sandbox-mutations.sh [build/善解輸入法.app]
+#   scripts/test-sandbox-mutations.sh [build/autokey.app]
 #
 # Expected:
 #   1 re-signed without --preserve-metadata           check-entitlements.sh fails (the entitlements are gone)
 #   2 re-signed with --preserve-metadata=entitlements check-entitlements.sh passes
 #   3 one more entitlement                            check-entitlements.sh fails
-#   4 the Sparkle mach-lookup exception -spks back    check-entitlements.sh fails (exactly four keys)
-#   5 an .xpc in the input method's framework         check-app.sh check 3 fails (no .xpc anywhere)
-#   6 an .xpc in the helper's framework               check-app.sh check 3 fails
-#   7 Autoupdate back in the input method's framework check-app.sh check 3 fails
-#   8 Updater.app back in the input method's one      check-app.sh check 3 fails
-#   9 Autoupdate gone from the helper's framework     check-app.sh check 3 fails
-#  10 Updater.app gone from the helper's framework    check-app.sh check 3 fails
-#  11 an entitlement on the helper                    check-app.sh check 3 fails (no entitlements)
-#  12 an entitlement on the helper's Autoupdate       check-app.sh check 3 fails
-#  13 SUFeedURL in the helper's Info.plist            check-app.sh check 3 fails
-#  14 SUPublicEDKey in the helper's Info.plist        check-app.sh check 3 fails
-#  15 an SUEnable* key in the helper's Info.plist     check-app.sh check 3 fails
-#  16 SUEnableInstallerLauncherService true           check-app.sh check 2 fails
-#  17 another item in Contents/Helpers               check-app.sh check 3 fails (exactly the three helpers)
+#   4 network.client                                  check-entitlements.sh fails (the sandbox is what keeps the program off the network)
+#   5 an .xpc in the bundle                           check-app.sh check 3 fails (no .xpc anywhere)
+#   6 a Sparkle.framework                             check-app.sh check 2 fails
+#   7 another framework                               check-app.sh check 2 fails (no Frameworks folder)
+#   8 SUFeedURL in the input method's Info.plist      check-app.sh check 2 fails
+#   9 SUEnableAutomaticChecks in the settings one     check-app.sh check 2 fails
+#  10 upstream's bundle ID inside an executable       check-app.sh check 2 fails
+#  11 a container-migration.plist                     check-app.sh check 2 fails (it would move another program's data)
+#  12 a home folder path in a file                   check-app.sh check 2 fails
+#  17 another item in Contents/Helpers                check-app.sh check 3 fails (exactly the two helpers)
 #  18 a file with mode 700                            check-app.sh check 3 fails (o+r)
 #  19 a directory without o+x                         check-app.sh check 3 fails
 #  20 an executable without o+x                       check-app.sh check 3 fails
 #  21 a file with g+w                                 check-app.sh check 3 fails (no group or other write)
 #  22 a setuid file                                   check-app.sh check 3 fails
 #  23 a setgid file                                   check-app.sh check 3 fails
-#  24 CFBundleLocalizations gone from the helper       check-app.sh check 3 fails (Sparkle's dialogs in English)
-#  25 user-selected.read-write added (write access)  check-entitlements.sh fails (exactly four keys)
-#  33 network.client on 善解設定.app                   check-entitlements.sh fails (exactly app-sandbox and inherit)
-#  34 善解設定.app gone                                check-app.sh check 3 fails (check-entitlements.sh: it is missing)
-#  35 a different ShanjieBuildID in 善解設定.app       check-app.sh check 3 fails (the handshake would refuse it)
-#  36 善解設定.app signed as another identifier         check-app.sh check 3 fails
-# release.yml's verify() has its own copy of the comparison and is not mutated here (`sign` runs only on main).
+#  25 user-selected.read-write added (write access)   check-entitlements.sh fails (exactly three keys)
+#  26 to 32 the enable helper: entitlements, gone, a link, a script, mode 750, two wrong identifiers: check 3 fails
+#  33 network.client on autokey 設定.app              check-entitlements.sh fails (exactly app-sandbox and inherit)
+#  34 autokey 設定.app gone                           check-app.sh check 3 fails (check-entitlements.sh: it is missing)
+#  35 a different ShanjieBuildID in autokey 設定.app  check-app.sh check 3 fails (the handshake would refuse it)
+#  36 autokey 設定.app signed as another identifier   check-app.sh check 3 fails
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SRC="${1:-$ROOT/build/善解輸入法.app}"
+SRC="${1:-$ROOT/build/autokey.app}"
 NAME="$(basename "$SRC")"
 fail() { echo "FAIL: $*" >&2; exit 1; }
-[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SRC/Contents/Info.plist")" = com.nyanako.inputmethod.shanjie ] \
+[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SRC/Contents/Info.plist")" = io.github.1cscar.inputmethod.autokey ] \
   || fail "$SRC is not the shipping-ID build"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
@@ -62,7 +57,7 @@ ent_fails() {  # ent_fails <n> <app> <message it must print>
 # app_fails <n> <app> <check that must fail> <message it must print>
 app_fails() {
   local rc=0
-  SKIP_RUN=1 EXPECTED_BUNDLE_ID=com.nyanako.inputmethod.shanjie "$ROOT/scripts/check-app.sh" "$2" > "$T/$1.out" 2>&1 || rc=$?
+  SKIP_RUN=1 EXPECTED_BUNDLE_ID=io.github.1cscar.inputmethod.autokey "$ROOT/scripts/check-app.sh" "$2" > "$T/$1.out" 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || { cat "$T/$1.out"; fail "mutation $1: check-app.sh passed"; }
   grep -qF "$4" "$T/$1.out" || { cat "$T/$1.out"; fail "mutation $1: check-app.sh failed for another reason"; }
   if [ "$3" = 3 ]; then grep -qx 'check 2: ok' "$T/$1.out" || { cat "$T/$1.out"; fail "mutation $1: check 2 did not pass first"; }; fi
@@ -72,7 +67,7 @@ app_fails() {
 
 # The original passes both, or the mutations below prove nothing.
 "$ROOT/scripts/check-entitlements.sh" "$SRC" >/dev/null || fail "the unmodified build fails check-entitlements.sh"
-SKIP_RUN=1 EXPECTED_BUNDLE_ID=com.nyanako.inputmethod.shanjie "$ROOT/scripts/check-app.sh" "$SRC" > "$T/0.out" 2>&1 \
+SKIP_RUN=1 EXPECTED_BUNDLE_ID=io.github.1cscar.inputmethod.autokey "$ROOT/scripts/check-app.sh" "$SRC" > "$T/0.out" 2>&1 \
   || { cat "$T/0.out"; fail "the unmodified build fails check-app.sh checks 2 and 3"; }
 
 A="$(copy 1)"; codesign --force --sign - "$A" 2>/dev/null
@@ -86,69 +81,49 @@ A="$(copy 3)"; ents "$A" "$T/3.plist"
 # PlistBuddy, not plutil: plutil reads the dots in an entitlement name as a key path.
 /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$T/3.plist"
 codesign --force --sign - --entitlements "$T/3.plist" "$A" 2>/dev/null
-ent_fails 3 "$A" "are not exactly the four keys"
+ent_fails 3 "$A" "are not exactly the three keys"
 
 A="$(copy 4)"; ents "$A" "$T/4.plist"
-K=:com.apple.security.temporary-exception.mach-lookup.global-name
-/usr/libexec/PlistBuddy -c "Add $K array" -c "Add $K:0 string com.nyanako.inputmethod.shanjie-spks" "$T/4.plist"
+/usr/libexec/PlistBuddy -c 'Add :com.apple.security.network.client bool true' "$T/4.plist"
 codesign --force --sign - --entitlements "$T/4.plist" "$A" 2>/dev/null
-ent_fails 4 "$A" "are not exactly the four keys"
+ent_fails 4 "$A" "are not exactly the three keys"
 
 # From here on each mutation re-signs, inside out, what it touched and everything that contains it, keeping only the input
 # method's entitlements, so only the mutation differs.
-F=Contents/Frameworks/Updater/Sparkle.framework
-H=Contents/Helpers/善解更新.app
-HF=$H/Contents/Frameworks/Sparkle.framework
-# A nested part that will not sign (5 and 6: an empty file named .xpc) is left as it is: check-app.sh must then fail on the
+# A nested part that will not sign (5: an empty file named .xpc) is left as it is: check-app.sh must then fail on the
 # mutation itself, and app_fails rejects a failure for any other reason.
 sign() { codesign --force --sign - "$@" 2>/dev/null || true; }
 resign_app() { codesign --force --sign - --preserve-metadata=entitlements "$1" 2>/dev/null; }
-resign_all() { sign "$1/$HF"; sign "$1/$H"; sign "$1/$F"; resign_app "$1"; }
-# A one-key entitlements file for 11 and 12.
+# A one-key entitlements file for 26.
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
   '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
   '<plist version="1.0"><dict><key>com.apple.security.network.client</key><true/></dict></plist>' > "$T/one.plist"
 
-A="$(copy 5)"; mkdir -p "$A/$F/Versions/B/XPCServices"; touch "$A/$F/Versions/B/XPCServices/Installer.xpc"; resign_all "$A"
+A="$(copy 5)"; mkdir -p "$A/Contents/XPCServices"; touch "$A/Contents/XPCServices/Installer.xpc"; resign_app "$A" || true
 app_fails 5 "$A" 3 "the bundle contains an .xpc"
 
-A="$(copy 6)"; mkdir -p "$A/$HF/Versions/B/XPCServices"; touch "$A/$HF/Versions/B/XPCServices/Installer.xpc"; resign_all "$A"
-app_fails 6 "$A" 3 "the bundle contains an .xpc"
+A="$(copy 6)"; mkdir -p "$A/Contents/Frameworks/Sparkle.framework"
+app_fails 6 "$A" 2 "the bundle carries Sparkle"
 
-A="$(copy 7)"; ditto "$A/$HF/Versions/B/Autoupdate" "$A/$F/Versions/B/Autoupdate"; resign_all "$A"
-app_fails 7 "$A" 3 "the input method's Sparkle.framework contains Autoupdate or Updater.app"
+A="$(copy 7)"; mkdir -p "$A/Contents/Frameworks/Other.framework"
+app_fails 7 "$A" 2 "the bundle has a Frameworks folder"
 
-A="$(copy 8)"; ditto "$A/$HF/Versions/B/Updater.app" "$A/$F/Versions/B/Updater.app"; resign_all "$A"
-app_fails 8 "$A" 3 "the input method's Sparkle.framework contains Autoupdate or Updater.app"
+A="$(copy 8)"; plutil -insert SUFeedURL -string https://example.com/feed.xml "$A/Contents/Info.plist"
+app_fails 8 "$A" 2 "sets SUFeedURL"
 
-A="$(copy 9)"; rm -rf "$A/$HF/Versions/B/Autoupdate" "$A/$HF/Autoupdate"; resign_all "$A"
-app_fails 9 "$A" 3 "Autoupdate is missing"
+A="$(copy 9)"; plutil -insert SUEnableAutomaticChecks -bool false "$A/Contents/Helpers/autokey 設定.app/Contents/Info.plist"
+app_fails 9 "$A" 2 "sets SUEnableAutomaticChecks"
 
-A="$(copy 10)"; rm -rf "$A/$HF/Versions/B/Updater.app" "$A/$HF/Updater.app"; resign_all "$A"
-app_fails 10 "$A" 3 "Updater.app is missing"
+A="$(copy 10)"; printf 'com.nyanako.inputmethod.shanjie\0' >> "$A/Contents/Helpers/autokey"
+app_fails 10 "$A" 2 "contains com.nyanako"
 
-A="$(copy 11)"; sign --entitlements "$T/one.plist" "$A/$H"; sign "$A/$F"; resign_app "$A"
-app_fails 11 "$A" 3 "善解更新.app carries entitlements"
+A="$(copy 11)"; printf '{}' > "$A/Contents/Resources/container-migration.plist"
+app_fails 11 "$A" 2 "carries container-migration.plist"
 
-# Not the framework itself: codesign leaves a library's signature without entitlements even when given some (measured
-# 2026-10-20 on Sparkle.framework), so the check's framework case cannot be mutated; Autoupdate, the program that runs as
-# root in the system domain, can.
-A="$(copy 12)"; sign --entitlements "$T/one.plist" "$A/$HF/Versions/B/Autoupdate"; sign "$A/$HF"; sign "$A/$H"; resign_app "$A"
-app_fails 12 "$A" 3 "Autoupdate carries entitlements"
+A="$(copy 12)"; printf '/Users/%s/x' someone > "$A/Contents/Resources/note.txt"; resign_app "$A"
+app_fails 12 "$A" 2 "carries a home folder path"
 
-A="$(copy 13)"; plutil -insert SUFeedURL -string https://example.com/appcast.xml "$A/$H/Contents/Info.plist"; resign_all "$A"
-app_fails 13 "$A" 3 "the helper's Info.plist sets SUFeedURL"
-
-A="$(copy 14)"; plutil -insert SUPublicEDKey -string AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= "$A/$H/Contents/Info.plist"; resign_all "$A"
-app_fails 14 "$A" 3 "the helper's Info.plist sets SUPublicEDKey"
-
-A="$(copy 15)"; plutil -insert SUEnableInstallerLauncherService -bool false "$A/$H/Contents/Info.plist"; resign_all "$A"
-app_fails 15 "$A" 3 "the helper's Info.plist sets SUEnableInstallerLauncherService"
-
-A="$(copy 16)"; plutil -replace SUEnableInstallerLauncherService -bool true "$A/Contents/Info.plist"; resign_app "$A"
-app_fails 16 "$A" 2 "SUEnableInstallerLauncherService is not the bool false"
-
-A="$(copy 17)"; ditto "$A/$H" "$A/Contents/Helpers/Other.app"; resign_app "$A"
+A="$(copy 17)"; ditto "$A/Contents/Helpers/autokey" "$A/Contents/Helpers/other"; resign_app "$A"
 app_fails 17 "$A" 3 "Contents/Helpers is not exactly"
 
 # Modes are not part of a code signature, so 18 to 23 need no re-signing.
@@ -158,35 +133,32 @@ app_fails 18 "$A" 3 "a file in the bundle lacks o+r"
 A="$(copy 19)"; chmod o-x "$A/Contents/Resources/packs"
 app_fails 19 "$A" 3 "a directory in the bundle lacks o+x"
 
-A="$(copy 20)"; chmod o-x "$A/$H/Contents/MacOS/shanjie-updater"
+A="$(copy 20)"; chmod o-x "$A/Contents/MacOS/autokey"
 app_fails 20 "$A" 3 "an executable in the bundle lacks o+x"
 
 A="$(copy 21)"; chmod g+w "$A/Contents/Resources/digits.tsv"
 app_fails 21 "$A" 3 "a file in the bundle is writable by group or others"
 
-A="$(copy 22)"; chmod u+s "$A/$H/Contents/MacOS/shanjie-updater"
+A="$(copy 22)"; chmod u+s "$A/Contents/MacOS/autokey"
 app_fails 22 "$A" 3 "a file in the bundle is setuid or setgid"
 
-A="$(copy 23)"; chmod g+s "$A/$H/Contents/MacOS/shanjie-updater"
+A="$(copy 23)"; chmod g+s "$A/Contents/MacOS/autokey"
 app_fails 23 "$A" 3 "a file in the bundle is setuid or setgid"
-
-A="$(copy 24)"; plutil -remove CFBundleLocalizations "$A/$H/Contents/Info.plist"; resign_all "$A"
-app_fails 24 "$A" 3 "the helper's CFBundleLocalizations lacks zh-Hant"
 
 # The open panel's access stays read-only: the write variant next to the read-only key fails.
 A="$(copy 25)"; ents "$A" "$T/25.plist"
 /usr/libexec/PlistBuddy -c 'Add :com.apple.security.files.user-selected.read-write bool true' "$T/25.plist"
 codesign --force --sign - --entitlements "$T/25.plist" "$A" 2>/dev/null
-ent_fails 25 "$A" "are not exactly the four keys"
+ent_fails 25 "$A" "are not exactly the three keys"
 
-E=Contents/Helpers/善解輸入法
+E=Contents/Helpers/autokey
 A="$(copy 26)"; sign --entitlements "$T/one.plist" "$A/$E"; resign_app "$A"
-app_fails 26 "$A" 3 "Helpers/善解輸入法 carries entitlements"
+app_fails 26 "$A" 3 "Helpers/autokey carries entitlements"
 
 A="$(copy 27)"; rm "$A/$E"; resign_app "$A"
-app_fails 27 "$A" 3 "Contents/Helpers is not exactly 善解更新.app, 善解輸入法 and 善解設定.app"
+app_fails 27 "$A" 3 "Contents/Helpers is not exactly autokey and autokey 設定.app"
 
-A="$(copy 28)"; rm "$A/$E"; ln -s ../MacOS/shanjie "$A/$E"; resign_app "$A"
+A="$(copy 28)"; rm "$A/$E"; ln -s ../MacOS/autokey "$A/$E"; resign_app "$A"
 app_fails 28 "$A" 3 "the enable helper is not a regular executable with mode 755"
 
 A="$(copy 29)"; printf '#!/bin/sh\nexit 0\n' > "$A/$E"; chmod 755 "$A/$E"; sign "$A/$E"; resign_app "$A"
@@ -195,12 +167,12 @@ app_fails 29 "$A" 3 "the enable helper is not a Mach-O executable"
 A="$(copy 30)"; chmod 750 "$A/$E"
 app_fails 30 "$A" 3 "the enable helper is not a regular executable with mode 755"
 A="$(copy 31)"; sign "$A/$E"; resign_app "$A"
-app_fails 31 "$A" 3 "the enable helper's signing identifier is not com.nyanako.inputmethod.shanjie.enable"
-A="$(copy 32)"; sign --identifier com.nyanako.inputmethod.shanjie "$A/$E"; resign_app "$A"
-app_fails 32 "$A" 3 "the enable helper's signing identifier is not com.nyanako.inputmethod.shanjie.enable"
+app_fails 31 "$A" 3 "the enable helper's signing identifier is not io.github.1cscar.inputmethod.autokey.enable"
+A="$(copy 32)"; sign --identifier io.github.1cscar.inputmethod.autokey "$A/$E"; resign_app "$A"
+app_fails 32 "$A" 3 "the enable helper's signing identifier is not io.github.1cscar.inputmethod.autokey.enable"
 
-# 善解設定.app (docs/spec/macos-shell.md §9.1, §9.4): its own two entitlements, its place among the helpers, the build ID, its identifier.
-SA=Contents/Helpers/善解設定.app
+# autokey 設定.app (docs/spec/macos-shell.md §9.1, §9.4): its own two entitlements, its place among the helpers, the build ID, its identifier.
+SA="Contents/Helpers/autokey 設定.app"
 sign_settings() { codesign --force --sign - --entitlements "$2" "${@:3}" "$1" 2>/dev/null || true; }
 A="$(copy 33)"; ents "$A/$SA" "$T/33.plist"
 /usr/libexec/PlistBuddy -c 'Add :com.apple.security.network.client bool true' "$T/33.plist"
@@ -208,7 +180,7 @@ sign_settings "$A/$SA" "$T/33.plist"; resign_app "$A"
 ent_fails 33 "$A" "are not exactly app-sandbox and inherit"
 
 A="$(copy 34)"; rm -rf "${A:?}/$SA"; resign_app "$A"
-app_fails 34 "$A" 3 "Helpers/善解設定.app is missing"
+app_fails 34 "$A" 3 "Helpers/autokey 設定.app is missing"
 
 A="$(copy 35)"; ents "$A/$SA" "$T/35.plist"
 /usr/libexec/PlistBuddy -c 'Set :ShanjieBuildID other' "$A/$SA/Contents/Info.plist"
@@ -216,7 +188,7 @@ sign_settings "$A/$SA" "$T/35.plist"; resign_app "$A"
 app_fails 35 "$A" 3 "ShanjieBuildID is missing or differs"
 
 A="$(copy 36)"; ents "$A/$SA" "$T/36.plist"
-sign_settings "$A/$SA" "$T/36.plist" --identifier com.nyanako.inputmethod.shanjie.other; resign_app "$A"
-app_fails 36 "$A" 3 "the settings program's signing identifier is not com.nyanako.inputmethod.shanjie.settings"
+sign_settings "$A/$SA" "$T/36.plist" --identifier io.github.1cscar.inputmethod.autokey.other; resign_app "$A"
+app_fails 36 "$A" 3 "the settings program's signing identifier is not io.github.1cscar.inputmethod.autokey.settings"
 
-echo "sandbox mutations: all 36 as expected"
+echo "sandbox mutations: all as expected"

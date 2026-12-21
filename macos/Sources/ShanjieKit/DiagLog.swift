@@ -133,12 +133,12 @@ public final class DiagLog {
     }
     private static let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 
-    /// The text the user sees and copies: a header line (善解 and macOS versions, the export time), then one line per event, oldest
+    /// The text the user sees and copies: a header line (autokey and macOS versions, the export time), then one line per event, oldest
     /// first, its time as seconds before the export.
     public func export(version: String, now: Date = Date()) -> String {
         let os = ProcessInfo.processInfo.operatingSystemVersion
         let t = clock()
-        var lines = ["shanjie \(Self.clean(version)) macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion) exported \(ISO8601DateFormatter().string(from: now))"]
+        var lines = ["autokey \(Self.clean(version)) macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion) exported \(ISO8601DateFormatter().string(from: now))"]
         for e in enabled ? (shifts + others).sorted(by: { $0.at < $1.at }) : [] {
             lines.append(String(format: "-%.3f ", max(0, t - e.at)) + e.event.line)
         }

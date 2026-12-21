@@ -2,13 +2,11 @@ import XCTest
 @testable import ShanjieKit
 @testable import ShanjieSettingsKit
 
-/// docs/spec/macos-shell.md §9.2 左欄頁尾: the three icon-only links, in order, with their URLs and SF Symbols.
+/// docs/spec/macos-shell.md §9.2 左欄頁尾: the icon-only link: this project, never the upstream site or its sponsor page.
 final class SidebarLinksTests: XCTestCase {
-    func testLinksAreTheWebsiteGitHubAndSponsorInOrder() {
+    func testTheOnlyLinkIsThisProject() {
         XCTAssertEqual(SidebarLinks.all, [
-            .init(name: "網站", symbol: "globe", url: "https://bopomola.dev"),
-            .init(name: "GitHub", symbol: "chevron.left.forwardslash.chevron.right", url: "https://github.com/Nanako0129/BopoMola"),
-            .init(name: "贊助", symbol: "heart", url: "https://www.patreon.com/cw/Nanako0129/membership"),
+            .init(name: "GitHub", symbol: "chevron.left.forwardslash.chevron.right", url: "https://github.com/1cscar/autokey"),
         ])
     }
 

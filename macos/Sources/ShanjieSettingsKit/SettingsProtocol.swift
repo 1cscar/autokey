@@ -18,7 +18,7 @@ public enum SettingsWire {
 /// The sidebar pages of the settings window (docs/spec/macos-shell.md §9.2), in sidebar order; `show(page)` names one.
 public enum SettingsPage: String, Codable, CaseIterable, Hashable, Sendable {
     /// 關於 last (docs/spec/install-and-update.md §3.4–§3.6).
-    case general, candidates, appearance, memory, diagnostics, about
+    case status, general, candidates, appearance, memory, about
 }
 
 /// The on/off settings (one `Shell` setter each).
@@ -29,6 +29,8 @@ public enum BoolSetting: String, CaseIterable, Sendable {
     case englishOverwrite, englishKeyOrder, englishReversalGuard, demote, rerank
     case acgPack, quotePack, itPack, beautyPack, memePack, medicalPack, legalPack, astroPack, acgmemePack
     case shiftEnterCommitOnly, shiftToggle, halfPunct, ctrlPunct, spacing, candidateVertical, candidateForward
+    /// 手機式輸入 and 英文候選字 (docs/spec/mobile-scheme.md).
+    case mobile, englishCandidates
 }
 
 /// One setting change, already in range.
@@ -74,6 +76,8 @@ public enum SettingsCommand: Equatable, Sendable {
     case resetShuangpinScheme
     case resetHalfPunctMask
     case refreshExternal
+    /// 編輯自訂詞… (docs/spec/mobile-scheme.md §9): the input method makes the file when there is none and opens it.
+    case editUserWords
 
     /// A bundle ID is at most this long on the wire (the system's are far shorter).
     public static let maxBundleLength = 255
@@ -121,6 +125,7 @@ extension SettingsCommand {
         case .resetShuangpinScheme: o = ["t": "resetShuangpinScheme"]
         case .resetHalfPunctMask: o = ["t": "resetHalfPunctMask"]
         case .refreshExternal: o = ["t": "refreshExternal"]
+        case .editUserWords: o = ["t": "editUserWords"]
         }
         // Only strings, Bools, Ints and finite Doubles go in, so this never throws (a NaN tint is never encoded: the model clamps).
         return (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data()
@@ -198,7 +203,7 @@ extension SettingsCommand {
                 "checkNow": .checkNow, "install": .install, "openNotificationSettings": .openNotificationSettings,
                 "importShuangpin": .importShuangpin, "cancelShuangpinImport": .cancelShuangpinImport,
                 "resetShuangpinScheme": .resetShuangpinScheme, "resetHalfPunctMask": .resetHalfPunctMask,
-                "refreshExternal": .refreshExternal,
+                "refreshExternal": .refreshExternal, "editUserWords": .editUserWords,
             ]
             guard let c = bare[t] else { throw SettingsWireError.unknownKind }
             try keys([])
@@ -250,7 +255,7 @@ public struct SettingsSnapshot: Codable, Equatable, Sendable {
     public var acgDataDate: String?
     public var models: [ModelRow] = []
     public var location = InstallLocation.user
-    public var displayName = "善解"
+    public var displayName = "autokey"
     public var versionText = ""
 
     public init() {}
@@ -266,6 +271,9 @@ public struct SettingsStatus: Codable, Equatable, Sendable {
     public var unavailable = false
     public var diagLog = true
     public var diagLogEmpty = true
+    /// Whether the word list and the n-gram model, and the small model, are loaded (the 狀態 page).
+    public var engineReady = false
+    public var modelReady = false
     public init() {}
 }
 

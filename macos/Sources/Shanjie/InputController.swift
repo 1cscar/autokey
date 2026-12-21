@@ -389,13 +389,43 @@ final class CandidatePanelAdapter: CandidatePanel {
         }
     }
 
+    /// Gives every cell the same text limit, so that the bar or the grid is never wider than the screen it is on.
+    private func fit(_ cells: [CandidateCell], columns: Int, line: NSRect?) {
+        let line = line?.origin ?? .zero
+        let screen = (NSScreen.screens.first { $0.frame.contains(line) } ?? NSScreen.main)?.visibleFrame.width ?? .greatestFiniteMagnitude
+        let n = columns > 0 ? columns : cells.count
+        guard n > 0 else { return }
+        var texts = [CGFloat](repeating: 0, count: n), rest = [CGFloat](repeating: 0, count: n)
+        for (i, c) in cells.enumerated() {
+            texts[i % n] = max(texts[i % n], c.textWidth)
+            rest[i % n] = max(rest[i % n], c.chromeWidth)
+        }
+        let edges = 2 * Metrics.barInset + max(Metrics.chevronArea, Metrics.scrollGutter) + CGFloat(n) * Metrics.cellSpacing
+        let limit = CandidateFit.limit(texts: texts, rest: rest.reduce(edges, +), available: screen - 24)
+        for c in cells { c.textLimit = limit ?? CellMetrics.maxTextWidth }
+    }
+
+    /// VoiceOver reads the highlighted item, else the first one. Nothing is made or sent while it is off. The text goes to the system's screen
+    /// reader only, never to a log.
+    private var spoken = ""
+    private func speak(_ candidates: [String], notes: [String?], selected: Int) {
+        guard NSWorkspace.shared.isVoiceOverEnabled else { spoken = ""; return }
+        let i = max(selected, 0)
+        guard candidates.indices.contains(i) else { return }
+        let text = notes[i].map { candidates[i] + "，" + $0 } ?? candidates[i]
+        guard text != spoken else { return }
+        spoken = text
+        NSAccessibility.post(element: window, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
     /// docs/spec/macos-shell.md §8.6.3, §8.6.4: one column of up to nine rows, a capsule across the row's width, the
     /// scroll indicator in a gutter on the right (candidate window only). The reset (`VerticalLayout.resets`, decided in `show`)
     /// has already cleared the content when this runs; the size and the gutter come from `VerticalLayout.plan`.
     private func showVertical(_ candidates: [String], notes: [String?], selected: Int, first: Int, total: Int,
                               kind: Int, lineRect: NSRect?, numbered: Bool = true) {
         let update = cellSet.update(candidates: candidates, notes: notes, selected: selected, first: first, columns: 0, renumber: true,
-                                    numbered: numbered)
+                                    numbered: numbered, preselect: preselects)
         let cells = update.cells
         // The size comes from the cells that exist now (reused ones keep their measured width), so nothing is measured twice.
         let plan = VerticalLayout.plan(previous: shownPlan, kind: kind, count: candidates.count, total: total,
@@ -510,6 +540,7 @@ final class CandidatePanelAdapter: CandidatePanel {
               lineRect: NSRect?, appearance: NSAppearance?, glassTint: Double, level: Int) {
         render(candidates, notes: notes, selected: selected, columns: columns, first: first, total: total, vertical: vertical,
                lineRect: lineRect, appearance: appearance, glassTint: glassTint, level: level, hint: false)
+        speak(candidates, notes: notes, selected: selected)
     }
 
     private func render(_ candidates: [String], notes: [String?], selected: Int, columns: Int, first: Int, total: Int, vertical: Int,
@@ -547,8 +578,9 @@ final class CandidatePanelAdapter: CandidatePanel {
         let targets: [NSPoint]
         let oldCells = cellSet.cells
         let update = cellSet.update(candidates: candidates, notes: notes, selected: selected, first: first, columns: columns,
-                                    numbered: !hint)
+                                    numbered: !hint, preselect: preselects)
         let newCells = update.cells
+        fit(newCells, columns: columns, line: lineRect ?? lastLine)
         var gridWidth: CGFloat = 0
         var widened = false
         var oldGridXs: [CGFloat] = []
@@ -560,7 +592,8 @@ final class CandidatePanelAdapter: CandidatePanel {
             // while the grid stays open.
             var gridXs: [CGFloat] = []
             if grid {
-                let current = shownColumns > 0 ? columnWidths : []
+                let widest = (newCells.first.map { $0.chromeWidth + $0.textLimit } ?? 0) + 2  // numbers differ by a point or two
+                let current = shownColumns > 0 ? columnWidths.map { min($0, widest) } : []
                 let lay = GridLayout.layout(cellWidths: newCells.map(\.contentWidth), columns: columns, current: current,
                                             inset: Metrics.barInset, spacing: Metrics.cellSpacing,
                                             trailing: Metrics.barInset + Metrics.scrollGutter)
@@ -685,6 +718,7 @@ final class CandidatePanelAdapter: CandidatePanel {
     }
 
     func setGlassTint(_ glassTint: Double) { applyTint(glassTint) }
+    var preselects = false
 
 
     /// a-3's expand mark at the bar's right end: a separator line and a chevron, both secondary.
@@ -723,6 +757,7 @@ final class CandidatePanelAdapter: CandidatePanel {
         resetContent()
         shownPlan = nil
         hintShown = false
+        spoken = ""
     }
 }
 

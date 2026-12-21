@@ -1985,7 +1985,7 @@ jobs:
       - name: Swift tests
         run: |
           set -euo pipefail
-          swift test --package-path macos --force-resolved-versions --parallel --xunit-output "$RUNNER_TEMP/swift-tests.xml"
+          swift test --package-path macos --parallel --xunit-output "$RUNNER_TEMP/swift-tests.xml"
           python3 -c 'import sys, xml.etree.ElementTree as E; print("swift tests: %d testcases" % sum(1 for _ in E.parse(sys.argv[1]).iter("testcase")))' "$RUNNER_TEMP/swift-tests.xml"
 
       # docs/spec/semantic-rerank.md §8.6: the same tests with the timing build's blocks compiled in (never shipped). Its own tests exist only
@@ -1993,13 +1993,13 @@ jobs:
       - name: Swift tests with the timing build
         run: |
           set -euo pipefail
-          swift test --package-path macos --force-resolved-versions --parallel -Xswiftc -DSHANJIE_TIMING --xunit-output "$RUNNER_TEMP/swift-tests-timing.xml"
+          swift test --package-path macos --parallel -Xswiftc -DSHANJIE_TIMING --xunit-output "$RUNNER_TEMP/swift-tests-timing.xml"
           python3 -c 'import sys, xml.etree.ElementTree as E; a, b = (sum(1 for _ in E.parse(p).iter("testcase")) for p in sys.argv[1:3]); print("swift tests with the timing build: %d testcases (without: %d)" % (b, a)); sys.exit(0 if b > a else 1)' "$RUNNER_TEMP/swift-tests.xml" "$RUNNER_TEMP/swift-tests-timing.xml"
 
   # The Swift input method (docs/spec/release-and-ci.md, docs/spec/install-and-update.md
-  # §10.2): the ad-hoc sandboxed builds, the container migration, the
+  # §10.2): the ad-hoc sandboxed builds, the
   # bundled selftest, acceptance checks 2, 3 and 6 of docs/spec/macos-shell.md §11, the
-  # entitlement and Sparkle mutations, and the installer. The Swift tests are
+  # bundle mutations, and the installer. The Swift tests are
   # the `swift` job (docs/spec/release-and-ci.md).
   shell:
     needs: changes
@@ -2033,29 +2033,25 @@ jobs:
         run: |
           set -euo pipefail
           make bundle OUT_DIR=build/default
-          APP="build/default/善解（開發版）.app"
+          APP="build/default/autokey-dev.app"
           pb() { /usr/libexec/PlistBuddy -c "Print :$1" "$2"; }
           ID=$(pb CFBundleIdentifier "$APP/Contents/Info.plist")
           echo "default CFBundleIdentifier: $ID"
-          [ "$ID" = com.nyanako.inputmethod.shanjie.dev ]
-          [ "$(pb CFBundleDisplayName "$APP/Contents/Info.plist")" = 善解（開發版） ]
-          [ "$(pb CFBundleName "$APP/Contents/Info.plist")" = "BopoMola (Dev)" ]
-          [ "$(pb CFBundleDisplayName "$APP/Contents/Resources/zh-Hant.lproj/InfoPlist.strings")" = 善解（開發版） ]
-          [ "$(pb CFBundleDisplayName "$APP/Contents/Resources/en.lproj/InfoPlist.strings")" = "BopoMola (Dev)" ]
+          [ "$ID" = io.github.1cscar.inputmethod.autokey.dev ]
+          [ "$(pb CFBundleDisplayName "$APP/Contents/Info.plist")" = autokey-dev ]
+          [ "$(pb CFBundleName "$APP/Contents/Info.plist")" = autokey-dev ]
+          [ "$(pb CFBundleDisplayName "$APP/Contents/Resources/zh-Hant.lproj/InfoPlist.strings")" = autokey-dev ]
+          [ "$(pb CFBundleDisplayName "$APP/Contents/Resources/en.lproj/InfoPlist.strings")" = autokey-dev ]
           [ ! -e "$APP/Contents/Resources/container-migration.plist" ]
-          [ ! -e build/default/善解輸入法.app ]
+          [ ! -e build/default/autokey.app ]
 
       - name: "Step 1: shipping-ID build, build only"
         shell: bash
         run: |
           set -euo pipefail
-          make bundle BUNDLE_ID=com.nyanako.inputmethod.shanjie
-          M="build/善解輸入法.app/Contents/Resources/container-migration.plist"
-          plutil -p "$M"
-          [ "$(/usr/libexec/PlistBuddy -c 'Print :Move:0' "$M")" = '${ApplicationSupport}/shanjie' ]
-
-      - name: "Step 2: throwaway build with no migration list, build only"
-        run: make bundle BUNDLE_ID=com.nyanako.inputmethod.shanjie.ci-nomanifest OUT_DIR=build/nomanifest
+          make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey
+          # autokey has no earlier version to move data from (docs/spec/install-and-update.md §2.6).
+          [ ! -e build/autokey.app/Contents/Resources/container-migration.plist ]
 
       # Step 2a: check-app.sh's local guard, verified here rather than on a
       # a developer machine: outside CI it must refuse to run a shipping-ID
@@ -2066,36 +2062,14 @@ jobs:
         run: |
           set -euo pipefail
           rc=0
-          CI='' EXPECTED_BUNDLE_ID=com.nyanako.inputmethod.shanjie scripts/check-app.sh "build/善解輸入法.app" > "$RUNNER_TEMP/2a.out" 2>&1 || rc=$?
+          CI='' EXPECTED_BUNDLE_ID=io.github.1cscar.inputmethod.autokey scripts/check-app.sh "build/autokey.app" > "$RUNNER_TEMP/2a.out" 2>&1 || rc=$?
           cat "$RUNNER_TEMP/2a.out"
           [ "$rc" -ne 0 ] || { echo "error: check-app.sh ran a shipping-ID build with CI unset" >&2; exit 1; }
           grep -q 'check 6 refused' "$RUNNER_TEMP/2a.out"
-          [ ! -e "$HOME/Library/Containers/com.nyanako.inputmethod.shanjie" ] || { echo "error: the shipping container exists" >&2; exit 1; }
-          CI='' SKIP_RUN=1 EXPECTED_BUNDLE_ID=com.nyanako.inputmethod.shanjie scripts/check-app.sh "build/善解輸入法.app"
+          [ ! -e "$HOME/Library/Containers/io.github.1cscar.inputmethod.autokey" ] || { echo "error: the shipping container exists" >&2; exit 1; }
+          CI='' SKIP_RUN=1 EXPECTED_BUNDLE_ID=io.github.1cscar.inputmethod.autokey scripts/check-app.sh "build/autokey.app"
 
-      # Step 3: the first sandboxed launches in this job (the script prints
-      # sw_vers). A TCC prompt while reading a container would hang here
-      # (docs/spec/install-and-update.md §10.2), hence the timeout.
-      - name: "Step 3: container migration (shipping ID), and no list, no move"
-        timeout-minutes: 10
-        run: scripts/test-sandbox-migration.sh "build/善解輸入法.app" "build/nomanifest/善解（開發版）.app"
-
-      - name: "Step 4: the migration test refuses outside CI and with a temporary HOME"
-        shell: bash
-        run: |
-          set -euo pipefail
-          for ci in "" true; do
-            T=$(mktemp -d "$RUNNER_TEMP/refuse.XXXXXX")
-            rc=0
-            CI="$ci" HOME="$T" scripts/test-sandbox-migration.sh "build/善解輸入法.app" "build/nomanifest/善解（開發版）.app" > "$T.out" 2>&1 || rc=$?
-            cat "$T.out"
-            [ "$rc" -ne 0 ] || { echo "error: not refused with CI='$ci' HOME=$T" >&2; exit 1; }
-            [ -z "$(ls -A "$T")" ] || { echo "error: the refused run wrote into $T" >&2; exit 1; }
-            [ -n "$ci" ] || grep -q 'refused: CI is not true' "$T.out"
-          done
-          grep -q "is not this account's home directory" "$T.out"
-
-      # release.yml's CI gate against a stub gh: a tag on an appcast.xml-only commit uses its parent's run.
+      # The CI gate script against a stub gh.
       - name: CI gate script
         run: scripts/test-check-ci-gate.sh
 
@@ -2112,14 +2086,14 @@ jobs:
       - name: "Step 5: install script file handling"
         run: scripts/test-install-ime.sh
 
-      # Step 6: the bundled selftest with a per-run throwaway ID (no migration
-      # list); its container must not exist before and must exist after. The
-      # shipping ID's selftest already ran in steps 3 and 7.
+      # Step 6: the bundled selftest with a per-run throwaway ID ; its
+      # container must not exist before and must exist after. The shipping ID's
+      # selftest runs in step 7.
       - name: "Step 6: bundled selftest (throwaway ID)"
         shell: bash
         run: |
           set -euo pipefail
-          ID="com.nyanako.inputmethod.shanjie.selftest-$GITHUB_RUN_ID"
+          ID="io.github.1cscar.inputmethod.autokey.selftest-$GITHUB_RUN_ID"
           C="$HOME/Library/Containers/$ID"
           [ ! -e "$C" ] || { echo "error: $C exists before the selftest" >&2; exit 1; }
           make selftest-bundled SELFTEST_BUNDLE_ID="$ID"
@@ -2128,13 +2102,13 @@ jobs:
 
       # Step 7: docs/spec/macos-shell.md §11 acceptance 2, 3 and 6 on the shipping build.
       - name: "Step 7: acceptance checks 2, 3 and 6"
-        run: EXPECTED_BUNDLE_ID=com.nyanako.inputmethod.shanjie scripts/check-app.sh "build/善解輸入法.app"
+        run: EXPECTED_BUNDLE_ID=io.github.1cscar.inputmethod.autokey scripts/check-app.sh "build/autokey.app"
 
-      # Step 8: ten changed copies of the shipping build against
+      # Step 8: changed copies of the shipping build against
       # check-entitlements.sh and check-app.sh; none is
       # launched.
-      - name: "Step 8: entitlement and Sparkle mutations"
-        run: scripts/test-sandbox-mutations.sh "build/善解輸入法.app"
+      - name: "Step 8: bundle mutations"
+        run: scripts/test-sandbox-mutations.sh "build/autokey.app"
 
       # Step 9: docs/spec/install-and-update.md §10.1, §10.2, acceptance 1: the
       # installer around the shipping build of step 1, inspected only (never launched).
@@ -2142,17 +2116,3 @@ jobs:
         run: |
           make installer
           scripts/check-installer.sh
-
-      # docs/spec/release-and-ci.md, acceptance 1 and 2: render-cask.sh's checks, then brew style on a
-      # rendered cask (brew applies the cask rules only under a Casks/ directory).
-      - name: Homebrew cask
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_ANALYTICS: "1"
-        run: |
-          set -euo pipefail
-          scripts/test-render-cask.sh
-          mkdir -p "$RUNNER_TEMP/cask/Casks"
-          scripts/render-cask.sh 0.0.0 "$(printf '0%.0s' $(seq 64))" > "$RUNNER_TEMP/cask/Casks/bopomola.rb"
-          cd "$RUNNER_TEMP/cask"
-          brew style Casks/bopomola.rb

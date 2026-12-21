@@ -13,11 +13,13 @@ public final class SettingsHost {
     public var onEvent: ((SettingsEvent) -> Void)?
     /// 匯入自訂方案…: the app opens the file panel (the user-selected-file permission is the input method's) and hands the chosen
     /// file to `importShuangpinCustom(from:)`. Not set in the tests, which call that directly.
+    /// Opens the user's words in TextEdit (the app's side).
+    public var onEditUserWords: ((URL) -> Void)?
     public var onImportRequest: (() -> Void)?
     /// What the window used to read from the input method's own bundle (§1.2): set once by the app.
     public var models: [ModelRow] = []
     public var location = InstallLocation.user
-    public var displayName = "善解"
+    public var displayName = "autokey"
     /// Where 複製 puts the diagnostics (the app: the general pasteboard; the tests: a fake).
     public var pasteboard: DiagPasteboard = NSPasteboard.general
 
@@ -73,6 +75,7 @@ public final class SettingsHost {
             (.astroPack, shell.astroPackOn), (.acgmemePack, shell.acgmemePackOn), (.shiftEnterCommitOnly, shell.shiftEnterCommitOnly),
             (.shiftToggle, shell.shiftToggleOn), (.halfPunct, shell.halfPunctOn), (.ctrlPunct, shell.ctrlPunctOn),
             (.spacing, shell.spacingOn), (.candidateVertical, shell.candidateVertical), (.candidateForward, shell.candidateForward),
+            (.mobile, shell.mobileOn), (.englishCandidates, shell.englishCandidatesOn),
         ]
         for (k, v) in bools { s.setBool(k, v) }
         s.browserFirstSyllableEnabled = shell.browserFirstSyllableEnabled
@@ -108,7 +111,7 @@ public final class SettingsHost {
         s.models = models
         s.location = location
         s.displayName = displayName
-        s.versionText = shell.updates?.versionText ?? Updates.versionText(nil)
+        s.versionText = Updates.versionText(shell.updates?.version ?? shell.appVersion)
         return s
     }
 
@@ -120,6 +123,8 @@ public final class SettingsHost {
         s.unavailable = shell.learningUnavailable
         s.diagLog = shell.diag.enabled
         s.diagLogEmpty = shell.diag.isEmpty
+        s.engineReady = shell.engine != nil
+        s.modelReady = shell.rerankAvailable
         return s
     }
 
@@ -155,7 +160,7 @@ public final class SettingsHost {
         case .diagPreview:
             // Random, so a later connection cannot name an earlier connection's preview (§1.6 P2-7); within 2^53 for JSON.
             let id = Int.random(in: 1...(1 << 53))
-            let text = Self.fitted(shell.diag.export(version: shell.updates?.version ?? "0.0.0"), id: id)
+            let text = Self.fitted(shell.diag.export(version: shell.updates?.version ?? shell.appVersion ?? "0.0.0"), id: id)
             preview = (id, text, shell.diag.clears)
             onEvent?(.diagPreview(id: id, text: text))
         case .copyDiag(let id):
@@ -180,6 +185,8 @@ public final class SettingsHost {
             importError = shell.resetShuangpinScheme() ? nil : .save
             sendSnapshot()
         case .resetHalfPunctMask: shell.applyHalfPunctMask(CoreEngine.halfPunctDefaultMask)
+        case .editUserWords:
+            if let file = shell.userWords, file.createIfMissing() { onEditUserWords?(file.url) }
         case .refreshExternal:
             sendStatus()
             // docs/spec/install-and-update.md §3.8: the user may have just changed it in System Settings and come back.
@@ -243,6 +250,8 @@ public final class SettingsHost {
         case .spacing: shell.setSpacing(on)
         case .candidateVertical: shell.applyCandidateVertical(on)
         case .candidateForward: shell.applyCandidateForward(on)
+        case .mobile: shell.setMobile(on)
+        case .englishCandidates: shell.setEnglishCandidates(on)
         }
     }
 

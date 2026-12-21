@@ -53,6 +53,35 @@ final class CandidateCellTests: XCTestCase {
         XCTAssertTrue(hint.cells.allSatisfy { $0.numberText == "" && !$0.showsNumber })
     }
 
+    /// docs/spec/mobile-scheme.md §8: Space takes the first item and Tab goes to the second, and nothing moves when the selection starts.
+    func testPreselectionMarksTheFirstItemAndPutsTheGlyphOnTheSecond() {
+        let cells = CandidateCells(), page = list(4)
+        func out(_ selected: Int) -> CandidateCells.Update {
+            cells.update(candidates: page.texts, notes: page.notes, selected: selected, first: 0, columns: 0, preselect: true)
+        }
+        let a = out(-1)
+        XCTAssertEqual(a.cells.map(\.isPreselected), [true, false, false, false])
+        XCTAssertEqual(a.cells.map(\.showsNumber), [false, true, false, false])
+        XCTAssertEqual(a.cells[1].numberText, CellMetrics.tabGlyph)
+        XCTAssertFalse(a.cells.contains(where: \.isSelected))
+        let widths = a.cells.map(\.contentWidth)
+        let b = out(1)
+        XCTAssertEqual(b.reused, [true, true, true, true])
+        XCTAssertFalse(b.cells.contains(where: \.isPreselected))
+        XCTAssertEqual(b.cells.map(\.numberText), ["1", "2", "3", "4"])
+        XCTAssertEqual(b.cells.map(\.contentWidth), widths)
+    }
+
+    func testTheLongestTextsAreCutFirstSoThatTheRowFits() {
+        XCTAssertNil(CandidateFit.limit(texts: [100, 50], rest: 50, available: 200))
+        XCTAssertEqual(CandidateFit.limit(texts: [30, 200, 200], rest: 20, available: 250), 100)
+        let cell = CandidateCell(position: 0, numberText: "1", showsNumber: true, text: String(repeating: "長", count: 30), note: nil, selected: false)
+        XCTAssertEqual(cell.textWidth, CellMetrics.maxTextWidth)
+        let full = cell.contentWidth
+        cell.textLimit = 100
+        XCTAssertEqual(cell.contentWidth, full - CellMetrics.maxTextWidth + 100, accuracy: 0.01)
+    }
+
     func testNumberSlotCoversTheTabGlyph() {
         let width = { (s: String) in NSAttributedString(string: s, attributes: [.font: CellMetrics.numberFont]).size().width }
         XCTAssertGreaterThanOrEqual(CandidateCell.numberSlot, width(CellMetrics.tabGlyph))

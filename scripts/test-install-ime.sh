@@ -13,9 +13,9 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 T="$(mktemp -d)"
 trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
-APP=善解輸入法.app
-DEV=善解（開發版）.app
-SHIPPING_ID=com.nyanako.inputmethod.shanjie
+APP=autokey.app
+DEV=autokey-dev.app
+SHIPPING_ID=io.github.1cscar.inputmethod.autokey
 
 # Stand-ins that only record their calls.
 CALLS="$T/calls"
@@ -30,11 +30,12 @@ no_calls() { [ ! -e "$CALLS" ] || fail "$1: the system was called: $(cat "$CALLS
 # refuses to run; install-ime.sh picks the destination from the ID (docs/spec/install-and-update.md §2.1, §2.6, §6.1).
 stub() {
   mkdir -p "$1/Contents/MacOS"
-  printf '#!/bin/sh\nexit 1\n' > "$1/Contents/MacOS/shanjie"
-  chmod +x "$1/Contents/MacOS/shanjie"
+  printf '#!/bin/sh\nexit 1\n' > "$1/Contents/MacOS/autokey"
+  chmod +x "$1/Contents/MacOS/autokey"
   echo "$2" > "$1/Contents/marker"
   plutil -create xml1 "$1/Contents/Info.plist"
   plutil -insert CFBundleIdentifier -string "${3:-$SHIPPING_ID}" "$1/Contents/Info.plist"
+  plutil -insert CFBundleExecutable -string autokey "$1/Contents/Info.plist"
 }
 # run <home> <source> [files-only value]. SYS is the stand-in for /Library/Input Methods (docs/spec/install-and-update.md), empty
 # unless a case puts a copy there; install-ime.sh honours it only in files-only mode.
@@ -45,7 +46,7 @@ run() {
     PATH="$T/tools:$PATH" "$ROOT/scripts/install-ime.sh" "$2"
 }
 marker() { cat "$1/Contents/marker"; }
-no_staging() { ! ls -d "$1/Library/Input Methods"/.shanjie-staging-* >/dev/null 2>&1; }
+no_staging() { ! ls -d "$1/Library/Input Methods"/.autokey-staging-* >/dev/null 2>&1; }
 
 stub "$T/v1/$APP" v1
 stub "$T/v2/$APP" v2
@@ -54,10 +55,12 @@ stub "$T/v2/$APP" v2
 # anything is copied, registered or stopped. The HOME is read-only, so if the HOME check ever
 # regressed the script would fail creating its directory, before reaching the real lsregister
 # (SHANJIE_TEST_LSREGISTER is ignored outside files-only mode); the message proves which check
-# stopped it. A development-ID stub, so the shipping ID's signature check (case 12) does not stop it first.
+# stopped it. The stub is signed, so the signature check (case 12) does not stop it first.
 mkdir "$T/ro"
 chmod 500 "$T/ro"
 stub "$T/guard/$DEV" guard "$SHIPPING_ID.dev"
+rm "$T/guard/$DEV/Contents/marker"
+codesign --sign - "$T/guard/$DEV" 2>/dev/null
 if err=$(run "$T/ro" "$T/guard/$DEV" "" 2>&1 >/dev/null); then fail "ran on a temporary HOME without the hook"; fi
 grep -q "HOME is not this account's home directory" <<<"$err" || fail "the refusal did not come from the HOME check: $err"
 [ -z "$(ls -A "$T/ro")" ] || fail "the refused run still created files"
@@ -79,14 +82,14 @@ no_calls "failed fresh copy"
 # 1. Fresh install: no previous version is kept.
 run "$H" "$T/v1/$APP" >/dev/null
 [ "$(marker "$IM/$APP")" = v1 ] || fail "fresh install did not place the bundle"
-[ ! -e "$IM/.shanjie-previous" ] || fail "fresh install kept a previous version"
+[ ! -e "$IM/.autokey-previous" ] || fail "fresh install kept a previous version"
 no_staging "$H" || fail "fresh install left a staging directory"
 no_calls "fresh install"
 
-# 2. Overwrite: the new bundle is in place and the old one is kept as .shanjie-previous.
+# 2. Overwrite: the new bundle is in place and the old one is kept as .autokey-previous.
 run "$H" "$T/v2/$APP" >/dev/null
 [ "$(marker "$IM/$APP")" = v2 ] || fail "reinstall did not replace the bundle"
-[ "$(marker "$IM/.shanjie-previous")" = v1 ] || fail "the previous version was not kept"
+[ "$(marker "$IM/.autokey-previous")" = v1 ] || fail "the previous version was not kept"
 no_staging "$H" || fail "reinstall left a staging directory"
 no_calls overwrite
 
@@ -94,7 +97,7 @@ no_calls overwrite
 #    kept previous version is now that same v2.
 run "$H" "$IM/$APP" >/dev/null
 [ "$(marker "$IM/$APP")" = v2 ] || fail "reinstalling the installed copy broke it"
-[ "$(marker "$IM/.shanjie-previous")" = v2 ] || fail "reinstalling the installed copy did not run"
+[ "$(marker "$IM/.autokey-previous")" = v2 ] || fail "reinstalling the installed copy did not run"
 no_calls "reinstall from the installed copy"
 
 # 4. A failing copy (an unreadable file in the source) stops at ditto and leaves everything as is.
@@ -104,55 +107,21 @@ if err=$(run "$H" "$T/bad/$APP" 2>&1 >/dev/null); then fail "install from an unr
 chmod 644 "$T/bad/$APP/Contents/marker"
 grep -q ditto <<<"$err" || fail "the failure did not come from the copy: $err"
 [ "$(marker "$IM/$APP")" = v2 ] || fail "a failed copy changed the installed bundle"
-[ "$(marker "$IM/.shanjie-previous")" = v2 ] || fail "a failed copy changed the kept previous version"
+[ "$(marker "$IM/.autokey-previous")" = v2 ] || fail "a failed copy changed the kept previous version"
 no_staging "$H" || fail "a failed copy left a staging directory"
 no_calls "failed copy"
 
-# 5. Upgrade from a version before the single input mode, installed only as shanjie.app: it becomes the kept
-#    previous version and only 善解輸入法.app is left.
-H="$T/legacy"
+# 5. A BopoMola install (upstream, same folder, other names and IDs) is not autokey's: an install leaves every file of it alone.
+H="$T/upstream"
 IM="$H/Library/Input Methods"
-stub "$IM/shanjie.app" old
+for n in shanjie.app 善解輸入法.app .shanjie-previous; do stub "$IM/$n" upstream com.example.upstream; done
+usnap() { (cd "$IM" && find shanjie.app 善解輸入法.app .shanjie-previous -type f -exec shasum -a 256 {} + | sort); }
+before=$(usnap)
+run "$H" "$T/v1/$APP" >/dev/null
 run "$H" "$T/v2/$APP" >/dev/null
-[ "$(marker "$IM/$APP")" = v2 ] || fail "legacy upgrade did not place the bundle"
-[ "$(marker "$IM/.shanjie-previous")" = old ] || fail "legacy upgrade did not keep shanjie.app as the previous version"
-[ ! -e "$IM/shanjie.app" ] || fail "legacy upgrade left shanjie.app"
-no_staging "$H" || fail "legacy upgrade left a staging directory"
-no_calls "legacy upgrade"
-
-# 6. Both names installed (and an older kept version): the 善解輸入法.app copy is the previous
-#    version, shanjie.app is removed, even when read-only.
-H="$T/both"
-IM="$H/Library/Input Methods"
-stub "$IM/shanjie.app" old
-stub "$IM/$APP" v1
-stub "$IM/.shanjie-previous" older
-chmod -R a-w "$IM/shanjie.app"
-run "$H" "$T/v2/$APP" >/dev/null
-[ "$(marker "$IM/$APP")" = v2 ] || fail "upgrade with both names did not place the bundle"
-[ "$(marker "$IM/.shanjie-previous")" = v1 ] || fail "upgrade with both names did not keep 善解輸入法.app as the previous version"
-[ ! -e "$IM/shanjie.app" ] || fail "upgrade with both names left shanjie.app"
-[ "$(ls -A "$IM" | wc -l)" -eq 2 ] || fail "unexpected files: $(ls -A "$IM")"
-no_calls "upgrade with both names"
-
-
-# 7. Legacy upgrade where moving shanjie.app aside fails (a mv stand-in refuses it): the new bundle
-#    must not be put next to the legacy one, and the legacy one stays where it was.
-H="$T/legacy-mv"
-IM="$H/Library/Input Methods"
-stub "$IM/shanjie.app" old
-cat > "$T/tools/mv" <<'MV'
-#!/bin/bash
-case "$1" in */shanjie.app) exit 1 ;; esac
-exec /bin/mv "$@"
-MV
-chmod +x "$T/tools/mv"
-if run "$H" "$T/v2/$APP" >/dev/null 2>&1; then fail "a failed move of shanjie.app was not reported"; fi
-rm -f "$T/tools/mv"
-[ ! -e "$IM/$APP" ] || fail "a failed legacy move put the new bundle next to shanjie.app"
-[ "$(marker "$IM/shanjie.app")" = old ] || fail "a failed legacy move changed shanjie.app"
-no_staging "$H" || fail "a failed legacy move left a staging directory"
-no_calls "failed legacy move"
+[ "$(marker "$IM/$APP")" = v2 ] && [ "$(marker "$IM/.autokey-previous")" = v1 ] || fail "the install next to BopoMola did not finish"
+[ "$(usnap)" = "$before" ] || fail "installing autokey changed the BopoMola install"
+no_calls "install next to BopoMola"
 
 # 8. Files-only and skip-register together (the installer's variable must not defeat the test
 #    hook): files-only still decides, so the run ends at the files-only line, before step 3.
@@ -166,63 +135,64 @@ grep -q '^files only: installed to ' <<<"$out" || fail "skip-register changed th
 no_calls "files-only with skip-register"
 
 # 9. docs/spec/install-and-update.md §2.1, §2.6, §6.1: a development build next to an installed shipping copy goes to
-#    善解（開發版）.app and keeps its own previous version; the shipping copy and its kept previous
+#    autokey-dev.app and keeps its own previous version; the shipping copy and its kept previous
 #    version stay byte for byte as they were.
 H="$T/dev"
 IM="$H/Library/Input Methods"
 stub "$IM/$APP" ship
-stub "$IM/.shanjie-previous" ship-old
-stub "$IM/shanjie.app" legacy
-SNAP() { (cd "$IM" && find "$APP" .shanjie-previous shanjie.app -type f -exec shasum -a 256 {} + | sort); }
+stub "$IM/.autokey-previous" ship-old
+SNAP() { (cd "$IM" && find "$APP" .autokey-previous -type f -exec shasum -a 256 {} + | sort); }
 before=$(SNAP)
 stub "$T/dev1/$DEV" dev1 "$SHIPPING_ID.dev"
 stub "$T/dev2/$DEV" dev2 "$SHIPPING_ID.dev"
 run "$H" "$T/dev1/$DEV" >/dev/null
 [ "$(marker "$IM/$DEV")" = dev1 ] || fail "the development build was not installed as $DEV"
-[ ! -e "$IM/.shanjie-dev-previous" ] || fail "a fresh development install kept a previous version"
+[ ! -e "$IM/.autokey-dev-previous" ] || fail "a fresh development install kept a previous version"
 run "$H" "$T/dev2/$DEV" >/dev/null
 [ "$(marker "$IM/$DEV")" = dev2 ] || fail "the development reinstall did not replace $DEV"
-[ "$(marker "$IM/.shanjie-dev-previous")" = dev1 ] || fail "the development reinstall did not keep .shanjie-dev-previous"
-[ "$(SNAP)" = "$before" ] || fail "installing a development build changed the shipping copy, its previous version or shanjie.app"
+[ "$(marker "$IM/.autokey-dev-previous")" = dev1 ] || fail "the development reinstall did not keep .autokey-dev-previous"
+[ "$(SNAP)" = "$before" ] || fail "installing a development build changed the shipping copy or its previous version"
 no_staging "$H" || fail "the development install left a staging directory"
 no_calls "development install next to the shipping copy"
 
-# 10. The shipping build still goes to 善解輸入法.app, with a development copy installed: the
+# 10. The shipping build still goes to autokey.app, with a development copy installed: the
 #     development copy and its previous version are untouched.
-dsnap() { (cd "$IM" && find "$DEV" .shanjie-dev-previous -type f -exec shasum -a 256 {} + | sort); }
+dsnap() { (cd "$IM" && find "$DEV" .autokey-dev-previous -type f -exec shasum -a 256 {} + | sort); }
 before=$(dsnap)
 run "$H" "$T/v2/$APP" >/dev/null
 [ "$(marker "$IM/$APP")" = v2 ] || fail "the shipping build was not installed as $APP"
-[ "$(marker "$IM/.shanjie-previous")" = ship ] || fail "the shipping install did not keep its previous version"
-[ ! -e "$IM/shanjie.app" ] || fail "the shipping install left shanjie.app"
+[ "$(marker "$IM/.autokey-previous")" = ship ] || fail "the shipping install did not keep its previous version"
 [ "$(dsnap)" = "$before" ] || fail "installing the shipping build changed the development copy"
 no_calls "shipping install next to the development copy"
 
 # 11. Any other bundle ID is refused before anything is created.
 H="$T/other"
 mkdir "$H"
-stub "$T/other-src/$APP" other com.nyanako.inputmethod.shanjie.selftest
+stub "$T/other-src/$APP" other io.github.1cscar.inputmethod.autokey.selftest
 if err=$(run "$H" "$T/other-src/$APP" 2>&1 >/dev/null); then fail "a build with another bundle ID was installed"; fi
 grep -q "only $SHIPPING_ID and $SHIPPING_ID.dev are installed" <<<"$err" || fail "the refusal did not come from the ID check: $err"
 [ -z "$(ls -A "$H")" ] || fail "the refused install created files"
 no_calls "other bundle ID"
 
-# 12. docs/spec/install-and-update.md §2.1, §2.6, §6.1: outside files-only mode, a shipping-ID bundle that is not signed with this project's
-#     Developer ID is refused before anything is created: an ad-hoc one, and an unsigned one (codesign fails). The HOME is
-#     temporary and read-only, so a regressed check would still be stopped by the HOME check, never reach the system.
+# 12. Outside files-only mode, a bundle whose signature does not match its files is refused before anything is created: one changed
+#     after signing, and an unsigned one. The HOME is temporary and read-only, so a regressed check would still be stopped by the HOME
+#     check, never reach the system.
 chmod 700 "$T/ro"; rm -rf "$T/ro"; mkdir "$T/ro"; chmod 500 "$T/ro"
-stub "$T/adhoc/$APP" adhoc
-rm "$T/adhoc/$APP/Contents/marker"   # codesign refuses a loose file in Contents
-codesign --sign - "$T/adhoc/$APP/Contents/MacOS/shanjie"
-codesign --sign - "$T/adhoc/$APP"
+stub "$T/changed/$APP" changed
+rm "$T/changed/$APP/Contents/marker"   # codesign refuses a loose file in Contents
+mkdir "$T/changed/$APP/Contents/Resources"
+echo a > "$T/changed/$APP/Contents/Resources/data"
+codesign --sign - "$T/changed/$APP"
+if err=$(run "$T/ro" "$T/changed/$APP" "" 2>&1 >/dev/null); then fail "ran on a temporary HOME without the hook"; fi
+grep -q "HOME is not this account's home directory" <<<"$err" || fail "a whole ad-hoc bundle did not pass the signature check: $err"
+echo b > "$T/changed/$APP/Contents/Resources/data"
 stub "$T/unsigned/$APP" unsigned
-for src in "$T/adhoc/$APP" "$T/unsigned/$APP"; do
-  if err=$(run "$T/ro" "$src" "" 2>&1 >/dev/null); then fail "installed a shipping-ID build that is not Developer ID signed: $src"; fi
-  grep -q "has the shipping bundle ID but .*refusing. For a local build use the development ID: make bundle" <<<"$err" \
-    || fail "the refusal did not come from the signature check: $err"
+for src in "$T/changed/$APP" "$T/unsigned/$APP"; do
+  if err=$(run "$T/ro" "$src" "" 2>&1 >/dev/null); then fail "installed a bundle whose signature does not match: $src"; fi
+  grep -q "is damaged: its signature does not match its files" <<<"$err" || fail "the refusal did not come from the signature check: $err"
   [ -z "$(ls -A "$T/ro")" ] || fail "the refused install created files"
 done
-no_calls "shipping ID without the Developer ID signature"
+no_calls "damaged bundles"
 
 # 13. docs/spec/install-and-update.md §5.3: with a copy in /Library (the stand-in), the shipping ID is not installed into the
 #     account; the error prints the fully quoted removal command and nothing is created. The development ID still installs.
@@ -230,7 +200,7 @@ stub "$SYS/$APP" system
 H="$T/guarded"
 mkdir "$H"
 if err=$(run "$H" "$T/v2/$APP" 2>&1 >/dev/null); then fail "installed into the account while /Library holds a copy"; fi
-grep -qF "  sudo rm -rf \"$SYS/$APP\" \"$SYS/.shanjie-previous\"" <<<"$err" || fail "the refusal did not print the removal command: $err"
+grep -qF "  sudo rm -rf \"$SYS/$APP\" \"$SYS/.autokey-previous\"" <<<"$err" || fail "the refusal did not print the removal command: $err"
 [ -z "$(ls -A "$H")" ] || fail "the refused install created files"
 [ "$(marker "$SYS/$APP")" = system ] || fail "the refused install changed the /Library copy"
 stub "$T/dev3/$DEV" dev3 "$SHIPPING_ID.dev"
@@ -239,27 +209,20 @@ run "$H" "$T/dev3/$DEV" >/dev/null
 no_calls "shipping ID with a copy in /Library"
 
 # 14. The installer's user stage (SHANJIE_INSTALL_NO_COPY=1, docs/spec/install-and-update.md §5.7): nothing is copied; this account's copy becomes
-#     .shanjie-previous (replacing an older one), shanjie.app is removed, the /Library copy is untouched.
+#     .autokey-previous (replacing an older one), the /Library copy is untouched.
 H="$T/nocopy"
 IM="$H/Library/Input Methods"
 stub "$IM/$APP" account
-stub "$IM/shanjie.app" legacy
-stub "$IM/.shanjie-previous" older
+stub "$IM/.autokey-previous" older
 snap() { (cd "$SYS" && find "$APP" -type f -exec shasum -a 256 {} + | sort); }
 before=$(snap)
 out=$(SHANJIE_INSTALL_NO_COPY=1 run "$H" "$SYS/$APP")
 grep -q '^files only: moved this account' <<<"$out" || fail "the no-copy mode did not end at its files-only line: $out"
-[ "$(marker "$IM/.shanjie-previous")" = account ] || fail "the no-copy mode did not keep the account copy as .shanjie-previous"
-[ ! -e "$IM/$APP" ] && [ ! -e "$IM/shanjie.app" ] || fail "the no-copy mode left an account copy: $(ls -A "$IM")"
-[ "$(ls -A "$IM")" = .shanjie-previous ] || fail "unexpected files: $(ls -A "$IM")"
+[ "$(marker "$IM/.autokey-previous")" = account ] || fail "the no-copy mode did not keep the account copy as .autokey-previous"
+[ ! -e "$IM/$APP" ] || fail "the no-copy mode left an account copy: $(ls -A "$IM")"
+[ "$(ls -A "$IM")" = .autokey-previous ] || fail "unexpected files: $(ls -A "$IM")"
 [ "$(snap)" = "$before" ] || fail "the no-copy mode changed the /Library copy"
 no_calls "no-copy mode"
-#     Only the legacy name: it becomes .shanjie-previous.
-H="$T/nocopy-legacy"
-IM="$H/Library/Input Methods"
-stub "$IM/shanjie.app" legacy
-SHANJIE_INSTALL_NO_COPY=1 run "$H" "$SYS/$APP" >/dev/null
-[ "$(marker "$IM/.shanjie-previous")" = legacy ] && [ ! -e "$IM/shanjie.app" ] || fail "the no-copy mode did not move shanjie.app"
 #     Nothing in the account: nothing to do, no error.
 H="$T/nocopy-empty"
 mkdir "$H"
@@ -273,7 +236,7 @@ for src in "$T/v2/$APP" "$T/dev3/$DEV"; do
   if err=$(SHANJIE_INSTALL_NO_COPY=1 run "$H" "$src" 2>&1 >/dev/null); then fail "the no-copy mode accepted $src"; fi
   grep -q "SHANJIE_INSTALL_NO_COPY=1 takes only" <<<"$err" || fail "refused for another reason: $err"
 done
-[ "$(marker "$IM/$APP")" = account ] && [ ! -e "$IM/.shanjie-previous" ] || fail "a refused no-copy run changed the account"
+[ "$(marker "$IM/$APP")" = account ] && [ ! -e "$IM/.autokey-previous" ] || fail "a refused no-copy run changed the account"
 no_calls "no-copy refusals"
 
 echo "install-ime.sh file handling: ok"

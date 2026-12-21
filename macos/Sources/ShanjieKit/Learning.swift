@@ -108,7 +108,7 @@ public struct MenuEntry: Equatable, Sendable {
         case toggleItPack
         case toggleAppChat
         case openSettings
-        /// docs/spec/install-and-update.md §3.4–§3.6: a silent check, then 善解更新 (docs/spec/install-and-update.md §4) if it confirms one.
+        /// docs/spec/install-and-update.md §3.4–§3.6: a silent check, then autokey 更新 (docs/spec/install-and-update.md §4) if it confirms one.
         case installUpdate
     }
 
@@ -163,11 +163,11 @@ extension Shell {
         "org.keepassxc.keepassxc", "com.apple.Passwords", "com.apple.keychainaccess",
     ]
 
-    /// `~/Library/Application Support/shanjie` for the app; `nil` if the system has no such folder.
+    /// `~/Library/Application Support/autokey` for the app; `nil` if the system has no such folder.
     /// Nothing is created here: the core creates the directory (0700) in `learning_open`.
     public static func learningURL() -> URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("shanjie", isDirectory: true)
+            .appendingPathComponent("autokey", isDirectory: true)
     }
 
     /// privacyGate (docs/spec/learning.md §3.1): paused on secure input, a denylisted app, or an unknown one.
@@ -245,7 +245,7 @@ extension Session {
         let (text, clamped) = LeftContext.clamp(reply)
         let truncated = clamped || range.location > 0
         let terminal = bundle.map(LeftContext.terminals.contains) ?? false
-        let trim = shell.spaceBehaviorEnabled && shell.spaceBehavior == .commit  // docs/spec/learning.md §2.2: commit mode in the Zhuyin layouts only
+        let trim = !shell.mobileOn && shell.spaceBehaviorEnabled && shell.spaceBehavior == .commit  // docs/spec/learning.md §2.2: commit mode in the Zhuyin layouts only
         return (terminal ? LeftContext.han(text, truncated: truncated, trimSpaces: trim) : LeftContext.raw(text, truncated: truncated, trimSpaces: trim), text.last)
     }
 

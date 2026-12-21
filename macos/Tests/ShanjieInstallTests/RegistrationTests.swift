@@ -8,7 +8,7 @@ final class RegistrationTests: XCTestCase {
     /// docs/spec/install-and-update.md §5.3, §5.8: the enabled list as macOS 26 writes it (VM, after `sudo rm -rf` of the
     /// /Library copy: TIS lists nothing, this list still has both entries).
     func testEnabledListCountsAnEntryWithTheBundleID() {
-        let id = "com.nyanako.inputmethod.shanjie"
+        let id = "io.github.1cscar.inputmethod.autokey"
         let stale: [Any] = [["Bundle ID": id, "Input Mode": "\(id).zhuyin", "InputSourceKind": "Input Mode"],
                             ["Bundle ID": id, "InputSourceKind": "Keyboard Input Method"]]
         XCTAssertTrue(Registration.enabled(stale, bundleID: id))
@@ -37,7 +37,7 @@ final class RegistrationTests: XCTestCase {
     }
 
     func testAcceptedNeedsTheParentAndTheZhuyinMode() {
-        let id = "com.nyanako.inputmethod.shanjie"
+        let id = "io.github.1cscar.inputmethod.autokey"
         XCTAssertTrue(Registration.accepted(enabledModeIDs: [nil, "\(id).zhuyin"], bundleID: id))
         XCTAssertFalse(Registration.accepted(enabledModeIDs: [nil], bundleID: id), "parent only: known, not accepted")
         XCTAssertFalse(Registration.accepted(enabledModeIDs: ["\(id).zhuyin"], bundleID: id))

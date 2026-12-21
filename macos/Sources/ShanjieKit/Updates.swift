@@ -1,7 +1,8 @@
 import Combine
 import Foundation
 
-/// The result of the last update check (docs/spec/install-and-update.md §3.4–§3.6), shown on the 關於 page.
+// Not connected in autokey (docs/spec/install-and-update.md §3): the app creates no `Updates`, so nothing here runs. What is left is the
+// tested decision logic of upstream's updater, for the day autokey has an update source and a signing key of its own.
 
 /// The system's notification permission for this app as last read (`UNUserNotificationCenter.getNotificationSettings`, in the
 /// app target's `UpdateNotifier`), shown on the 關於 page (docs/spec/install-and-update.md §3.8).
@@ -42,7 +43,7 @@ public enum ProbeStart: Sendable {
     /// The check runs and will report back through `Updates.finished`.
     case started
     /// A Sparkle session is already running (Sparkle would ignore the call and never report back): no check starts; `install`
-    /// opens 善解更新 directly instead.
+    /// opens autokey 更新 directly instead.
     case busy
     /// The updater is not running (it did not start, or this build does not start it): the check fails.
     case unavailable
@@ -50,7 +51,7 @@ public enum ProbeStart: Sendable {
 
 /// The update state shared by the 關於 page and the input menu (docs/spec/install-and-update.md §3.4–§3.6, §2.2, §3.7, §7.2–§7.4). Sparkle stays in the app target
 /// (`Updater`), which sets `probe` and `launchHelper` and reports each finished check through `finished`; the decisions (when
-/// the background check runs, when 善解更新 may open, what the page and the menu show) are here, so the tests
+/// the background check runs, when autokey 更新 may open, what the page and the menu show) are here, so the tests
 /// reach them without Sparkle or the network.
 @MainActor
 public final class Updates: ObservableObject {
@@ -112,9 +113,9 @@ public final class Updates: ObservableObject {
     public var probe: () -> ProbeStart = { .unavailable }
     /// Closes the settings window (the settings program, SETTINGS-PROC-1: `SettingsLauncher.close`), then runs the continuation once
     /// the program ended or after a short grace, never blocking. The window floats above ordinary app windows (`.floating`) and
-    /// covered 善解更新's dialog in a VM run, so it goes before the helper opens.
+    /// covered autokey 更新's dialog in a VM run, so it goes before the helper opens.
     public var closeSettings: (@escaping @MainActor () -> Void) -> Void = { $0() }
-    /// Opens 善解更新.app, where the download, the notes, the install and the relaunch happen (docs/spec/install-and-update.md §4).
+    /// Opens autokey 更新.app, where the download, the notes, the install and the relaunch happen (docs/spec/install-and-update.md §4).
     /// A second open while it runs only activates it (LaunchServices).
     public var launchHelper: () -> Void = {}
     /// Posts the system notification for this newer version (`UpdateNotifier`, which asks for permission the first time).
@@ -127,7 +128,7 @@ public final class Updates: ObservableObject {
     public var openNotificationSettings: () -> Void = {}
 
     private let store: UpdateStore
-    /// `install` started the running check: open 善解更新 if it finds a newer version.
+    /// `install` started the running check: open autokey 更新 if it finds a newer version.
     private var installAfterCheck = false
     /// The running check is the background one (`tick`), not 立即檢查 or 更新到 X; read and cleared by `finished`.
     private var backgroundCheck = false
@@ -159,7 +160,7 @@ public final class Updates: ObservableObject {
         store.notify = on
     }
 
-    /// The 關於 page shows 「系統設定裡關閉了善解的通知」 and 打開通知設定.
+    /// The 關於 page shows 「系統設定裡關閉了 autokey 的通知」 and 打開通知設定.
     public var showsPermissionLine: Bool {
         Self.showsPermissionLine(enabled: notifyEnabled, autoCheck: autoCheck, permission: notifyPermission)
     }
@@ -176,12 +177,12 @@ public final class Updates: ObservableObject {
         if begin(now) == .unavailable { failNow(now) }
     }
 
-    /// 更新到 X and the menu item: a silent check first, and 善解更新 only if it confirms a newer version (`finished`).
+    /// 更新到 X and the menu item: a silent check first, and autokey 更新 only if it confirms a newer version (`finished`).
     /// Otherwise the state says 已是最新 or 檢查失敗 and no window opens. While a Sparkle session of the input method runs (its
-    /// own probe), the press opens 善解更新 directly, which checks again by itself.
+    /// own probe), the press opens autokey 更新 directly, which checks again by itself.
     public func install(now: Date = Date()) {
         // Our own silent check runs and decides: remember the press (a notification click cannot be disabled like the menu item and
-        // the button), so 善解更新 opens if that check finds a newer version.
+        // the button), so autokey 更新 opens if that check finds a newer version.
         guard !checking else { installAfterCheck = true; return }
         switch begin(now) {
         case .started: installAfterCheck = true
@@ -230,7 +231,7 @@ public final class Updates: ObservableObject {
         if let available { s["available"] = available }
         store.status = s
         if wantsInstall, r == .available, available != nil { openHelper() }
-        // A click during this background check already opened 善解更新: no second notification replacing the one just clicked.
+        // A click during this background check already opened autokey 更新: no second notification replacing the one just clicked.
         if !wantsInstall, let available, Self.shouldNotify(enabled: notifyEnabled, autoCheck: autoCheck, background: background, result: r) {
             notify(available)
         }

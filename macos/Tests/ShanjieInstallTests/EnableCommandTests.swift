@@ -4,7 +4,7 @@ import XCTest
 @testable import ShanjieInstall
 
 final class EnableCommandTests: XCTestCase {
-    private let settings = "enable: System Settings > Keyboard > Input Sources > Edit… > + > Chinese (Traditional), choose 善解輸入法 (BopoMola) or 善解（開發版）, then press Add"
+    private let settings = "enable: System Settings > Keyboard > Input Sources > Edit… > + > Chinese (Traditional), choose autokey or autokey-dev, then press Add"
 
     func testSkipsOnlyWhenAcceptedWithoutLegacyModes() {
         for listed in [false, true] {
@@ -35,20 +35,20 @@ final class EnableCommandTests: XCTestCase {
         try fs.createDirectory(at: installed, withIntermediateDirectories: true)
         try fs.createSymbolicLink(at: homeLink, withDestinationURL: home)
 
-        let shipping = "com.nyanako.inputmethod.shanjie"
-        let dev = "com.nyanako.inputmethod.shanjie.dev"
-        let valid = try fixture(in: installed, name: "善解輸入法.app", id: shipping)
-        let validDev = try fixture(in: installed, name: "善解（開發版）.app", id: dev)
-        let uninstalled = try fixture(in: build, name: "善解輸入法.app", id: shipping)
+        let shipping = "io.github.1cscar.inputmethod.autokey"
+        let dev = "io.github.1cscar.inputmethod.autokey.dev"
+        let valid = try fixture(in: installed, name: "autokey.app", id: shipping)
+        let validDev = try fixture(in: installed, name: "autokey-dev.app", id: dev)
+        let uninstalled = try fixture(in: build, name: "autokey.app", id: shipping)
         let wrongName = try fixture(in: installed, name: "改名.app", id: shipping)
-        let nested = try fixture(in: installed.appendingPathComponent("extra"), name: "善解輸入法.app", id: shipping)
+        let nested = try fixture(in: installed.appendingPathComponent("extra"), name: "autokey.app", id: shipping)
         let helpers = valid.deletingLastPathComponent()
         let renamed = helpers.appendingPathComponent("其他指令")
-        let misplaced = helpers.deletingLastPathComponent().appendingPathComponent("MacOS/善解輸入法")
+        let misplaced = helpers.deletingLastPathComponent().appendingPathComponent("MacOS/autokey")
         try fs.createDirectory(at: misplaced.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data().write(to: renamed)
         try Data().write(to: misplaced)
-        let wrongExtension = try fixture(in: installed, name: "善解.bundle", id: dev)
+        let wrongExtension = try fixture(in: installed, name: "autokey.bundle", id: dev)
         let helperLink = root.appendingPathComponent("helper")
         try fs.createSymbolicLink(at: helperLink, withDestinationURL: valid)
 
@@ -63,16 +63,16 @@ final class EnableCommandTests: XCTestCase {
         for path in [uninstalled, wrongName, nested, renamed, misplaced, wrongExtension, root.appendingPathComponent("missing")] {
             XCTAssertNil(localHost(path), path.path)
         }
-        for (name, id) in [("善解輸入法.app", dev), ("善解（開發版）.app", shipping), ("善解輸入法.app", "org.example.ime")] {
+        for (name, id) in [("autokey.app", dev), ("autokey-dev.app", shipping), ("autokey.app", "org.example.ime")] {
             let mismatched = try fixture(in: installed, name: name, id: id)
             XCTAssertNil(localHost(mismatched), id)
         }
-        let shippingBundle = installed.appendingPathComponent("善解輸入法.app")
+        let shippingBundle = installed.appendingPathComponent("autokey.app")
         try fs.removeItem(at: shippingBundle)
-        let noPlist = try fixture(in: installed, name: "善解輸入法.app", id: nil)
+        let noPlist = try fixture(in: installed, name: "autokey.app", id: nil)
         XCTAssertNil(localHost(noPlist))
         try fs.removeItem(at: shippingBundle)
-        try fs.createSymbolicLink(at: shippingBundle, withDestinationURL: build.appendingPathComponent("善解輸入法.app"))
+        try fs.createSymbolicLink(at: shippingBundle, withDestinationURL: build.appendingPathComponent("autokey.app"))
         XCTAssertNil(localHost(valid))
     }
 
@@ -81,9 +81,9 @@ final class EnableCommandTests: XCTestCase {
         let home = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fs.removeItem(at: home) }
         let installed = home.appendingPathComponent("Library/Input Methods")
-        let shipping = "com.nyanako.inputmethod.shanjie"
-        let helper = try fixture(in: installed, name: "善解輸入法.app", id: shipping)
-        let devHelper = try fixture(in: installed, name: "善解（開發版）.app", id: shipping + ".dev")
+        let shipping = "io.github.1cscar.inputmethod.autokey"
+        let helper = try fixture(in: installed, name: "autokey.app", id: shipping)
+        let devHelper = try fixture(in: installed, name: "autokey-dev.app", id: shipping + ".dev")
         XCTAssertNil(EnableCommand.host(executablePath: devHelper.path, home: home.path, selfIsDeveloperID: true) { _ in true })
         for valid in [false, true] {
             var checked: [String] = []
@@ -91,7 +91,7 @@ final class EnableCommandTests: XCTestCase {
                 checked.append(url.resolvingSymlinksInPath().path)
                 return valid
             }
-            XCTAssertEqual(checked, [installed.appendingPathComponent("善解輸入法.app").resolvingSymlinksInPath().path])
+            XCTAssertEqual(checked, [installed.appendingPathComponent("autokey.app").resolvingSymlinksInPath().path])
             XCTAssertEqual(host?.bundleID, valid ? shipping : nil)
         }
     }
@@ -289,9 +289,9 @@ final class EnableCommandTests: XCTestCase {
     }
 
     func testReportsUsageAndInvalidHost() {
-        XCTAssertEqual(EnableCommand.report(.usage), .init(exitCode: 2, messages: ["usage: 善解輸入法"]))
+        XCTAssertEqual(EnableCommand.report(.usage), .init(exitCode: 2, messages: ["usage: autokey"]))
         XCTAssertEqual(EnableCommand.report(.invalidHost),
-                       .init(exitCode: 1, messages: ["enable: expected 善解輸入法 or 善解（開發版） installed in Library/Input Methods"]))
+                       .init(exitCode: 1, messages: ["enable: expected autokey or autokey-dev installed in Library/Input Methods"]))
     }
 
     func testReportsRegistrationOutcomes() {
@@ -309,7 +309,7 @@ final class EnableCommandTests: XCTestCase {
         for (result, exitCode, messages) in cases {
             XCTAssertEqual(EnableCommand.report(.registration(result)), .init(exitCode: exitCode, messages: messages))
         }
-        XCTAssertEqual(EnableCommand.waitingMessage, "enable: click Allow when macOS asks whether to let “善解輸入法” enable the input method. Press Ctrl-C at any time to skip waiting and add it in System Settings.")
+        XCTAssertEqual(EnableCommand.waitingMessage, "enable: click Allow when macOS asks whether to let “autokey” enable the input method. Press Ctrl-C at any time to skip waiting and add it in System Settings.")
     }
 
     func testWaitPollsEveryHalfSecondUntilAccepted() {
@@ -343,7 +343,7 @@ final class EnableCommandTests: XCTestCase {
             let plist = try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": id], format: .xml, options: 0)
             try plist.write(to: contents.appendingPathComponent("Info.plist"))
         }
-        let helper = helpers.appendingPathComponent("善解輸入法")
+        let helper = helpers.appendingPathComponent("autokey")
         try Data().write(to: helper)
         return helper
     }

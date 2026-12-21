@@ -6,7 +6,7 @@ import os
 /// R2 (docs/spec/macos-shell.md §6): messages are static strings and C ABI return codes only.
 /// No other value is ever interpolated, `.public` is never used, and nothing else logs.
 enum Log {
-    static let subsystem = "com.nyanako.inputmethod.shanjie"
+    static let subsystem = "io.github.1cscar.inputmethod.autokey"
     static let shell = Logger(subsystem: subsystem, category: "shell")
 }
 
@@ -138,6 +138,9 @@ public protocol CandidatePanel: AnyObject {
     func hide()
     /// Re-applies the tint to what is on screen now, without a new `show` (the slider moved while the panel is up).
     func setGlassTint(_ glassTint: Double)
+    /// docs/spec/mobile-scheme.md §8: whether the next `show` without a selection preselects its first item (key scheme 3), so that Space takes it
+    /// and Tab goes to the second.
+    var preselects: Bool { get set }
     /// A mouse click on a cell, by position in what `show` last received.
     var onSelect: ((Int) -> Void)? { get set }
 }
@@ -594,7 +597,7 @@ private final class QueueRerankHandle: RerankHandle {
 /// back through `DispatchQueue.main.async`, or the main thread is woken by this job's semaphore, which is signalled only after
 /// `run()` returned (Enter's bounded wait, `wait(_:until:)`, docs/spec/keys-and-composition.md §7.3). The main thread otherwise never waits for the queue.
 public final class QueueRerankRunner: RerankRunner {
-    private let queue = DispatchQueue(label: "com.nyanako.inputmethod.shanjie.rerank", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "io.github.1cscar.inputmethod.autokey.rerank", qos: .userInitiated)
 
     public init() {}
 
@@ -632,7 +635,7 @@ public protocol PredRunner: AnyObject {
 /// the row they typed for. The closure holds the job wrapper, never its pointer, until run returns; the code comes back through `DispatchQueue.main.async`, which orders the
 /// background run before the main-thread apply (`PredJob` invariant 2).
 public final class QueuePredRunner: PredRunner {
-    private let queue = DispatchQueue(label: "com.nyanako.inputmethod.shanjie.prediction", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "io.github.1cscar.inputmethod.autokey.prediction", qos: .userInteractive)
 
     public init() {}
 
@@ -941,6 +944,14 @@ public final class Shell {
     public private(set) var ctrlPunctOn = false
     /// 空白鍵 (docs/spec/keys-and-composition.md §4.1.4, default the rules as they are): sent to every engine `build()` makes and on every change.
     public private(set) var spaceBehavior = SpaceBehavior.original
+    /// docs/spec/mobile-scheme.md: 手機式輸入 (key scheme 3) and 英文候選字.
+    public internal(set) var mobileOn: Bool
+    public internal(set) var englishCandidatesOn: Bool
+    let mobileStore: MobileStore
+    let userWords: UserWordsFile?
+    var userWordsSent: (engine: ObjectIdentifier, stamp: UserWordsFile.Stamp?)?
+    /// The Space held now went down on a composition.
+    var spaceHeld = false
     /// Shift + Enter 只確認組字 (docs/spec/keys-and-composition.md §7.1, default off).
     private(set) var shiftEnterCommitOnly = false
     /// docs/spec/keys-and-composition.md §8.1: the 27-bit symbol mask kept even while `halfPunctOn` is off; unknown bits are masked off on load and write.
@@ -1424,8 +1435,14 @@ public final class Shell {
                 shuangpinStore: ShuangpinStore = MemoryShuangpinStore(),
                 shuangpinFileStore: ShuangpinFileStore? = nil,
                 simplifiedOutputStore: SimplifiedOutputStore = MemorySimplifiedOutputStore(),
-                assetModeStore: AssetModeStore = MemoryAssetModeStore()) {
+                assetModeStore: AssetModeStore = MemoryAssetModeStore(),
+                mobileStore: MobileStore = MemoryMobileStore(),
+                userWords: UserWordsFile? = nil) {
         self.resources = resources
+        self.mobileStore = mobileStore
+        self.userWords = userWords
+        mobileOn = mobileStore.mobile ?? true
+        englishCandidatesOn = mobileStore.englishCandidates ?? true
         self.shuangpinStore = shuangpinStore
         self.shuangpinFileStore = shuangpinFileStore
         shuangpinScheme = shuangpinStore.shuangpinScheme.flatMap(ShuangpinScheme.init(rawValue:)) ?? .microsoft
@@ -1540,11 +1557,13 @@ public final class Shell {
         changed()
     }
 
-    /// Set by the app to show the settings window; the menu's 善解設定… calls it.
+    /// Set by the app to show the settings window; the menu's autokey 設定… calls it.
     public var onOpenSettings: (() -> Void)?
     /// Set by the app (docs/spec/install-and-update.md): the update state the menu and the 關於 page read; `nil` in the tests
     /// that do not set it.
     public var updates: Updates?
+    /// `CFBundleShortVersionString`, for the 關於 page and the diagnostics header; nil in the tests.
+    public var appVersion: String?
     func openSettings() { onOpenSettings?() }
 
     /// docs/spec/english-mixed.md §10.3: any session's activation, or a keyDown that changes the owner with no activation (right
@@ -1649,7 +1668,7 @@ public final class Shell {
     }
 
     /// No session to ask: a failed core call is logged and the composition dropped, as `Session.fail` does.
-    private func dropOnFailure(_ r: CoreResult?) {
+    func dropOnFailure(_ r: CoreResult?) {
         guard case .failed(let c)? = r else { return }
         Log.shell.error("core call failed, code \(c)")
         discardOrphan()
@@ -1751,7 +1770,7 @@ public final class Shell {
         predictionOn = on
         predictionStore.prediction = on
         defer { changed() }
-        return engine?.setPrediction(on)
+        return engine?.setPrediction(effectivePrediction)
     }
 
     /// The settings window's browser switch (docs/spec/prediction.md §9.4): the shell's own switch, nothing goes to the core.
@@ -1801,7 +1820,7 @@ public final class Shell {
         abbreviationOn = on
         abbreviationStore.abbreviation = on
         defer { changed() }
-        return engine?.setAbbreviation(on)
+        return engine?.setAbbreviation(effectiveAbbreviation)
     }
 
     /// Display-only preference; update the current owner without settling the composition.
@@ -2017,7 +2036,7 @@ public final class Shell {
     func waitForRerank(session: Session) {
         func mine(_ s: Session?, _ e: CoreEngine?) -> Bool { s === session && e != nil && e === engine }
         func relevant() -> Bool {
-            rerankOn && composing && ((mode == .flypy || mode == .pinyin) ? (candidateSelected == 0 && candidateFirst == 0 && candidateColumns == 0) : candidateSelected < 0)
+            rerankOn && composing && ((mode == .flypy || mode == .pinyin) && !mobileKeys ? (candidateSelected == 0 && candidateFirst == 0 && candidateColumns == 0) : candidateSelected < 0)
                 && (rerankRunning.map { mine($0.session, $0.engine) } ?? false || rerankPending.map { mine($0.session, $0.engine) } ?? false)
         }
 #if SHANJIE_TIMING
@@ -2240,8 +2259,8 @@ public final class Shell {
 
     /// Whether the core's ASCII state is available, so that it keeps a composition through a switch to English (its `ascii_on()`): the
     /// standard layout with the abbreviation composer off, or Flypy (`mode == .flypy`), whatever the English mixing switch says. Without it a switch to English first sends the
-    /// composition (docs/spec/keys-and-composition.md §9.2).
-    var asciiOn: Bool { (mode == .standard && !abbreviationOn) || mode == .flypy }
+    /// composition (docs/spec/keys-and-composition.md §9.2). Never under key scheme 3, where English is words of its own (docs/spec/mobile-scheme.md §11).
+    var asciiOn: Bool { !mobileOn && ((mode == .standard && !abbreviationOn) || mode == .flypy) }
 
     /// The settings window's 單按 Shift 切換中英: stored; off clears every app's state and the core's (docs/spec/keys-and-composition.md §9.1). The snapshot is shown by the owner.
     func applyShiftToggle(_ on: Bool) {
@@ -2327,7 +2346,11 @@ public final class Shell {
         if case .failed(let c) = e.setDemote(demoteOn) {
             Log.shell.error("shanjie_engine_set_demote failed, code \(c)")
         }
-        if case .failed(let c) = e.setPrediction(predictionOn) {
+        // Key scheme 3 first: the two switches after it are read under it (docs/spec/mobile-scheme.md §1).
+        if case .failed(let c) = e.setKeyScheme(mobileScheme) {
+            Log.shell.error("shanjie_engine_set_key_scheme failed, code \(c)")
+        }
+        if case .failed(let c) = e.setPrediction(effectivePrediction) {
             Log.shell.error("shanjie_engine_set_prediction failed, code \(c)")
         }
         // docs/spec/macos-shell.md §14.1: the row in the background, from the diagnostic preference as it reads now (absent means on), every engine: the core starts
@@ -2349,9 +2372,9 @@ public final class Shell {
             }
         }
         predLog.configure(enabled: predictionAsyncStore.predictionTimingLog == true, file: predictionAsyncStore.predictionTimingLogFile)
-        predLog.mode(!predictionOn ? "off" : predictionAsyncOn ? "background" : "sync")
+        predLog.mode(!effectivePrediction ? "off" : predictionAsyncOn ? "background" : "sync")
         // A rebuilt engine (layout, word pack) starts with the core's default, so this is sent every time (docs/spec/prediction.md §6).
-        if case .failed(let c) = e.setAbbreviation(abbreviationOn) {
+        if case .failed(let c) = e.setAbbreviation(effectiveAbbreviation) {
             Log.shell.error("shanjie_engine_set_abbreviation failed, code \(c)")
         }
         // And the English mixing switch, every time: a rebuilt engine (layout, word pack) starts with the core's default, off.
@@ -2697,7 +2720,9 @@ public final class Shell {
     func showCandidates(_ list: [String], selected: Int, columns: Int, first: Int, total: Int, vertical: Int, lineRect: NSRect?,
                         appearance: NSAppearance?, level: Int) {
         // Only an exact punctuation mark has a name: a word candidate is never a key of the table.
-        let notes = list.map { names[$0] }
+        // Key scheme 3's vertical list gives each item its reading instead (docs/spec/mobile-scheme.md §4).
+        let notes = list.enumerated().map { i, text in names[text] ?? (vertical != 0 && mobileKeys ? engine?.mobileReading(i) : nil) }
+        panel.preselects = mobileOn
         shownVertical = vertical
         candidateSelected = selected
         candidateFirst = first
@@ -2722,6 +2747,7 @@ public final class Shell {
         hintShown = true
         rowShown = false
         endPredWait()
+        panel.preselects = false
         panel.showHint(Self.englishRunHint, vertical: shownVertical, lineRect: lineRect, appearance: appearance, glassTint: glassTint,
                         level: level)
     }
@@ -2826,6 +2852,7 @@ public final class Session {
         // or digit after a Han character when cjk-spacing is on (`asciiSpacing`, docs/spec/english-mixed.md §9).
         // Rule 1o there (docs/spec/keys-and-composition.md §9.2): Option with a key of the main block types the character the key gives without Option, as Apple
         // Zhuyin's half-width mode does (measured 2026-11-20); the shell sends it itself and eats the key.
+        if let event, let handled = mobileHandle(event) { return handled }
         if shell.engineAscii && !shell.composing {
             if let event, !event.modifierFlags.contains(.option) { return asciiSpacing(event) }
             guard let event, event.modifierFlags.contains(.option), let key = Self.asciiKey(event), let c = UnicodeScalar(key.ch) else {
@@ -3351,7 +3378,8 @@ public final class Session {
         // taken from the same read.
         if !shell.composing {
             spacingPrev = nil
-            if key.kind == KeyMap.char && key.modifiers & ~1 == 0 {
+            shell.syncUserWords(engine)
+            if key.kind == KeyMap.char && key.modifiers & ~(1 | KeyMap.english) == 0 {
                 let read = paused ? nil : leftContext(bundle: bundle)
                 spacingPrev = read?.last
                 let code = engine.setLeftContext(read?.text)
@@ -3389,6 +3417,8 @@ public final class Session {
         case .failed(let c): _ = fail(c)
         }
     }
+
+    func forgetSpacing() { spacingPrev = nil }
 
     private func insertCommit(_ text: String, addSpacing: Bool = false) {
         let converted = shell.convertCommit(text)
@@ -3494,7 +3524,7 @@ public final class Session {
 
     /// docs/spec/prediction.md §9.2, §9.4: a passive prediction row for the first syllable, in a browser, is not shown.
     func hidesFirstSyllableRow(_ o: CoreOutput) -> Bool {
-        guard shell.mode != .flypy && shell.mode != .pinyin && o.selected == -1 && !o.candidates.isEmpty && shell.browserFirstSyllableOn && !shell.abbreviationOn
+        guard !shell.mobileOn && shell.mode != .flypy && shell.mode != .pinyin && o.selected == -1 && !o.candidates.isEmpty && shell.browserFirstSyllableOn && !shell.abbreviationOn
             && bundle.map(Shell.browserApps.contains) == true else { return false }
         let unfinished = shell.engine?.unfinishedSpan().map { NSRange(location: $0.start, length: $0.length) }
         return Shell.singleSyllable(o.preedit, unfinished: unfinished)

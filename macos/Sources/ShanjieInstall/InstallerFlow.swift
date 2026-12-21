@@ -56,7 +56,7 @@ public enum InstallerFlow {
     }
 
     /// docs/spec/install-and-update.md §5.8, §5.9: one static line per installer registration, read with
-    /// `log show --predicate 'subsystem == "com.nyanako.shanjie.installer"'` (docs/spec/install-and-update.md §10.1).
+    /// `log show --predicate 'subsystem == "io.github.1cscar.autokey.installer"'` (docs/spec/install-and-update.md §10.1).
     public static func logRegistration(moved: Bool) {
         if moved { log.notice("registration: forced (location changed)") } else { log.notice("registration: as before") }
     }
@@ -125,9 +125,9 @@ public enum InstallerFlow {
         return plist["layout"] != nil
     }
 
-    private static let log = Logger(subsystem: "com.nyanako.shanjie.installer", category: "install")
+    private static let log = Logger(subsystem: "io.github.1cscar.autokey.installer", category: "install")
 
-    /// docs/spec/install-and-update.md §5.11: the one source 「切換到善解」 selects, given each listed source's input mode ID
+    /// docs/spec/install-and-update.md §5.11: the one source 「切換到 autokey」 selects, given each listed source's input mode ID
     /// and whether it is select-capable. The same bundle ID also lists the input method itself
     /// (no mode ID, not selectable) and, when disabling them failed, the modes of earlier
     /// versions; picking either would silently not switch.

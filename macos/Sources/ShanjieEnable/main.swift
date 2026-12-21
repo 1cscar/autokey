@@ -3,8 +3,10 @@ import MachO
 import Security
 import ShanjieInstall
 
+/// autokey has no Developer ID, so no signature satisfies this: every build takes the ad-hoc path (docs/spec/install-and-update.md §6.3).
+/// The team ID goes here if the project gets one.
 private let developerIDRequirement =
-    #"anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "2LJ882GPY8""#
+    #"anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "AUTOKEY-HAS-NO-TEAM""#
 
 #if SHANJIE_RELEASE_BUILD
 private let isReleaseBuild = true
@@ -24,12 +26,12 @@ private func selfIsDeveloperID() -> Bool? {
         return SecCodeCheckValidity(code, [], requirement)
     }
     guard let team = check(developerIDRequirement) else { return nil }
-    let identifier = team == errSecSuccess ? check(#"identifier "com.nyanako.inputmethod.shanjie.enable""#) : nil
+    let identifier = team == errSecSuccess ? check(#"identifier "io.github.1cscar.inputmethod.autokey.enable""#) : nil
     return EnableCommand.isDeveloperID(validity: validity, team: team, identifier: identifier, releaseBuild: isReleaseBuild)
 }
 
 private func hostSatisfiesRequirement(_ bundle: URL) -> Bool {
-    let text = developerIDRequirement + #" and identifier "com.nyanako.inputmethod.shanjie""#
+    let text = developerIDRequirement + #" and identifier "io.github.1cscar.inputmethod.autokey""#
     var code: SecStaticCode?
     var requirement: SecRequirement?
     guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &code) == errSecSuccess, let code,

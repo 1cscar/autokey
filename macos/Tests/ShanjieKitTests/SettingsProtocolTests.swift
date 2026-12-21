@@ -11,7 +11,7 @@ final class SettingsProtocolTests: XCTestCase {
             .clearLearning, .setBackupExcluded(true), .setBackupExcluded(false), .removeAppProfile("com.apple.TextEdit"),
             .setDiagLog(true), .diagPreview, .copyDiag(id: 7), .closeDiagPreview, .checkNow, .setAutoCheck(false), .setNotify(true),
             .install, .openNotificationSettings, .importShuangpin, .cancelShuangpinImport, .resetShuangpinScheme, .resetHalfPunctMask,
-            .refreshExternal,
+            .refreshExternal, .editUserWords,
         ]
         for k in BoolSetting.allCases { c += [.set(.bool(k, true)), .set(.bool(k, false))] }
         c += InputMode.allCases.map { .set(.layout($0)) }
@@ -128,6 +128,7 @@ final class SettingsProtocolTests: XCTestCase {
         m.removeAppProfile("com.apple.TextEdit"); m.clear(); m.refreshExternal(); m.setDiagLog(false); m.openDiagPreview()
         m.apply(.diagPreview(id: 9, text: "x")); m.copyDiagPreview(); m.openDiagPreview(); m.apply(.diagPreview(id: 10, text: "y"))
         m.closeDiagPreview(); m.checkNow(); m.setAutoCheck(true); m.setNotify(true); m.installUpdate(); m.openNotificationSettings()
+        m.setMobile(true); m.setEnglishCandidates(true); m.editUserWords()
 
         func kind(_ c: SettingsCommand) -> String {
             if case .set(let s) = c {

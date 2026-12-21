@@ -241,10 +241,10 @@ public enum ShuangpinNameSanitizer {
 }
 
 extension Shell {
-    /// `~/Library/Application Support/shanjie-schemes` for the app (in the container when sandboxed); `nil` if the system has no such folder.
+    /// `~/Library/Application Support/autokey-schemes` for the app (in the container when sandboxed); `nil` if the system has no such folder.
     /// A sibling of `learningURL()`, so the learning folder's backup flag and the clear never touch it. Nothing is created here.
     public static func shuangpinSchemesURL() -> URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("shanjie-schemes", isDirectory: true)
+            .appendingPathComponent("autokey-schemes", isDirectory: true)
     }
 }

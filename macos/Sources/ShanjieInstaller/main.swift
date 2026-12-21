@@ -3,9 +3,9 @@ import CoreText
 import MachO
 import ShanjieInstall
 
-// docs/spec/install-and-update.md §5: 安裝善解輸入法.app. One window that walks
+// docs/spec/install-and-update.md §5: 安裝 autokey.app. One window that walks
 // through four steps (welcome, install, activate, try). The input method ships inside as
-// Resources/bopomola-<version>-macos.zip (the release asset itself), is extracted without quarantine,
+// Resources/autokey-<version>-macos.zip (the release asset itself), is extracted without quarantine,
 // copied into place by the bundled install-ime.sh (files and processes only), then registered and
 // enabled in this process against the installed copy. Writes nothing of its own and no network;
 // the one exception is `--render-steps <dir>` (docs/spec/install-and-update.md §5.12), run only by the
@@ -26,7 +26,7 @@ enum Paths {
         guard let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir else { return NSHomeDirectory() }
         return String(cString: dir)
     }()
-    static let installed = URL(fileURLWithPath: home + "/Library/Input Methods/善解輸入法.app")
+    static let installed = URL(fileURLWithPath: home + "/Library/Input Methods/autokey.app")
     /// The name before docs/spec/macos-shell.md §1.2 (the two-mode versions), which install-ime.sh upgrades.
     static let legacy = URL(fileURLWithPath: home + "/Library/Input Methods/shanjie.app")
     /// docs/spec/install-and-update.md: the copy for every account on this Mac.
@@ -39,13 +39,20 @@ enum Paths {
     /// docs/spec/install-and-update.md §5.6 step 6: the CFBundleVersion the root stage accepts, compiled
     /// into this executable (the `__TEXT,__shanjie_ver` section scripts/build-installer.sh links in),
     /// not read from Info.plist. nil in a build without it, which then cannot install for this Mac.
-    static let expectedBundleVersion: String? = {
+    static let expectedBundleVersion: String? = section("__shanjie_ver")
+
+    /// The requirement the bundled copy must satisfy, from its own code directory hashes (`__TEXT,__autokey_cdh`, space separated; the
+    /// build script links them in). nil in a build without them, which then cannot install for this Mac.
+    static let bundledRequirement: String? = section("__autokey_cdh")
+        .flatMap { RootStage.requirement(cdhashes: $0.split(separator: " ").map(String.init)) }
+
+    private static func section(_ name: String) -> String? {
         var size: UInt = 0
         let header = #dsohandle.assumingMemoryBound(to: mach_header_64.self)
-        guard let bytes = getsectiondata(header, "__TEXT", "__shanjie_ver", &size), size > 0 else { return nil }
+        guard let bytes = getsectiondata(header, "__TEXT", name, &size), size > 0 else { return nil }
         let text = String(decoding: UnsafeBufferPointer(start: bytes, count: Int(size)), as: UTF8.self)
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }()
+    }
 
     /// Read from the Info.plist on disk each time: `Bundle(url:)` caches, and these copies change
     /// while the installer runs (the root stage, a removal in Terminal before going back).
@@ -135,7 +142,7 @@ func copyFiles() -> Failure? {
 
 /// docs/spec/install-and-update.md §5.7, §5.9 items 1 to 3, as this user, after the root stage (or instead of it,
 /// for `moveToSystem`): install-ime.sh's no-copy mode moves the account-layer copy to
-/// .shanjie-previous, runs lsregister -f on the /Library copy and ends the old processes of this
+/// .autokey-previous, runs lsregister -f on the /Library copy and ends the old processes of this
 /// account in both locations.
 func userStage() -> Failure? {
     guard let script = Paths.script else { return Screens.incomplete }
@@ -151,17 +158,13 @@ func userStage() -> Failure? {
 
 // MARK: - Look
 
-/// Visual parameters (docs/spec/install-and-update.md §5.4). Colours and the seal follow the site
-/// (site/index.html: --seal #B83A2E light, #D4553F dark; a rounded square with a ring in the page
-/// colour and 解 in the serif face). Sizes are first-round values for the user to judge.
+/// Visual parameters (docs/spec/install-and-update.md §5.4).
 enum Look {
     static let windowSize = NSSize(width: 560, height: 430)
     static let margin: CGFloat = 28
-    /// The site's seal is 108 px; here it sits beside the title, so it is smaller and every seal
-    /// measurement keeps the site's proportion to the 108 px original.
-    static let sealSize: CGFloat = 56
-    static func sealScaled(_ sitePixels: CGFloat) -> CGFloat { sealSize * sitePixels / 108 }
-    static let titleFont = NSFont(name: "STSongti-TC-Bold", size: 24) ?? .boldSystemFont(ofSize: 24)
+    /// The app icon beside the title.
+    static let sealSize: CGFloat = 64
+    static let titleFont = NSFont.systemFont(ofSize: 22, weight: .semibold)
     static let bodyFont = NSFont.systemFont(ofSize: 13)
     static let smallFont = NSFont.systemFont(ofSize: 11)
     static let tryFont = NSFont.systemFont(ofSize: 17)
@@ -197,39 +200,14 @@ enum Look {
     static let choiceRowSpacing: CGFloat = 8
     /// Corner radius of an option box's outline.
     static let choiceRadius: CGFloat = 8
-    static let seal = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0xD4 / 255, green: 0x55 / 255, blue: 0x3F / 255, alpha: 1)
-            : NSColor(srgbRed: 0xB8 / 255, green: 0x3A / 255, blue: 0x2E / 255, alpha: 1)
-    }
 }
 
-/// The 解 seal: a rounded square in the seal colour, an inner ring and the glyph in the window
-/// colour. The glyph is centred on its ink, not its advance box (a CJK glyph's box sits low).
+/// The app icon beside the title.
 final class SealView: NSView {
     override var intrinsicContentSize: NSSize { NSSize(width: Look.sealSize, height: Look.sealSize) }
 
     override func draw(_ dirtyRect: NSRect) {
-        let ink = NSColor.windowBackgroundColor
-        let radius = Look.sealScaled(14)
-        Look.seal.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-        let inset = Look.sealScaled(5) + Look.sealScaled(2.5) / 2
-        let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), xRadius: radius - inset, yRadius: radius - inset)
-        ring.lineWidth = Look.sealScaled(2.5)
-        ink.setStroke()
-        ring.stroke()
-
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let size = Look.sealScaled(62)
-        let font = NSFont(name: "STSongti-TC-Bold", size: size) ?? .boldSystemFont(ofSize: size)
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "解", attributes: [.font: font, .foregroundColor: ink]))
-        // Image bounds are relative to the current text position, so measure from the origin.
-        context.textMatrix = .identity
-        context.textPosition = .zero
-        let box = CTLineGetImageBounds(line, context)
-        context.textPosition = CGPoint(x: bounds.midX - box.midX, y: bounds.midY - box.midY)
-        CTLineDraw(line, context)
+        NSApp.applicationIconImage?.draw(in: bounds)
     }
 }
 
@@ -276,7 +254,7 @@ final class StepIndicator: NSStackView {
         override func draw(_ dirtyRect: NSRect) {
             let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: Look.dotRingInset, dy: Look.dotRingInset))
             switch state {
-            case .current: Look.seal.setFill(); circle.fill()
+            case .current: NSColor.controlAccentColor.setFill(); circle.fill()
             case .done: NSColor.tertiaryLabelColor.setFill(); circle.fill()
             case .todo: circle.lineWidth = Look.dotRingWidth; NSColor.tertiaryLabelColor.setStroke(); circle.stroke()
             }
@@ -317,17 +295,17 @@ enum Screens {
 
     // docs/spec/install-and-update.md §5.3, §5.4: the two options' texts, word for word.
     static let thisMacTitle = L("安裝到這台 Mac", "Install for This Mac")
-    static let thisMacText = L("這台 Mac 的每個帳號都能用。有程式開著安全輸入時（密碼管理器、終端機的「加密的鍵盤輸入」），善解照常能用。",
+    static let thisMacText = L("這台 Mac 的每個帳號都能用。有程式開著安全輸入時（密碼管理器、終端機的「加密的鍵盤輸入」），autokey 照常能用。",
                                "Every account on this Mac can use it. Keeps working while another app holds Secure Keyboard Entry.")
     static let thisMacCost = L("安裝和每次更新都要輸入一次管理員密碼。", "Installing and every update ask for an administrator password once.")
     static let accountTitle = L("只裝在我的帳號", "My Account Only")
-    static let accountText = L("不需要密碼，一鍵更新。有程式開著安全輸入時，系統會暫時停用善解。",
-                               "No password, one-click updates. The system disables BopoMola while another app holds Secure Keyboard Entry.")
-    static let accountCost = L("其他帳號看不到善解。", "Other accounts do not see BopoMola.")
+    static let accountText = L("不需要密碼。有程式開著安全輸入時，系統會暫時停用 autokey。",
+                               "No password. The system disables autokey while another app holds Secure Keyboard Entry.")
+    static let accountCost = L("其他帳號看不到 autokey。", "Other accounts do not see autokey.")
 
     /// `system`: the /Library copy's version (nil: none); `account`: the account copy's, when there is one.
     static func welcome(system: String?, account: String?, bundled: String) -> Screen {
-        var lines = [L("開源的 macOS 注音輸入法。", "An open-source Zhuyin input method for macOS.")]
+        var lines = [L("開源的 macOS 注音與拼音輸入法：每個字只打第一個注音就出候選字。", "An open-source Zhuyin and Pinyin input method for macOS: type the first symbol of each character.")]
         // "" is a copy whose version cannot be read (or only the legacy shanjie.app in the account).
         if let system {
             lines.append(system.isEmpty ? L("已裝給這台 Mac，版本不明。", "Installed for this Mac, version unknown.")
@@ -338,10 +316,10 @@ enum Screens {
                                          : L("已裝在你的帳號，版本 \(account)。", "Installed for your account, version \(account)."))
         }
         // docs/spec/install-and-update.md §5.3, §5.4 first, then docs/spec/install-and-update.md §9.2's rollback note.
-        let details = L("「這台 Mac」把善解放進系統的輸入法資料夾，由系統保護檔案；之後更新時，善解更新會跳出系統的密碼框，請你輸入密碼來允許更新（框裡有一行說明固定是英文：「善解更新 wants permission to update 善解輸入法.」），只在你按下關於頁的「更新」之後出現。選「這台 Mac」時，有程式開著安全輸入的期間，你打的字會經過善解（和平常一樣：學習暫停、不讀前文、不記錄）；終端機開著「加密的鍵盤輸入」時，sudo 的密碼提示也一樣會經過善解。「只有我的帳號」就是之前的安裝方式。兩種之間可以重新打開安裝程式切換，學習資料與設定不受影響（container 依 bundle ID）。不是管理員的帳號，請選「只有我的帳號」，或請管理員安裝。\n執行中的舊版會被結束，上一版保留在同一個資料夾的 .shanjie-previous。\n退回 0.4.x 以前（沒有沙盒）的版本時，舊版看不到學習資料與設定，它們已搬進 ~/Library/Containers/com.nyanako.inputmethod.shanjie；退回期間學到的，再升級時不會搬過去。搬回的方法：https://github.com/Nanako0129/BopoMola/blob/main/docs/sandbox-restore.md \n",
-                        "This Mac puts BopoMola in the system's input methods folder, where the system protects its files. Later updates show the system's password dialog asking for your password to allow the update (one line in it is always English: \"善解更新 wants permission to update 善解輸入法.\"), and only after you choose Update on the About page. With This Mac, while another app holds Secure Keyboard Entry, what you type goes through BopoMola (as always: learning paused, no reading of earlier text, nothing recorded); with Secure Keyboard Entry on in Terminal, the sudo password prompt goes through BopoMola too. My Account Only is the way it was installed before. Open the installer again to switch between the two; learned words and settings stay (the container follows the bundle ID). On an account that is not an administrator, choose My Account Only, or ask an administrator to install it.\nA running older copy is stopped; the previous version is kept in the same folder as .shanjie-previous.\nGoing back to a version without the sandbox (0.4.x or earlier), it sees no learned words or settings: they moved into ~/Library/Containers/com.nyanako.inputmethod.shanjie. What it learns is not moved on the next upgrade. To move the data back: https://github.com/Nanako0129/BopoMola/blob/main/docs/sandbox-restore.md \n") + license
+        let details = L("「這台 Mac」把 autokey 放進系統的輸入法資料夾，由系統保護檔案。有程式開著安全輸入的期間，你打的字會經過 autokey：這時選字記憶暫停、不讀前文、不記錄；終端機開著「加密的鍵盤輸入」時，sudo 的密碼提示也一樣。不是管理員的帳號，請選「只裝在我的帳號」，或請管理員安裝。\n兩種之間可以重新打開安裝程式切換，選字記憶與設定不受影響。\n更新的方法是下載新的安裝程式再裝一次：執行中的舊版會被結束，上一版保留在同一個資料夾的 .autokey-previous。autokey 不連網，不會自己檢查更新。\n",
+                        "This Mac puts autokey in the system's input methods folder, where the system protects its files. While another app holds Secure Keyboard Entry, what you type goes through autokey: learning is paused, no earlier text is read and nothing is recorded; with Secure Keyboard Entry on in Terminal, the sudo password prompt does too. On an account that is not an administrator, choose My Account Only, or ask an administrator to install it.\nOpen the installer again to switch between the two; learned words and settings stay.\nTo update, download the new installer and install again: a running older copy is stopped and the previous version is kept in the same folder as .autokey-previous. autokey never connects to the network and does not check for updates.\n") + license
         // No primary button: Return chooses neither option.
-        return Screen(step: 0, title: L("善解輸入法 ", "BopoMola ") + bundled, body: lines.joined(separator: "\n"),
+        return Screen(step: 0, title: "autokey " + bundled, body: lines.joined(separator: "\n"),
                       seal: true, details: details, close: L("取消", "Cancel"), choices: true)
     }
 
@@ -371,39 +349,39 @@ enum Screens {
 
     /// docs/spec/install-and-update.md §5.3, §5.8: "My Account Only" while this Mac has a copy. Nothing changed.
     static func blocked() -> Screen {
-        Screen(step: 0, title: L("這台 Mac 已經裝了善解", "BopoMola is already installed for this Mac"),
-               body: L("善解已經裝在 /Library/Input Methods，給這台 Mac 的每個帳號用，所以不能再只裝在你的帳號。什麼都沒有改。\n要改成只裝在你的帳號，請管理員在「終端機」執行下面的指令移除，再重新打開這個安裝程式。",
-                       "BopoMola is installed in /Library/Input Methods for every account on this Mac, so it cannot also be installed for your account only. Nothing was changed.\nTo install it for your account only instead, have an administrator run the command below in Terminal, then open this installer again."),
+        Screen(step: 0, title: L("這台 Mac 已經裝了 autokey", "autokey is already installed for this Mac"),
+               body: L("autokey 已經裝在 /Library/Input Methods，給這台 Mac 的每個帳號用，所以不能再只裝在你的帳號。什麼都沒有改。\n要改成只裝在你的帳號，請管理員在「終端機」執行下面的指令移除，再重新打開這個安裝程式。",
+                       "autokey is installed in /Library/Input Methods for every account on this Mac, so it cannot also be installed for your account only. Nothing was changed.\nTo install it for your account only instead, have an administrator run the command below in Terminal, then open this installer again."),
                seal: true, detail: RootStage.removalCommand, secondary: L("返回", "Back"), close: L("完成", "Done"),
                copyLabel: L("拷貝指令", "Copy Command"))
     }
 
     /// docs/spec/install-and-update.md §5.7, §5.9: after a location change. One button; never logs the user out.
-    static let logOutSentence = L("請登出再登入一次，善解才會在所有 App 裡正常。登入後輸入法選單裡如果沒有善解，請重新打開這個安裝程式。",
-                                  "Log out and back in once, so that BopoMola works in every app. If BopoMola is not in the input menu after you log back in, open this installer again.")
+    static let logOutSentence = L("請登出再登入一次，autokey 才會在所有 App 裡正常。登入後輸入法選單裡如果沒有 autokey，請重新打開這個安裝程式。",
+                                  "Log out and back in once, so that autokey works in every app. If autokey is not in the input menu after you log back in, open this installer again.")
 
-    /// System Settings may ask whether to allow BopoMola after the installer already shows its last page and bounces its Dock icon (the
+    /// System Settings may ask whether to allow autokey after the installer already shows its last page and bounces its Dock icon (the
     /// system accepts before it asks: VM, 2026-10-21), so the last pages say to answer it first.
-    static let allowFirst = L("系統設定如果問要不要允許善解，先按「允許」再登出。", "If System Settings asks whether to allow BopoMola, choose Allow before you log out.")
+    static let allowFirst = L("系統設定如果問要不要允許 autokey，先按「允許」再登出。", "If System Settings asks whether to allow autokey, choose Allow before you log out.")
 
     static func logOut() -> Screen {
         Screen(step: 3, title: L("✓ 已經裝好了，請登出再登入", "✓ Installed: log out and back in"), body: allowFirst + "\n\n" + logOutSentence,
                primary: L("好", "OK"))
     }
 
-    /// The two steps in the Keyboard pane, shared by every screen that asks the user to add BopoMola. The labels are the
+    /// The two steps in the Keyboard pane, shared by every screen that asks the user to add autokey. The labels are the
     /// zh_TW and en strings of KeyboardSettings.appex's Localizable.loctable (文字輸入, 輸入方式, 編輯⋯), read 2026-10-21.
     static let pressPlus = L("在「文字輸入」的「輸入方式」按「編輯⋯」，再按「+」。", "Under Text Input, next to Input Sources, choose Edit…, then press +.")
-    static let chooseShanjie = L("選「繁體中文」裡的「善解輸入法」，按「加入」。", "Choose BopoMola under Chinese (Traditional) and press Add.")
+    static let chooseShanjie = L("選「繁體中文」裡的「autokey」，按「加入」。", "Choose autokey under Chinese (Traditional) and press Add.")
 
     /// docs/spec/install-and-update.md §5.7, §5.9: after a first "This Mac" install, the system may open System Settings by itself;
     /// the input method is added only after the log out. Step 2, like `activate`: activation is still to do.
     static func logOutThenAdd() -> Screen {
-        Screen(step: 2, title: L("✓ 已經裝好了，請登出再登入，再加入善解", "✓ Installed: log out and back in, then add BopoMola"),
+        Screen(step: 2, title: L("✓ 已經裝好了，請登出再登入，再加入 autokey", "✓ Installed: log out and back in, then add autokey"),
                body: L("1. 請登出再登入一次。\n2. 登入後到「系統設定 → 鍵盤」，", "1. Log out and back in once.\n2. Then open System Settings > Keyboard. ")
                    + pressPlus + "\n3. " + chooseShanjie + "\n\n"
-                   + L("系統設定如果現在自己打開了：問要不要允許善解，就先按「允許」；然後可以關掉，登入後再加。登入後如果找不到善解，請重新打開這個安裝程式。",
-                       "If System Settings opened by itself just now: if it asks whether to allow BopoMola, choose Allow first; then you can close it and add BopoMola after you log back in. If you cannot find BopoMola then, open this installer again."),
+                   + L("系統設定如果現在自己打開了：問要不要允許 autokey，就先按「允許」；然後可以關掉，登入後再加。登入後如果找不到 autokey，請重新打開這個安裝程式。",
+                       "If System Settings opened by itself just now: if it asks whether to allow autokey, choose Allow first; then you can close it and add autokey after you log back in. If you cannot find autokey then, open this installer again."),
                primary: L("好", "OK"))
     }
 
@@ -412,13 +390,13 @@ enum Screens {
     }
 
     static let copying = L("正在複製…", "Copying…")
-    /// docs/spec/install-and-update.md §5.7, §5.9: the system may ask whether the installer may enable BopoMola.
+    /// docs/spec/install-and-update.md §5.7, §5.9: the system may ask whether the installer may enable autokey.
     static let enabling = L("正在請系統啟用…如果系統問要不要允許，請按『允許』。", "Asking the system to turn it on… If it asks, choose Allow.")
-    static let movingAccountCopy = L("正在把你帳號裡的那份移到 .shanjie-previous…", "Moving the copy in your account to .shanjie-previous…")
+    static let movingAccountCopy = L("正在把你帳號裡的那份移到 .autokey-previous…", "Moving the copy in your account to .autokey-previous…")
     static let loading = L("正在請系統改用新的那份…", "Asking the system to use the new copy…")
     static let password = L("請在系統的視窗輸入管理員密碼。", "Enter an administrator password in the system's dialog.")
-    static let waiting = L("正在等系統啟用。如果系統跳出視窗，請允許「善解輸入法」。",
-                           "Waiting for the system to turn it on. If it asks, allow BopoMola.")
+    static let waiting = L("正在等系統啟用。如果系統跳出視窗，請允許「autokey」。",
+                           "Waiting for the system to turn it on. If it asks, allow autokey.")
 
     static func failed(_ failure: Failure) -> Screen {
         Screen(step: 1, title: L("沒有裝好", "Not installed"), body: failure.message, detail: failure.detail, close: L("完成", "Done"))
@@ -435,8 +413,8 @@ enum Screens {
     /// adds it in System Settings. `note` is the line after a recheck that found nothing.
     static func activate(note: String? = nil) -> Screen {
         Screen(step: 2, title: L("還差一步：到系統設定加入", "One more step: add it in System Settings"),
-               body: L("系統要在「輸入方式」裡加入，才會開始使用善解輸入法。\n\n1. 按「打開輸入方式設定」。\n2. ",
-                       "The system uses BopoMola only after you add it under Input Sources.\n\n1. Choose Open Input Sources Settings.\n2. ")
+               body: L("系統要在「輸入方式」裡加入，才會開始使用 autokey。\n\n1. 按「打開輸入方式設定」。\n2. ",
+                       "The system uses autokey only after you add it under Input Sources.\n\n1. Choose Open Input Sources Settings.\n2. ")
                    + pressPlus + "\n3. " + chooseShanjie + (note.map { "\n\n" + $0 } ?? ""),
                primary: L("打開輸入方式設定", "Open Input Sources Settings"), secondary: L("重新檢查", "Check Again"),
                close: L("完成", "Done"))
@@ -453,14 +431,14 @@ enum Screens {
     static let notDetected = L("還沒偵測到，請照上面三步加入。", "Not detected yet. Please add it with the three steps above.")
 
     static func tryIt(note: String?) -> Screen {
-        let hint = L("之後從選單列的輸入法選單，或按 Caps Lock、⌃空白鍵切換到善解。",
+        let hint = L("之後從選單列的輸入法選單，或按 Caps Lock、⌃空白鍵切換到 autokey。",
                      "Later, switch from the input menu in the menu bar, or with Caps Lock or ⌃Space.")
         return Screen(step: 3, title: L("✓ 已經裝好了", "✓ Installed"),
                       body: L("在下面試打看看。", "Try it below.") + "\n" + hint + (note.map { "\n" + $0 } ?? ""),
                       tryIt: true, primary: L("完成", "Done"))
     }
 
-    static let legacyNote = L("如果輸入方式清單裡還有舊版的「善解（標準）」或「善解（倚天）」，請到「系統設定 → 鍵盤 → 輸入方式」移除。",
+    static let legacyNote = L("如果輸入方式清單裡還有舊版的「autokey（標準）」或「autokey（倚天）」，請到「系統設定 → 鍵盤 → 輸入方式」移除。",
                               "If the old Shanjie (Standard) or Shanjie (ETen) entries are still listed, remove them in System Settings > Keyboard > Input Sources.")
 }
 
@@ -507,7 +485,7 @@ final class StepView: NSView {
     let detailsLabel = NSTextField(wrappingLabelWithString: "")
     let licenses = NSButton(title: L("顯示授權", "Licenses"), target: nil, action: nil)
     let tryField = NSTextField(string: "")
-    let switchButton = NSButton(title: L("切換到善解", "Switch to BopoMola"), target: nil, action: nil)
+    let switchButton = NSButton(title: L("切換到 autokey", "Switch to autokey"), target: nil, action: nil)
     let switchNote = NSTextField(wrappingLabelWithString: "")
     let primary = NSButton(title: "", target: nil, action: nil)
     let secondary = NSButton(title: "", target: nil, action: nil)
@@ -690,7 +668,7 @@ func reviewScreens() -> [(String, Screen)] {
      ("6-installing", Screens.working(Screens.copying)),
      ("7-password", Screens.working(Screens.password)),
      ("8-failed", Screens.failed(Failure(message: L("把輸入法複製到你的帳號時失敗了。", "Copying the input method into your account failed."),
-                                         detail: "error: cp: ~/Library/Input Methods/.shanjie-staging-AbC123/善解輸入法.app: No space left on device"))),
+                                         detail: "error: cp: ~/Library/Input Methods/.autokey-staging-AbC123/autokey.app: No space left on device"))),
      ("9-enabling", Screens.working(Screens.enabling)),
      ("10-activate", Screens.activate()),
      ("11-try", Screens.tryIt(note: nil)),
@@ -785,7 +763,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = NSWindow(contentRect: NSRect(origin: .zero, size: Look.windowSize),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = L("安裝善解輸入法", "BopoMola Installer")
+        window.title = L("安裝 autokey", "autokey Installer")
         window.delegate = self
         window.contentView = view
         window.autorecalculatesKeyViewLoop = true
@@ -916,11 +894,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// friendly failure only), off the main thread; then the root stage through the system's
     /// password dialog on the main thread.
     private func installForThisMac() {
-        guard Paths.zip != nil, Paths.script != nil else { return fail(Screens.incomplete) }
+        guard Paths.zip != nil, Paths.script != nil, let requirement = Paths.bundledRequirement else { return fail(Screens.incomplete) }
         show(Screens.working(Screens.copying))
         DispatchQueue.global(qos: .userInitiated).async {
             let prepared: Result<URL, Failure> = extractBundled().flatMap { tmp in
-                guard RootStage.satisfies(bundle: tmp.appendingPathComponent(RootStage.appName), requirement: RootStage.requirement) else {
+                guard RootStage.satisfies(bundle: tmp.appendingPathComponent(RootStage.appName), requirement: requirement) else {
                     try? FileManager.default.removeItem(at: tmp)
                     return .failure(Failure(message: L("內附的輸入法簽章不對，沒有安裝。請重新下載安裝程式。",
                                                        "The bundled input method's signature is not valid; nothing was installed. Download the installer again.")))
@@ -931,19 +909,19 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 MainActor.assumeIsolated {
                     switch prepared {
                     case .failure(let failure): self.fail(failure)
-                    case .success(let tmp): self.rootStage(tmp)
+                    case .success(let tmp): self.rootStage(tmp, requirement: requirement)
                     }
                 }
             }
         }
     }
 
-    private func rootStage(_ tmp: URL) {
+    private func rootStage(_ tmp: URL, requirement: String) {
         let remove = { try? FileManager.default.removeItem(at: tmp) }
         let source: String
         do {
             // A build without the version section has no constant; the builder refuses it as a bad version.
-            source = try RootStage.appleScript(source: tmp.path, .production(version: Paths.expectedBundleVersion ?? ""))
+            source = try RootStage.appleScript(source: tmp.path, .production(version: Paths.expectedBundleVersion ?? "", requirement: requirement))
         } catch RootStage.BuildError.badVersion {
             remove()
             return fail(Failure(message: L("這份安裝程式建置時沒有寫入正確的版本，不能裝給這台 Mac，什麼都沒有改。請重新下載安裝程式。",
@@ -989,7 +967,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         show(Screens.working(Screens.enabling))
         guard let bundleID = Paths.info(target)?["CFBundleIdentifier"] as? String,
               let defaults = UserDefaults(suiteName: bundleID) else {
-            fail(Failure(message: L("找不到已安裝的善解輸入法。", "The installed input method was not found.")))
+            fail(Failure(message: L("找不到已安裝的 autokey。", "The installed input method was not found.")))
             return
         }
         let moved = decision.moved
@@ -1116,7 +1094,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func recheck() {
         guard let bundleID = Paths.info(target)?["CFBundleIdentifier"] as? String,
               let defaults = UserDefaults(suiteName: bundleID) else {
-            fail(Failure(message: L("找不到已安裝的善解輸入法。", "The installed input method was not found.")))
+            fail(Failure(message: L("找不到已安裝的 autokey。", "The installed input method was not found.")))
             return
         }
         // The fresh check (`checkAccepted`): this process's own list may not have seen the user's answer in System Settings. The busy
@@ -1190,7 +1168,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// as Shanjie's mode (the call can return noErr and not switch).
     @objc private func switchPressed() {
         window.makeFirstResponder(view.tryField)
-        let failed = L("切換失敗。請從選單列的輸入法選單選「善解輸入法」。", "Could not switch. Choose BopoMola from the input menu in the menu bar.")
+        let failed = L("切換失敗。請從選單列的輸入法選單選「autokey」。", "Could not switch. Choose autokey from the input menu in the menu bar.")
         guard let bundleID = Paths.info(target)?["CFBundleIdentifier"] as? String, Registration.selectMode(bundleID: bundleID) else {
             view.switchNote.stringValue = failed
             return

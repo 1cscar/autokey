@@ -184,8 +184,8 @@ public enum Timing {
         shared.record(7, micros, jobs, timedOut ? 1 : 0)
     }
 
-    private static let logger = Logger(subsystem: "com.nyanako.inputmethod.shanjie.timing", category: "t")
-    private static let flushQueue = DispatchQueue(label: "com.nyanako.inputmethod.shanjie.timing", qos: .background)
+    private static let logger = Logger(subsystem: "io.github.1cscar.inputmethod.autokey.timing", category: "t")
+    private static let flushQueue = DispatchQueue(label: "io.github.1cscar.inputmethod.autokey.timing", qos: .background)
     nonisolated(unsafe) private static var timer: DispatchSourceTimer?
 
     /// The app calls this once at launch (the tests never do, so they read the buffer themselves): every 2 s a `.background`

@@ -24,12 +24,12 @@ public enum InstallerPlan: Equatable, Sendable {
     }
 
     /// The shipping bundle ID, the only one the installer installs.
-    public static let shippingBundleID = "com.nyanako.inputmethod.shanjie"
+    public static let shippingBundleID = "io.github.1cscar.inputmethod.autokey"
 
     /// The bundled input-method archive basename (without `.zip`) inside
-    /// `安裝善解輸入法.app/Contents/Resources/` (docs/spec/install-and-update.md §5.2).
+    /// `安裝 autokey.app/Contents/Resources/` (docs/spec/install-and-update.md §5.2).
     public static func bundledZipBaseName(version: String) -> String {
-        "bopomola-\(version)-macos"
+        "autokey-\(version)-macos"
     }
 }
 
@@ -63,7 +63,7 @@ public struct InstallDecision: Equatable, Sendable {
     }
 
     public var action: Action
-    /// The user stage moves the account-layer copy (and the legacy shanjie.app) to .shanjie-previous;
+    /// The user stage moves the account-layer copy (and the legacy shanjie.app) to .autokey-previous;
     /// the installer says so while it runs.
     public var movesAccountCopy: Bool
     /// The location changed: registration is forced (`Registration.decide(moved:)`) and the last
@@ -86,7 +86,7 @@ public struct InstallDecision: Equatable, Sendable {
 
     /// `system`: the version of /Library's copy (nil: none; "" when one is there but its version
     /// cannot be read). `accountCopy`: whether the account layer
-    /// holds the shipping-ID copy under either name; `account`: the version of its 善解輸入法.app.
+    /// holds the shipping-ID copy under either name; `account`: the version of its autokey.app.
     /// `listedBeforeCopy`: whether the system had the shipping ID before (`Registration.listedOrEnabled`: TIS lists its input mode,
     /// or the user's enabled list still has it), read once at the welcome screen before anything was copied (docs/spec/install-and-update.md §5.3:
     /// `Registration.run`'s own read comes after the copy and may already see the bundle just put in place). A stale enabled entry

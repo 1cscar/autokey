@@ -220,6 +220,34 @@ final class CoreEngine {
     /// s3e: replace the punctuation alternatives; 0 on success, 2 on an invalid table (kept as before).
     func setPunctuation(_ table: String) -> Int32 { shanjie_engine_set_punctuation(handle, table) }
 
+    // docs/spec/mobile-scheme.md: key scheme 3.
+
+    /// 3 the phone's habit, 0 complete Zhuyin; the core starts at 0.
+    func setKeyScheme(_ scheme: UInt32) -> CoreResult {
+        var out: UnsafeMutablePointer<ShanjieOutput>?
+        return Self.take(shanjie_engine_set_key_scheme(handle, scheme, &out), out)
+    }
+
+    /// 0 idle, 1 composing (item 0 preselected), 2 selecting, 3 expanded; 0 under every other scheme.
+    var mobileState: UInt32 {
+        var state: UInt32 = 0
+        return shanjie_engine_mobile_state(handle, &state) == 0 ? state : 0
+    }
+
+    /// The reading of a candidate of the last output (vertical list only); nil when there is none.
+    func mobileReading(_ index: Int) -> String? {
+        var buf = [UInt8](repeating: 0, count: 256)
+        var len: UInt32 = 0
+        guard shanjie_engine_mobile_reading(handle, UInt32(index), &buf, UInt32(buf.count), &len) == 0, len > 0 else { return nil }
+        return String(decoding: buf[..<Int(len)], as: UTF8.self)
+    }
+
+    /// The user's own words, one per line; nil clears them. Between compositions only.
+    func setUserWords(_ text: String?) -> Int32 {
+        guard let text else { return shanjie_engine_set_user_words(handle, nil, nil) }
+        return text.withCString { shanjie_engine_set_user_words(handle, $0, nil) }
+    }
+
     // S4 (docs/spec/learning.md §2, §10); each returns the C ABI code.
 
     /// `nil` means no left context (NULL).

@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        一篇 issue 只討論**一個**主題。提交前請先看過 `docs/spec/`、[路線圖](https://bopomola.dev/roadmap) 與既有 issue，確認這不是已知取捨或已有設計。
+        一篇 issue 只討論**一個**主題。提交前請先看過 `docs/spec/` 與既有 issue，確認這不是已知取捨或已有設計。
   - type: dropdown
     id: platform
     attributes:
@@ -19,8 +19,8 @@ body:
   - type: input
     id: env
     attributes:
-      label: 目前使用環境與善解版本
-      description: 例如「macOS 27.2.1，善解 v1.0.0」或「Windows 11 25H2，善解 v1.0.0」。
+      label: 目前使用環境與 autokey 版本
+      description: 例如「macOS 27.2.1，autokey 0.1.0」或「Windows 11 25H2，autokey 0.1.0」。
     validations:
       required: true
   - type: textarea

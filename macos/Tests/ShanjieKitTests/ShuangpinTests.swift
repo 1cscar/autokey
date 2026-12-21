@@ -176,7 +176,7 @@ final class ShuangpinTests: XCTestCase {
     // MARK: the file store
 
     func testDiskStoreRoundTripPermissionsAndDelete() throws {
-        let dir = temp.appendingPathComponent("shanjie-schemes")
+        let dir = temp.appendingPathComponent("autokey-schemes")
         let store = DiskShuangpinFileStore(directory: dir)
         XCTAssertNil(store.load())
         XCTAssertTrue(store.delete(), "nothing to delete is a success")
@@ -203,7 +203,7 @@ final class ShuangpinTests: XCTestCase {
     }
 
     func testDiskStoreSizeBounds() throws {
-        let dir = temp.appendingPathComponent("shanjie-schemes")
+        let dir = temp.appendingPathComponent("autokey-schemes")
         let store = DiskShuangpinFileStore(directory: dir)
         XCTAssertFalse(store.save(ShuangpinSchemeData([])), "0 bytes refused")
         XCTAssertFalse(store.save(ShuangpinSchemeData([UInt8](repeating: 0x61, count: 65537))), "65537 bytes refused")
@@ -232,7 +232,7 @@ final class ShuangpinTests: XCTestCase {
         XCTAssertFalse(viaLink.delete())
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: real.path), [], "nothing was written through the link")
 
-        let dir = temp.appendingPathComponent("shanjie-schemes")
+        let dir = temp.appendingPathComponent("autokey-schemes")
         let store = DiskShuangpinFileStore(directory: dir)
         XCTAssertTrue(store.save(Self.data(Self.xiaoheINI)))
         let file = dir.appendingPathComponent(DiskShuangpinFileStore.fileName)
@@ -301,7 +301,7 @@ final class ShuangpinTests: XCTestCase {
     }
 
     func testFailedImportLeavesTheStoredSchemeAlone() throws {
-        let files = DiskShuangpinFileStore(directory: temp.appendingPathComponent("shanjie-schemes"))
+        let files = DiskShuangpinFileStore(directory: temp.appendingPathComponent("autokey-schemes"))
         let store = MemoryShuangpinStore()
         let shell = makeShell(store: store, files: files)
         let model = SettingsModel(shell: shell)
@@ -387,7 +387,7 @@ final class ShuangpinTests: XCTestCase {
     }
 
     func testImportSwitchBackAndReset() throws {
-        let dir = temp.appendingPathComponent("shanjie-schemes")
+        let dir = temp.appendingPathComponent("autokey-schemes")
         let files = DiskShuangpinFileStore(directory: dir)
         let store = MemoryShuangpinStore()
         let shell = makeShell(store: store, files: files)
@@ -498,7 +498,7 @@ final class ShuangpinTests: XCTestCase {
         XCTAssertFalse(bad.hasCustomShuangpin)
 
         // Deleted before a pack swap: the new engine falls back, and the settings window hears of it.
-        let dir = temp.appendingPathComponent("shanjie-schemes")
+        let dir = temp.appendingPathComponent("autokey-schemes")
         let files = DiskShuangpinFileStore(directory: dir)
         XCTAssertTrue(files.save(Self.data(Self.xiaoheINI)))
         let builder = HeldPackBuilder()

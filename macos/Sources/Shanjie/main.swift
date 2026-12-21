@@ -75,11 +75,11 @@ final class DefaultsPredictionStore: PredictionStore {
     }
 }
 
-/// The 速度優先 switch (docs/spec/c-abi.md §5.6): UserDefaults `assetMode`, `"memory"` or `"speed"`; unset is memory first.
+/// The 速度優先 switch (docs/spec/c-abi.md §5.6): UserDefaults `assetMode`, `"memory"` or `"speed"`; unset is speed first, as in the Windows version.
 @MainActor
 final class DefaultsAssetModeStore: AssetModeStore {
     var assetMode: String? {
-        get { UserDefaults.standard.string(forKey: "assetMode") }
+        get { UserDefaults.standard.string(forKey: "assetMode") ?? "speed" }
         set { UserDefaults.standard.set(newValue, forKey: "assetMode") }
     }
 }
@@ -281,11 +281,11 @@ final class DefaultsAcgmemePackStore: AcgmemePackStore {
     }
 }
 
-/// The 單按 Shift 切換中英 switch (docs/spec/keys-and-composition.md §9.1), key `shiftToggle` in the same domain; absent means off (docs/spec/english-mixed.md §10.1; on before that).
+/// The 單按 Shift 切換中英 switch (docs/spec/keys-and-composition.md §9.1), key `shiftToggle` in the same domain; absent means on (docs/spec/mobile-scheme.md §11: Shift goes to English and back).
 @MainActor
 final class DefaultsShiftToggleStore: ShiftToggleStore {
     var shiftToggle: Bool? {
-        get { UserDefaults.standard.object(forKey: "shiftToggle") as? Bool }
+        get { UserDefaults.standard.object(forKey: "shiftToggle") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "shiftToggle") }
     }
     /// The 用哪一側的 Shift choice (docs/spec/keys-and-composition.md §9.1), key `shiftSide`: `both`, `right` or `left`; absent means `both`.
@@ -315,30 +315,6 @@ final class DefaultsDiagLogStore: NSObject, DiagLogStore {
         let changed: @Sendable () -> Void = { MainActor.assumeIsolated { App.shell?.diag.storeChanged() } }
         if Thread.isMainThread { changed() } else { DispatchQueue.main.async(execute: changed) }
     }
-}
-
-/// Whether the English defaults explanation window is still owed (docs/spec/english-mixed.md §10.2), key
-/// `englishDefaultsNoticePending` in the same domain; absent means not owed.
-@MainActor
-final class DefaultsEnglishNoticeStore: EnglishNoticeStore {
-    var pending: Bool {
-        get { UserDefaults.standard.bool(forKey: EnglishDefaultsReset.pendingKey) }
-        set { UserDefaults.standard.set(newValue, forKey: EnglishDefaultsReset.pendingKey) }
-    }
-}
-
-/// docs/spec/english-mixed.md §10.2: the one-time reset of the two English switches to off, run before the Shell,
-/// `Updates` and the updater exist (they write `update*` keys, which would look like an earlier version). Reads this app's own
-/// persistent domain and the learning folder, lets `EnglishDefaultsReset` decide, writes the result back.
-@MainActor
-func resetEnglishDefaults(bundleID: String) {
-    let defaults = UserDefaults.standard
-    let domain = defaults.persistentDomain(forName: bundleID) ?? [:]
-    let learningFiles = Shell.learningURL().flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) } ?? []
-    let writes = EnglishDefaultsReset.writes(
-        domainKeys: Set(domain.keys), learningHasFiles: !learningFiles.isEmpty,
-        markerPresent: domain[EnglishDefaultsReset.markerKey] != nil)
-    for (key, value) in writes { defaults.set(value, forKey: key) }
 }
 
 /// The candidate glass tint slider (docs/spec/macos-shell.md §8.7), key `glassTint` (Double); absent or not finite means 0.
@@ -425,26 +401,16 @@ final class DefaultsShuangpinStore: ShuangpinStore {
     }
 }
 
-/// The update settings and the last check (docs/spec/install-and-update.md §2.2, §3.3, §3.7, §3.8, §7.2–§7.4): keys `updateAutoCheck` (Bool, absent
-/// means on), `updateLastCheck` (Date), `updateStatus` (a dictionary of strings, see `UpdateStore`) and `updateNotify` (Bool, absent
-/// means on) in the same domain.
+/// 手機式輸入 and 英文候選字 (docs/spec/mobile-scheme.md), keys `mobileScheme` and `englishCandidates`; absent means on.
 @MainActor
-final class DefaultsUpdateStore: UpdateStore {
-    var autoCheck: Bool? {
-        get { UserDefaults.standard.object(forKey: "updateAutoCheck") as? Bool }
-        set { UserDefaults.standard.set(newValue, forKey: "updateAutoCheck") }
+final class DefaultsMobileStore: MobileStore {
+    var mobile: Bool? {
+        get { UserDefaults.standard.object(forKey: "mobileScheme") as? Bool }
+        set { UserDefaults.standard.set(newValue, forKey: "mobileScheme") }
     }
-    var lastCheck: Date? {
-        get { UserDefaults.standard.object(forKey: "updateLastCheck") as? Date }
-        set { UserDefaults.standard.set(newValue, forKey: "updateLastCheck") }
-    }
-    var status: [String: String]? {
-        get { UserDefaults.standard.dictionary(forKey: "updateStatus") as? [String: String] }
-        set { UserDefaults.standard.set(newValue, forKey: "updateStatus") }
-    }
-    var notify: Bool? {
-        get { UserDefaults.standard.object(forKey: "updateNotify") as? Bool }
-        set { UserDefaults.standard.set(newValue, forKey: "updateNotify") }
+    var englishCandidates: Bool? {
+        get { UserDefaults.standard.object(forKey: "englishCandidates") as? Bool }
+        set { UserDefaults.standard.set(newValue, forKey: "englishCandidates") }
     }
 }
 
@@ -454,13 +420,12 @@ func runServer() -> Never {
           let connection = Bundle.main.infoDictionary?["InputMethodConnectionName"] as? String,
           let resources = Bundle.main.resourceURL
     else {
-        say("shanjie: not running from the app bundle")
+        say("autokey: not running from the app bundle")
         exit(1)
     }
-    resetEnglishDefaults(bundleID: bundleID)
     let app = NSApplication.shared
     guard let server = IMKServer(name: connection, bundleIdentifier: bundleID) else {
-        say("shanjie: cannot create the input method server")
+        say("autokey: cannot create the input method server")
         exit(1)
     }
 #if SHANJIE_TIMING
@@ -477,26 +442,20 @@ func runServer() -> Never {
         // 可省略韻母 is offered (default off); the constant is in ShanjieKit so the tests can read the value the app passes.
         showsAbbreviation: Shell.shipsAbbreviation, spacingStore: DefaultsSpacingStore(), itPackStore: DefaultsItPackStore(), beautyPackStore: DefaultsBeautyPackStore(), memePackStore: DefaultsMemePackStore(), medicalPackStore: DefaultsMedicalPackStore(), legalPackStore: DefaultsLegalPackStore(), astroPackStore: DefaultsAstroPackStore(), acgmemePackStore: DefaultsAcgmemePackStore(),
         shiftToggleStore: DefaultsShiftToggleStore(), shiftHint: ShiftHintAdapter(),
-        englishNoticeStore: DefaultsEnglishNoticeStore(), englishNotice: EnglishNoticeAdapter(), diagLogStore: DefaultsDiagLogStore(),
+        diagLogStore: DefaultsDiagLogStore(),
         // docs/spec/macos-shell.md §13.1: the only place the real counter is passed; no permission needed.
         flagsCounter: { CGEventSource.counterForEventType(.combinedSessionState, eventType: .flagsChanged) },
         halfPunctStore: DefaultsHalfPunctStore(),
         predictionAsyncStore: DefaultsPredictionAsyncStore(), predRunner: QueuePredRunner(),
         // docs/spec/privacy.md §6: the imported scheme file in the container, next to (not inside) the learning folder.
         shuangpinStore: DefaultsShuangpinStore(), shuangpinFileStore: Shell.shuangpinSchemesURL().map { DiskShuangpinFileStore(directory: $0) },
-        simplifiedOutputStore: DefaultsSimplifiedOutputStore(), assetModeStore: DefaultsAssetModeStore())
-    // docs/spec/install-and-update.md §2.2, §3.7, §7.2–§7.4: the state always exists (the 關於 page shows the version); Sparkle starts only inside the .app.
-    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
-    let updates = Updates(store: DefaultsUpdateStore(), version: version)
-    App.shell?.updates = updates
-    let updater = Updater(updates: updates)
-    // docs/spec/install-and-update.md §3.8: the notification center's delegate is set before app.run(), because a click on a
-    // notification while this process was not running starts it and delivers the click right at launch.
-    let notifier = UpdateNotifier(updates: updates)
+        simplifiedOutputStore: DefaultsSimplifiedOutputStore(), assetModeStore: DefaultsAssetModeStore(),
+        mobileStore: DefaultsMobileStore(), userWords: Shell.userWordsFile())
+    // No updater (docs/spec/install-and-update.md §3): `Shell.updates` stays nil, so nothing checks, connects or notifies.
+    App.shell?.appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
     let settings = SettingsLauncher(shell: App.shell)
     App.shell?.onOpenSettings = { settings.show() }
     App.shell?.onOpenCandidateSettings = { settings.show(page: .candidates) }  // docs/spec/english-mixed.md §10.3
-    updates.closeSettings = { then in settings.close(then: then) }
     // SEC-3A-07: reclaim cached working memory and rebuildable caches on macOS memory pressure
     // warnings/critical events (only in the long-lived IMK server, never in install/--selftest).
     let memoryPressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
@@ -504,7 +463,7 @@ func runServer() -> Never {
         MainActor.assumeIsolated { App.shell?.trimMemory() }
     }
     memoryPressure.resume()
-    withExtendedLifetime((server, updater, notifier, memoryPressure)) { app.run() }
+    withExtendedLifetime((server, memoryPressure)) { app.run() }
     exit(0)
 }
 
@@ -520,6 +479,6 @@ if arguments.count == 1 {
     }
     exit(MainActor.assumeIsolated { Selftest.run(resources: resources.absoluteURL) })
 } else {
-    say("usage: shanjie [install | --selftest]")
+    say("usage: autokey [install | --selftest]")
     exit(64)
 }
