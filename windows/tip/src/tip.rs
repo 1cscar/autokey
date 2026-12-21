@@ -3990,6 +3990,7 @@ impl TextService_Impl {
         // §5.4: the three blocks pass every key. With an empty composition the connection is checked further down (and the host
         // started from here when it is missing: explorer asks this first).
         if client::blocked() {
+            client::note_blocked_key();
             self.last_char_kind.set(LastCharKind::Unknown);
             timing::diag(timing::EV_TEST_UNUSABLE);
             return Ok(false);

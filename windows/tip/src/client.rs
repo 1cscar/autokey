@@ -417,6 +417,16 @@ fn note_down() {
     }
 }
 
+/// A key passed through while the circuit breaker is open (a host that does not answer): counted like a failure, so that a hung host
+/// pauses the takeover about as soon as a missing one. Not the permanent pass-through (another protocol) or the cool-down (`Refuse { 3 }`).
+#[cfg(windows)]
+pub fn note_blocked_key() {
+    let now = now_ms();
+    if !PERMANENT.load(Ordering::Acquire) && now < BREAKER_UNTIL.load(Ordering::Acquire) && now >= COOLDOWN_UNTIL.load(Ordering::Acquire) {
+        note_down();
+    }
+}
+
 /// The host answered: the count starts again.
 #[cfg(windows)]
 fn note_up() {

@@ -90,7 +90,10 @@ mod win {
     };
     use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects};
     use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
-    use windows::Win32::UI::TextServices::{CLSID_TF_InputProcessorProfiles, ITfInputProcessorProfileMgr, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE, TF_IPPMF_FORSESSION, TF_PROFILETYPE_INPUTPROCESSOR};
+    use windows::Win32::UI::TextServices::{
+        CLSID_TF_InputProcessorProfiles, ITfInputProcessorProfileMgr, GUID_TFCAT_TIP_KEYBOARD, TF_INPUTPROCESSORPROFILE, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE, TF_IPPMF_FORSESSION,
+        TF_PROFILETYPE_INPUTPROCESSOR,
+    };
 
     const USER_PROFILE: PCWSTR = w!(r"Control Panel\International\User Profile");
     /// `InstallLayoutOrTip` flag: take the id off the list.
@@ -242,25 +245,38 @@ mod win {
         unsafe { default(PCWSTR(id.as_ptr()), 0).as_bool() }
     }
 
-    /// The session's input method becomes the zh-TW text service `clsid`/`profile`, as the Windows list does.
+    /// The session's input method becomes the zh-TW text service `clsid`/`profile`, as the Windows list does. Right after the list
+    /// changed Windows may not take it yet (measured: the rescue's first call left the session as it was), so it is asked again until the
+    /// session has it, for at most 3 s. Whether it has it.
     pub fn activate(clsid: u128, profile: u128) -> bool {
-        // SAFETY: COM on this thread for the call, balanced; plain arguments.
+        // SAFETY: COM on this thread for the calls, balanced; plain arguments.
         unsafe {
             let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let r = CoCreateInstance::<_, ITfInputProcessorProfileMgr>(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER).and_then(|m| {
-                m.ActivateProfile(
-                    TF_PROFILETYPE_INPUTPROCESSOR,
-                    0x0404,
-                    &GUID::from_u128(clsid),
-                    &GUID::from_u128(profile),
-                    HKL::default(),
-                    TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
-                )
-            });
+            let mut done = false;
+            for _ in 0..15 {
+                if let Ok(m) = CoCreateInstance::<_, ITfInputProcessorProfileMgr>(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER) {
+                    let _ = m.ActivateProfile(
+                        TF_PROFILETYPE_INPUTPROCESSOR,
+                        0x0404,
+                        &GUID::from_u128(clsid),
+                        &GUID::from_u128(profile),
+                        HKL::default(),
+                        TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    let mut now = TF_INPUTPROCESSORPROFILE::default();
+                    if m.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut now).is_ok() && now.clsid == GUID::from_u128(clsid) {
+                        done = true;
+                        break;
+                    }
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            }
             if inited {
                 CoUninitialize();
             }
-            r.is_ok()
+            done
         }
     }
 
