@@ -9,7 +9,7 @@
 //!   - Fails closed on `ERROR_ALREADY_EXISTS` (never reuses an existing directory).
 //! - Pins the created directory with `FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT` and NO `FILE_SHARE_DELETE`,
 //!   verifies `!FILE_ATTRIBUTE_REPARSE_POINT` and directory owner.
-//! - Writes `bopomola-<ver>-<arch>.msi` (`x64` or `arm64`, by the build target) with `CREATE_NEW | FILE_FLAG_OPEN_REPARSE_POINT` while streaming SHA-256; aborts and deletes on mismatch
+//! - Writes `autokey-<ver>-<arch>.msi` (`x64` or `arm64`, by the build target) with `CREATE_NEW | FILE_FLAG_OPEN_REPARSE_POINT` while streaming SHA-256; aborts and deletes on mismatch
 //!   against compile-time `EMBEDDED_MSI_SHA256`.
 //! - RAII `Drop` removes the extracted MSI and directory on every exit path (success, cancel, failure, panic).
 
@@ -101,10 +101,12 @@ pub const BUILD_MSI_ARCH: MsiArch = MsiArch::Arm64;
 #[cfg(all(windows, not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
 compile_error!("shanjie-setup-ui supports only x86_64 and aarch64 Windows targets");
 
-/// Formats the temporary MSI filename `bopomola-<major>.<minor>.<patch>-<arch>.msi`. Pure: the arch is a parameter, so the
+/// The name must be the published MSI's: Windows Installer refuses to repair a product (1603) from a package of another file name than the one it was
+/// installed from, so whoever installed the MSI could not repair with the setup program.
+/// Formats the temporary MSI filename `autokey-<major>.<minor>.<patch>-<arch>.msi`. Pure: the arch is a parameter, so the
 /// tests give the same result on every host.
 pub fn msi_temp_filename(version: Version, arch: MsiArch) -> String {
-    format!("bopomola-{}-{}.msi", version.display(), arch.as_str())
+    format!("autokey-{}-{}.msi", version.display(), arch.as_str())
 }
 
 /// Verifies streaming SHA-256 of `bytes` against `expected` in 64 KiB chunks.
@@ -155,7 +157,7 @@ mod win_impl {
     /// RAII handle to an extracted MSI in a protected temporary directory.
     ///
     /// Keeps the directory handle open without `FILE_SHARE_DELETE` until drop, preventing
-    /// directory rename/swap races while Windows Installer reads `bopomola-<ver>-<arch>.msi`.
+    /// directory rename/swap races while Windows Installer reads `autokey-<ver>-<arch>.msi`.
     pub struct ExtractedMsi {
         dir_wide: Vec<u16>,
         file_wide: Vec<u16>,
@@ -164,7 +166,7 @@ mod win_impl {
     }
 
     impl ExtractedMsi {
-        /// NUL-terminated UTF-16 path to the verified `bopomola-<ver>-<arch>.msi` file.
+        /// NUL-terminated UTF-16 path to the verified `autokey-<ver>-<arch>.msi` file.
         pub fn msi_path_wide(&self) -> &[u16] {
             &self.file_wide
         }
@@ -420,7 +422,7 @@ mod win_impl {
             file_created: false,
         };
 
-        // Create bopomola-<ver>-<arch>.msi with CREATE_NEW | FILE_FLAG_OPEN_REPARSE_POINT.
+        // Create autokey-<ver>-<arch>.msi with CREATE_NEW | FILE_FLAG_OPEN_REPARSE_POINT.
         // SAFETY: creates a brand-new regular file inside our pinned, owner-verified directory.
         let file_handle = unsafe {
             CreateFileW(
@@ -553,10 +555,10 @@ mod tests {
         let edge = Version { major: 0, minor: 0, patch: 65535 };
         for (arch, tail) in [(MsiArch::X64, "x64"), (MsiArch::Arm64, "arm64")] {
             let name = msi_temp_filename(v, arch);
-            assert_eq!(name, format!("bopomola-1.2.3-{tail}.msi"));
+            assert_eq!(name, format!("autokey-1.2.3-{tail}.msi"));
             assert!(!name.contains(['/', '\\', ' ']));
             let name = msi_temp_filename(edge, arch);
-            assert_eq!(name, format!("bopomola-0.0.65535-{tail}.msi"));
+            assert_eq!(name, format!("autokey-0.0.65535-{tail}.msi"));
             assert!(!name.contains(['/', '\\', ' ']));
         }
     }
@@ -587,7 +589,7 @@ mod tests {
             extracted.msi_path_wide().strip_suffix(&[0]).unwrap_or(extracted.msi_path_wide()),
         );
         assert!(
-            msi_path_str.ends_with(&format!("\\bopomola-1.2.3-{}.msi", BUILD_MSI_ARCH.as_str())),
+            msi_path_str.ends_with(&format!("\\autokey-1.2.3-{}.msi", BUILD_MSI_ARCH.as_str())),
             "unexpected extracted path: {msi_path_str}"
         );
         let msi_path = PathBuf::from(&msi_path_str);
