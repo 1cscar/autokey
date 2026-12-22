@@ -6,10 +6,10 @@ name: CI
 # release gate (scripts/check-ci-gate.sh); the `changes` job skips the test
 # jobs when only documentation or the website changed (scripts/ci-changes.sh),
 # and skipped jobs leave the run's conclusion `success`.
+# autokey: by hand only. It is the upstream project's full matrix (Linux, macOS, ARM64), for a change of the core that concerns those or before a
+# release of one of them; every change of the Windows version runs windows.yml.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 # A new push to a PR branch makes the previous run moot; pushes to main key on
 # the run id so every main commit keeps its own run.

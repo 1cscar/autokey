@@ -59,7 +59,7 @@ class Harness : Form {
     readonly RichTextBox rich = new RichTextBox { Bounds = new Rectangle(10, 390, 420, 50) };
     readonly System.Windows.Controls.TextBox wpf = new System.Windows.Controls.TextBox();
     readonly ElementHost host = new ElementHost { Bounds = new Rectangle(450, 350, 420, 40) };
-    IProfileMgr mgr; readonly string shots; int bad, count; static bool trace, modes, quick, leave, other; static string only;
+    IProfileMgr mgr; readonly string shots; int bad, count; static bool trace, modes, quick, leave, other; static string only, across;
 
     Harness(string shots) {
         this.shots = shots;
@@ -171,6 +171,37 @@ class Harness : Form {
             var ms = t.ElapsedMilliseconds; await Type("a"); var s = await Until(f, x => x == "ㄇ"); await Key(0x1B); await Reset(f);
             Check(f, "autokey is back after another language (left " + left + ", " + ms + " ms)", s == "ㄇ" && left, Show(s));
         }
+    }
+
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    /// To the front again long after this program was started, when Windows no longer lets it simply ask.
+    async Task Return() {
+        for (int i = 0; i < 90 && Native.GetForegroundWindow() != Handle; i++) {
+            uint pid, me = GetCurrentThreadId(), other = Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out pid);
+            AttachThreadInput(me, other, true); WindowState = FormWindowState.Normal; TopMost = true; Native.SetForegroundWindow(Handle); AttachThreadInput(me, other, false);
+            await Task.Delay(1000);
+        }
+        Front();
+    }
+    /// `--across-upgrade=<file>`: a program that is open while autokey is upgraded. Types, waits until <file> exists, then types again in the same
+    /// fields with the text service it already has: candidates, the word they send, and Shift must work without a restart.
+    async Task Across(Field[] fields, string signal) {
+        foreach (var f in fields) await Use(f, "before the upgrade");
+        Console.WriteLine("WAITING"); Console.Out.Flush(); TopMost = false; WindowState = FormWindowState.Minimized;
+        while (!File.Exists(signal)) await Task.Delay(500);
+        await Return();
+        foreach (var f in fields) await Use(f, "after the upgrade, never restarted");
+    }
+    async Task Use(Field f, string when) {
+        await f.Focus(); await Reset(f); string s; var t = Stopwatch.StartNew();
+        do { await Type("a"); s = await Until(f, x => x == "ㄇ"); await Key(0x1B); await Reset(f); } while (s != "ㄇ" && t.ElapsedMilliseconds < 20000);
+        Check(f, "Zhuyin " + when, s == "ㄇ", Show(s));
+        await Type("aw"); var w = await Candidates(true); await Type(" "); s = await Until(f, x => Han(x) && x.Length == 2);
+        Check(f, "candidates " + when, w != null && Han(s) && s.Length == 2, Show(s) + (w == null ? " no window" : "")); await Reset(f);
+        await Event(0x10, 0); await Event(0x10, 2); await Task.Delay(200); await Type("a"); var en = await Until(f, x => x == "a"); await Key(0x1B); await Reset(f);
+        await Event(0x10, 0); await Event(0x10, 2); await Task.Delay(200); await Type("a"); var zh = await Until(f, x => x == "ㄇ"); await Key(0x1B); await Reset(f);
+        Check(f, "Shift " + when, en == "a" && zh == "ㄇ", Show(en) + " then " + Show(zh));
     }
 
     /// `--leave-english`: one Shift, then the program ends in English mode.
@@ -316,7 +347,7 @@ class Harness : Form {
         web.NavigateToString("<meta charset=utf-8><body style='font:18px sans-serif'><input id=i size=40><br><textarea id=t cols=40 rows=2></textarea><div id=c contenteditable style='border:1px solid;min-height:28px;width:420px'></div>" +
             "<input id=chat size=40 placeholder=chat><input id=p type=password><script>window.log=[];for(const n of ['keydown','compositionstart','input'])document.addEventListener(n,e=>log.push(n+':'+(e.key||e.data||'')+(e.keyCode?'/'+e.keyCode:'')),true);window.sent=0;chat.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229)window.sent++}</script>");
         await done.Task;
-        if (!quick && !leave && !other) await Idle(); Activate(); Native.SetForegroundWindow(Handle); await Task.Delay(300); Front();
+        if (!quick && !leave && !other && across == null) await Idle(); Activate(); Native.SetForegroundWindow(Handle); await Task.Delay(300); Front();
         Console.WriteLine("browser engine " + env.BrowserVersionString);
         mgr = (IProfileMgr)Activator.CreateInstance(System.Type.GetTypeFromCLSID(new Guid("33C53A50-F456-4884-B049-85FD643ECFED")));
         var keyboard = new Guid("34745C63-B2F0-4784-8B67-5E12C8701A31"); Profile old; mgr.GetActiveProfile(ref keyboard, out old);
@@ -328,6 +359,7 @@ class Harness : Form {
                 Local("WinForms TextBox", () => box.Focus(), s => box.Text = s, () => box.Text, true), Local("RichEdit", () => rich.Focus(), s => rich.Text = s, () => WindowText(rich.Handle)),
                 Local("WPF TextBox", () => { host.Focus(); wpf.Focus(); }, s => wpf.Text = s, () => wpf.Text), Web("p", "Chromium password", true) };
             if (trace) { await Trace(fields[0]); return; }
+            if (across != null) { await Across(new[] { fields[0], fields.First(x => x.Name == "RichEdit") }, across); return; }
             if (other) { foreach (var f in fields.Where(x => !x.Password && !x.Hidden && (only == null || x.Name.Contains(only)))) await OtherLanguage(f); return; }
             if (leave) { await LeaveEnglish(fields.First(x => only == null || x.Name.Contains(only))); return; }
             if (quick) { await Quick(fields.First(x => only == null || x.Name.Contains(only))); return; }
@@ -348,7 +380,7 @@ class Harness : Form {
     [STAThread]
     static int Main(string[] a) {
         Native.SetProcessDpiAwarenessContext((IntPtr)(-4)); Console.OutputEncoding = Encoding.UTF8; Application.EnableVisualStyles();
-        trace = a.Contains("--trace"); modes = a.Contains("--modes"); quick = a.Contains("--quick"); leave = a.Contains("--leave-english"); other = a.Contains("--other-language"); only = a.Where(x => x.StartsWith("--only=")).Select(x => x.Substring(7)).FirstOrDefault(); var h = new Harness(a.FirstOrDefault(x => !x.StartsWith("--"))); Application.Run(h);
+        trace = a.Contains("--trace"); modes = a.Contains("--modes"); quick = a.Contains("--quick"); leave = a.Contains("--leave-english"); other = a.Contains("--other-language"); across = a.Where(x => x.StartsWith("--across-upgrade=")).Select(x => x.Substring(17)).FirstOrDefault(); only = a.Where(x => x.StartsWith("--only=")).Select(x => x.Substring(7)).FirstOrDefault(); var h = new Harness(a.FirstOrDefault(x => !x.StartsWith("--"))); Application.Run(h);
         Console.WriteLine("HARNESS-DONE checks=" + h.count + " failed=" + h.bad); return h.bad > 0 ? 1 : 0;
     }
 }

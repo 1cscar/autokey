@@ -27,31 +27,7 @@ on:
         description: "Resolved bopomola-data version"
         value: ${{ jobs.unsigned-manifest.outputs.data-version }}
   workflow_dispatch:
-  push:
-    tags: ['v*']
-  pull_request:
-    # Not a required check, so the filter is plain `paths` (a required check would take ci.yml's `changes` job instead).
-    paths:
-      - 'linux/**'
-      - 'packaging/linux/**'
-      - 'core/**'
-      - 'windows/proto/**'
-      - 'windows/host/**'
-      - 'windows/tip/src/**'   # the engine compiles windows/host and windows/tip files by #[path] (linux/engine/src/main.rs)
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.cargo/**'
-      - 'cli/**'               # shanjie-eval builds lexicon-core.sjlx and predidx-core.sjpi of the data tree
-      - 'data/**'
-      - 'LICENSE'
-      - 'LICENSES/**'
-      - 'scripts/bundled-data.txt'
-      - 'scripts/cc-by-sa-4.0-attribution.txt.in'
-      - 'scripts/attribution.sh'
-      - 'scripts/fetch-models.sh'
-      - 'scripts/build-app.sh'
-      - '.github/workflows/ci.yml'   # the Rust toolchain version is its `toolchain:` constant
-      - '.github/workflows/linux-packages.yml'
+  # autokey ships no Linux version: by hand only.
 
 permissions:
   contents: read

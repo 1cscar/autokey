@@ -160,6 +160,7 @@ $B report $OUT      # 背景臂（-now）對同一臂列關的 Engine::key、Pre
 
 PR 需要：
 
+- **autokey 的 Windows 版**：自動執行的只有 `.github/workflows/windows.yml`，內容就是 `scripts/windows/release.ps1 build`；發佈照 `docs/windows/release.md`。下一項是上游的完整 CI，在這裡只手動執行。
 - **CI 全綠**：Rust 測試、Swift 測試、Python 工具測試（`ci.yml` 的 `python` job；僅涵蓋 `make test-python` 的一部分，改到 Python 仍須在本機跑 `make test-python`）、bundle 檢查與 Windows CI（`windows`、`windows-tests`、`rowstats`、`windows-msi`）；純文件與網站改動會經 `scripts/ci-changes.sh` 略過重型建置。
 - **說明怎麼看到它有效**：測試名稱、評測數字，或實機操作的步驟。
 - **改到選字結果的改動，附開發集的前後數字**：

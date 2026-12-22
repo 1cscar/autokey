@@ -1,0 +1,60 @@
+name: Windows
+
+# The one automatic check of autokey's Windows version: scripts/windows/release.ps1 builds and tests on a clean machine exactly what it builds and
+# tests before a release. It never blocks a release and publishes nothing (docs/windows/release.md). The upstream matrix is ci.yml, by hand.
+on:
+  push:
+    branches: [autokey]
+    paths:
+      - 'core/**'
+      - 'data/**'
+      - 'windows/**'
+      - 'scripts/windows/**'
+      - 'tools/tsf-harness/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - 'LICENSES/**'
+      - '.github/workflows/windows.yml'
+  pull_request:
+    paths:
+      - 'core/**'
+      - 'data/**'
+      - 'windows/**'
+      - 'scripts/windows/**'
+      - 'tools/tsf-harness/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - 'LICENSES/**'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # master
+        with:
+          toolchain: 1.99.1
+          targets: i686-pc-windows-msvc
+      - name: Fetch the language models
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch-models.sh
+      - name: Build, test and check the packages
+        shell: pwsh
+        run: ./scripts/windows/release.ps1 build -Version 0.0.1 -NoPgo
