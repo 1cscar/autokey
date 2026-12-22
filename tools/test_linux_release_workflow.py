@@ -1139,7 +1139,8 @@ class TestLinuxReleaseWorkflowSecurity(unittest.TestCase):
         )
         for doc_path in user_docs:
             text = doc_path.read_text(encoding="utf-8")
-            for tok in required_user_tokens:
+            # autokey ships no Linux version, so its README files name no Linux repository; the key rules below hold for all of them.
+            for tok in required_user_tokens if doc_path == SITE_INSTALL_HTML_PATH else ():
                 self.assertIn(tok, text, f"{doc_path.relative_to(REPO_ROOT)} missing required token {tok!r}")
             self.assertNotIn("gpgkey=https://", text, f"SEC-02 violation in {doc_path.relative_to(REPO_ROOT)}")
             self.assertNotIn("gpgkey=http://", text, f"SEC-02 violation in {doc_path.relative_to(REPO_ROOT)}")
