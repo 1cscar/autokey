@@ -264,7 +264,7 @@ static int run_lm(const char *dir, const char *lm, const char *missing) {
   CHECK(850, shanjie_engine_set_key_scheme(0, 1, &o) == 1 && o == 0);
   CHECK(851, shanjie_engine_set_key_scheme(e, 1, 0) == 1);
   o = &dummy;
-  CHECK(852, shanjie_engine_set_key_scheme(e, 3, &o) == 2 && o == 0);
+  CHECK(852, shanjie_engine_set_key_scheme(e, 4, &o) == 2 && o == 0);
   CHECK(853, shanjie_engine_set_key_scheme(e, 1, &o) == 0 && o != 0 && o->handled == 1 && o->candidate_count == 0);
   shanjie_output_free(o);
   o = 0;
