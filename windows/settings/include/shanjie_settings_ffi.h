@@ -120,7 +120,11 @@ int32_t sj_settings_copy_diag_checked(intptr_t hwnd, uint64_t preview_clear_gen,
 // Returns JSON matching the "update" object shape above. Caller frees with sj_settings_free_str.
 char* sj_settings_check_update_now_json(void);
 
-// Opens https://github.com/Nanako0129/BopoMola/releases/tag/v{M}.{m}.{p} in the default browser.
+// Downloads the newest version's installer, checks it against the signed manifest and starts it. Blocking and long (call from a
+// background thread, NOT the UI thread!), and only when the user pressed for it. Returns 1 when the installer started, 0 otherwise.
+int32_t sj_settings_install_update(void);
+
+// Opens https://github.com/1cscar/autokey/releases/tag/win-{M}.{m}.{p} in the default browser.
 // Returns 1 on success, 0 on failure.
 int32_t sj_settings_open_download_page(intptr_t hwnd, uint32_t major, uint32_t minor, uint32_t patch);
 

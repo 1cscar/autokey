@@ -775,6 +775,20 @@ pub extern "C" fn sj_settings_check_update_now_json() -> *mut c_char {
 }
 
 #[no_mangle]
+pub extern "C" fn sj_settings_install_update() -> i32 {
+    guard::run(0, || {
+        #[cfg(windows)]
+        {
+            i32::from(crate::updater::install_update())
+        }
+        #[cfg(not(windows))]
+        {
+            0
+        }
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn sj_settings_open_download_page(hwnd: isize, major: u32, minor: u32, patch: u32) -> i32 {
     guard::run(0, || {
         let (Ok(ma), Ok(mi), Ok(pa)) = (u16::try_from(major), u16::try_from(minor), u16::try_from(patch)) else {

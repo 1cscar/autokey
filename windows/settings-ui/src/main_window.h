@@ -103,6 +103,7 @@ private:
     winrt::fire_and_forget RunDiagPreviewFlow();
     winrt::fire_and_forget ShowShuangpinError(winrt::hstring title, winrt::hstring message);
     void StartUpdateCheck();
+    void StartUpdateInstall();
 
     HINSTANCE m_hInstance = nullptr;
     HWND m_hwnd = nullptr;
@@ -121,6 +122,7 @@ private:
     int m_activePage = -1;
     bool m_syncing = false;
     bool m_checkingUpdate = false;
+    bool m_installingUpdate = false;
     bool m_dialogOpen = false;
     bool m_importingShuangpin = false;
     // Set when "恢復預設" could not delete every custom scheme file: keeps the reset button enabled for a retry.

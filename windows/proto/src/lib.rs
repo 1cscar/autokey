@@ -98,9 +98,9 @@ include!(concat!(env!("OUT_DIR"), "/version.rs"));
 /// `Key.modifiers` may carry 32 (`MOD_ENGLISH`), and adds `MenuAction::ToggleEnglishCandidates = 14`.
 pub const PROTO: u16 = 19;
 
-/// Whether this product checks for updates at all. Off: the feed, its key and the download page in `windows/settings/src/updater.rs` are the
-/// upstream project's, so a check could offer its installer. The host's schedule, `--check-update` and the settings backend all read this.
-pub const UPDATES_ENABLED: bool = false;
+/// Whether this product checks for updates at all. The feed, its key and the download addresses in `windows/settings/src/updater.rs` must be
+/// this project's own while it is on. The host's schedule, `--check-update` and the settings backend all read this.
+pub const UPDATES_ENABLED: bool = true;
 /// The largest `Out::ui_state`.
 pub const UI_STATE_MAX: u8 = 4;
 /// The most candidates one `Out` may carry (expanded grid up to 5 x 9 = 45; fits well inside `MAX_LEN`).

@@ -109,7 +109,10 @@ muxm::ImageSource CreateIconBitmap(HINSTANCE hInst, int sizePx) {
     return wb;
 }
 
-winrt::hstring FormatUpdateStatusText(UpdateState const& u, bool checking) {
+winrt::hstring FormatUpdateStatusText(UpdateState const& u, bool checking, bool installing = false) {
+    if (installing) {
+        return L"更新狀態：正在下載更新，下載好之後會開啟安裝程式…";
+    }
     if (checking) {
         return L"更新狀態：正在檢查更新…";
     }
@@ -683,17 +686,18 @@ void MainWindow::UpdateDynamicControls() {
     // Page 5
     setToggleEnabled(m_ctrls.notifyToggle, u.auto_check);
     if (m_ctrls.checkNowBtn) {
-        m_ctrls.checkNowBtn.IsEnabled(!m_checkingUpdate);
+        m_ctrls.checkNowBtn.IsEnabled(!m_checkingUpdate && !m_installingUpdate);
     }
     if (m_ctrls.updateStatus) {
-        m_ctrls.updateStatus.Text(FormatUpdateStatusText(u, m_checkingUpdate));
+        m_ctrls.updateStatus.Text(FormatUpdateStatusText(u, m_checkingUpdate, m_installingUpdate));
     }
     if (m_ctrls.downloadBtn) {
         const bool showDl = !m_checkingUpdate && u.status == "available" && u.has_available_version;
         m_ctrls.downloadBtn.Visibility(showDl ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+        m_ctrls.downloadBtn.IsEnabled(!m_installingUpdate);
         if (showDl) {
             m_ctrls.downloadBtn.Content(winrt::box_value(winrt::hstring(
-                L"前往下載 " +
+                L"更新到 " +
                 std::to_wstring(u.avail_major) + L"." +
                 std::to_wstring(u.avail_minor) + L"." +
                 std::to_wstring(u.avail_patch))));
@@ -2701,6 +2705,8 @@ mux::UIElement MainWindow::BuildPage5About() {
 
     root.Children().Append(MakePageTitle(L"關於"));
 
+    auto& u = m_state.update;
+
     // Product card
     {
         muxc::Button siteBtn;
@@ -2719,6 +2725,94 @@ mux::UIElement MainWindow::BuildPage5About() {
             json::Utf8ToWide(sj_settings_product_name()),
             verSub,
             siteBtn));
+    }
+
+    // Section: 更新
+    root.Children().Append(MakeSectionHeader(L"更新"));
+    {
+        auto autoChk = MakeToggle(702, L"自動檢查更新", u.auto_check, [&u](bool on) {
+            u.auto_check = on;
+            sj_settings_write_update_flag(0, on ? 1 : 0);
+        });
+        m_ctrls.autoCheckToggle = autoChk;
+        muxc::StackPanel rp;
+        rp.Orientation(muxc::Orientation::Horizontal);
+        rp.Spacing(12.0);
+        rp.Children().Append(autoChk.stateLabel);
+        rp.Children().Append(autoChk.toggle);
+        root.Children().Append(MakeSettingCard(
+            L"自動檢查更新",
+            L"每天到 GitHub 看一次有沒有新版本，不送出任何輸入內容；按下更新才會下載安裝",
+            rp));
+    }
+    {
+        auto notifyChk = MakeToggle(703, L"有新版本時顯示系統通知", u.notify, [&u](bool on) {
+            u.notify = on;
+            sj_settings_write_update_flag(1, on ? 1 : 0);
+        });
+        m_ctrls.notifyToggle = notifyChk;
+        muxc::StackPanel rp;
+        rp.Orientation(muxc::Orientation::Horizontal);
+        rp.Spacing(12.0);
+        rp.Children().Append(notifyChk.stateLabel);
+        rp.Children().Append(notifyChk.toggle);
+        root.Children().Append(MakeSettingCard(
+            L"有新版本時顯示系統通知",
+            L"發現新版本時透過系統通知提醒",
+            rp));
+    }
+
+    // Update action card
+    {
+        muxc::StackPanel cardStack;
+        cardStack.Spacing(10.0);
+
+        muxc::TextBlock statusTb;
+        muxa::AutomationProperties::SetAutomationId(statusTb, L"704");
+        statusTb.Text(FormatUpdateStatusText(u, m_checkingUpdate));
+        statusTb.FontFamily(FontText());
+        statusTb.FontSize(13.0);
+        statusTb.TextWrapping(mux::TextWrapping::Wrap);
+        m_ctrls.updateStatus = statusTb;
+        cardStack.Children().Append(statusTb);
+
+        muxc::StackPanel btnRow;
+        btnRow.Orientation(muxc::Orientation::Horizontal);
+        btnRow.Spacing(8.0);
+
+        std::weak_ptr<MainWindow> weak = weak_from_this();
+
+        muxc::Button checkBtn;
+        muxa::AutomationProperties::SetAutomationId(checkBtn, L"705");
+        checkBtn.Content(winrt::box_value(L"立即檢查更新"));
+        checkBtn.FontFamily(FontText());
+        checkBtn.Click([weak](auto&&, auto&&) {
+            if (auto self = weak.lock()) {
+                self->StartUpdateCheck();
+            }
+        });
+        m_ctrls.checkNowBtn = checkBtn;
+
+        muxc::Button dlBtn;
+        muxa::AutomationProperties::SetAutomationId(dlBtn, L"706");
+        dlBtn.Content(winrt::box_value(L"更新"));
+        dlBtn.FontFamily(FontText());
+        TryApplyAccentButtonStyle(dlBtn);
+        dlBtn.Visibility(mux::Visibility::Collapsed);
+        dlBtn.Click([weak](auto&&, auto&&) {
+            auto self = weak.lock();
+            if (!self) {
+                return;
+            }
+            self->StartUpdateInstall();
+        });
+        m_ctrls.downloadBtn = dlBtn;
+
+        btnRow.Children().Append(checkBtn);
+        btnRow.Children().Append(dlBtn);
+        cardStack.Children().Append(btnRow);
+
+        root.Children().Append(MakeCard(cardStack));
     }
 
     // Section: 語言模型（models.tsv）
@@ -2762,7 +2856,7 @@ mux::UIElement MainWindow::BuildPage5About() {
 }
 
 void MainWindow::StartUpdateCheck() {
-    if (m_checkingUpdate || !m_dispatcher) {
+    if (m_checkingUpdate || m_installingUpdate || !m_dispatcher) {
         return;
     }
     m_checkingUpdate = true;
@@ -2791,6 +2885,38 @@ void MainWindow::StartUpdateCheck() {
                 self->m_state.update.status_text = "更新狀態：檢查更新失敗，請稍後再試。";
             }
             self->UpdateDynamicControls();
+        });
+    }).detach();
+}
+
+void MainWindow::StartUpdateInstall() {
+    auto const& u = m_state.update;
+    if (m_checkingUpdate || m_installingUpdate || !m_dispatcher || u.status != "available" || !u.has_available_version) {
+        return;
+    }
+    m_installingUpdate = true;
+    UpdateDynamicControls();
+
+    std::weak_ptr<MainWindow> weak = weak_from_this();
+    auto dispatcher = m_dispatcher;
+    std::thread([weak, dispatcher]() {
+        const bool started = sj_settings_install_update() == 1;
+        dispatcher.TryEnqueue([weak, started]() {
+            auto self = weak.lock();
+            if (!self) {
+                return;
+            }
+            self->m_installingUpdate = false;
+            if (started) {
+                // The installer replaces this program's own files.
+                self->m_window.Close();
+                return;
+            }
+            auto& upd = self->m_state.update;
+            upd.status_text = "更新狀態：下載或核對失敗，已改為開啟下載頁面。";
+            self->UpdateDynamicControls();
+            sj_settings_open_download_page(
+                reinterpret_cast<intptr_t>(self->m_hwnd), upd.avail_major, upd.avail_minor, upd.avail_patch);
         });
     }).detach();
 }

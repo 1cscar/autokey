@@ -34,8 +34,11 @@ mod reg;
 mod shuangpin_store;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod status;
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 mod migrate;
+#[allow(dead_code)]
+#[path = "../../setup-ui/src/sha256.rs"]
+mod sha256;
 #[cfg(windows)]
 mod takeover;
 #[cfg_attr(not(windows), allow(dead_code))]

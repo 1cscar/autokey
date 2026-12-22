@@ -6,21 +6,27 @@
 //! - Body line 1 MUST be `format=shanjie-windows-update-v1` (domain separation from macOS Sparkle key reuse, W9-ED-05).
 //! - Feed URL and Ed25519 public key are compile-time constants (overridable ONLY at compile time when the non-shipping
 //!   `update-test` feature is enabled, which also exports `SjMarkUpdateTest` forbidden by `check-msi.ps1`).
-//! - NEVER downloads or executes any installer; NEVER stores a URL in HKCU; opens only the hardcoded release-tag URL
-//!   template `https://github.com/Nanako0129/BopoMola/releases/tag/v{M}.{m}.{p}` upon explicit user click.
+//! - Downloads and starts an installer ONLY after the user pressed for it, from the hardcoded release-asset URL template, and ONLY when its
+//!   SHA-256 equals the one in the signed manifest. NEVER stores a URL in HKCU. When that fails it opens the hardcoded release-tag page.
 //! - WinHTTP enforces TLS 1.2+1.3 (Win10 22H2 `ERROR_INVALID_PARAMETER` fallback to TLS 1.2 only), SSL revocation,
-//!   zero redirects, zero cookies, high autologon level, bounded timeouts, HTTP 200 only, 16 KiB hard body cap, and
+//!   zero automatic redirects (the installer download follows one, to GitHub's own asset hosts), zero cookies, high autologon level, bounded timeouts, HTTP 200 only, 16 KiB hard body cap, and
 //!   ZERO `SECURITY_FLAG_IGNORE_*`.
 
 use crate::ed25519;
 use shanjie_win_proto::winres::parse_version;
 
 /// Production signed manifest URL (compile-time constant; never read from HKCU or runtime env).
-pub const PROD_FEED_URL: &str = "https://raw.githubusercontent.com/Nanako0129/BopoMola/main/windows-update.txt";
-/// Production Ed25519 public key (shared with macOS `SUPublicEDKey`; domain-separated via `format=shanjie-windows-update-v1`).
-pub const PROD_PUBKEY_B64: &str = "cM3S7qQf78Hi2yH5gwD+nZm5T/6Vw05tD9ZWET3Rcew=";
+pub const PROD_FEED_URL: &str = "https://raw.githubusercontent.com/1cscar/autokey/autokey/windows/updates.txt";
+/// Production Ed25519 public key (the one in `macos/update-key.pub`; domain-separated via `format=shanjie-windows-update-v1`).
+pub const PROD_PUBKEY_B64: &str = "+DqzXYB6dz2Nip7WhGnns8fkNOKxrYHb1cQT4NxGzLc=";
 /// Hardcoded official release download URL prefix.
-pub const DOWNLOAD_URL_PREFIX: &str = "https://github.com/Nanako0129/BopoMola/releases/tag/v";
+pub const DOWNLOAD_URL_PREFIX: &str = "https://github.com/1cscar/autokey/releases/tag/win-";
+/// Hardcoded official release asset URL prefix.
+pub const ASSET_URL_PREFIX: &str = "https://github.com/1cscar/autokey/releases/download/win-";
+/// The only hosts GitHub's one redirect of a release asset may lead to.
+pub const ASSET_HOSTS: [&str; 2] = ["release-assets.githubusercontent.com", "objects.githubusercontent.com"];
+/// Hard upper bound on the installer download (bytes).
+pub const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
 /// Hard upper bound on `windows-update.txt` response size (bytes).
 pub const MAX_MANIFEST_BYTES: usize = 16 * 1024;
 /// Required domain-separation first line of `windows-update.txt` (W9-ED-05).
@@ -62,6 +68,34 @@ pub fn download_url_for(ver: (u16, u16, u16)) -> String {
     format!("{DOWNLOAD_URL_PREFIX}{}.{}.{}", ver.0, ver.1, ver.2)
 }
 
+/// The architecture of this build, which is the one its update is for.
+pub const BUILD_ARCH: WinArch = if cfg!(target_arch = "aarch64") { WinArch::Arm64 } else { WinArch::X64 };
+
+/// The release asset URL of the `arch` installer of `ver`, from validated numbers only.
+pub fn installer_url_for(arch: WinArch, ver: (u16, u16, u16)) -> String {
+    format!("{ASSET_URL_PREFIX}{}.{}.{}/{}", ver.0, ver.1, ver.2, release_asset_name(arch, WinInstallerKind::SetupExe, ver))
+}
+
+/// The SHA-256 the signed manifest gives for the `arch` installer, if it has one.
+pub fn installer_digest(m: &UpdateManifest, arch: WinArch) -> Option<&str> {
+    match arch {
+        WinArch::X64 => Some(m.sha256_x64.as_str()),
+        WinArch::Arm64 => m.sha256_arm64.as_deref(),
+    }
+}
+
+/// Whether a release asset's `Location` leads to one of GitHub's asset hosts over HTTPS on the usual port.
+pub fn redirect_allowed(location: &str) -> bool {
+    parse_https_url(location).is_some_and(|u| u.port == 443 && ASSET_HOSTS.contains(&u.host.as_str()))
+}
+
+pub const DOWNLOAD_FOLDER_PREFIX: &str = "autokey-update-";
+
+/// Whether `name` in the temporary folder is a download folder this program made (old ones are removed before a new download).
+pub fn is_download_folder(name: &str) -> bool {
+    name.strip_prefix(DOWNLOAD_FOLDER_PREFIX).is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+}
+
 /// Target CPU architecture for canonical Windows GitHub Release installer assets.
 #[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,8 +127,8 @@ pub enum WinInstallerKind {
 pub fn release_asset_name(arch: WinArch, kind: WinInstallerKind, ver: (u16, u16, u16)) -> String {
     let arch_s = arch.as_str();
     match kind {
-        WinInstallerKind::Msi => format!("bopomola-{}.{}.{}-{arch_s}.msi", ver.0, ver.1, ver.2),
-        WinInstallerKind::SetupExe => format!("bopomola-{}.{}.{}-{arch_s}-setup.exe", ver.0, ver.1, ver.2),
+        WinInstallerKind::Msi => format!("autokey-{}.{}.{}-{arch_s}.msi", ver.0, ver.1, ver.2),
+        WinInstallerKind::SetupExe => format!("autokey-{}.{}.{}-{arch_s}-setup.exe", ver.0, ver.1, ver.2),
     }
 }
 
@@ -478,8 +512,13 @@ pub fn validated_open_update_version(release_ids: bool, timing: bool, current: (
 pub fn notification_text(ver: (u16, u16, u16)) -> (&'static str, String) {
     (
         "autokey 有新版本",
-        format!("已推出 autokey {}.{}.{}，按一下前往下載頁面。", ver.0, ver.1, ver.2),
+        format!("已推出 autokey {}.{}.{}，按一下就會下載並開始更新。", ver.0, ver.1, ver.2),
     )
+}
+
+/// The notice shown while the installer downloads.
+pub fn downloading_text(ver: (u16, u16, u16)) -> (&'static str, String) {
+    ("正在下載更新", format!("autokey {}.{}.{} 下載好之後會開啟安裝程式。", ver.0, ver.1, ver.2))
 }
 
 /// Accepts ONLY HTTP 200 OK; any 3xx redirect (e.g. 302) or 4xx/5xx fails without reading a body (W9-03).
@@ -521,8 +560,14 @@ mod win_impl {
     use super::*;
     use crate::guard;
     use crate::reg;
+    use crate::sha256;
     use std::cell::RefCell;
     use std::ffi::c_void;
+    use std::fs::{File, OpenOptions};
+    use std::io::{Read, Write};
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::path::Path;
     use std::sync::Once;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
     use windows::core::{w, PCWSTR};
@@ -531,11 +576,13 @@ mod win_impl {
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
         WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH, WINHTTP_DISABLE_COOKIES, WINHTTP_DISABLE_REDIRECTS,
         WINHTTP_ENABLE_SSL_REVOCATION, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_ENABLE_FEATURE, WINHTTP_OPTION_REDIRECT_POLICY,
-        WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_OPTION_SECURE_PROTOCOLS, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+        WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_OPTION_SECURE_PROTOCOLS, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION,
+        WINHTTP_QUERY_STATUS_CODE,
     };
+    use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Shell::{
-        ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_SETVERSION, NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK,
+        ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK,
         NOTIFYICONDATAW, NOTIFYICONDATAW_0, NOTIFYICON_VERSION_4,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -587,16 +634,61 @@ mod win_impl {
         fetch_https_manifest_with_timeouts(url, 5000, 5000, 5000, 10_000, TOTAL_HTTP_BUDGET)
     }
 
-    pub(crate) fn fetch_https_manifest_with_timeouts(
-        url: &str,
-        resolve_ms: i32,
-        connect_ms: i32,
-        send_ms: i32,
-        receive_ms: i32,
-        total_budget: Duration,
-    ) -> Result<Vec<u8>, u32> {
+    /// A sent request with its response headers in. The fields close in this order: request, connection, session.
+    struct Response {
+        req: WinHttpHandle,
+        _connect: WinHttpHandle,
+        _session: WinHttpHandle,
+    }
+
+    impl Response {
+        fn status(&self) -> Result<u32, u32> {
+            let mut status: u32 = 0;
+            let mut len: u32 = std::mem::size_of::<u32>() as u32;
+            let mut idx: u32 = 0;
+            // SAFETY: `status` is 4 bytes matching `WINHTTP_QUERY_FLAG_NUMBER`.
+            unsafe {
+                WinHttpQueryHeaders(
+                    self.req.0,
+                    WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                    PCWSTR::null(),
+                    Some((&mut status as *mut u32).cast()),
+                    &mut len,
+                    &mut idx,
+                )
+            }
+            .map_err(|e| win32_err(&e))?;
+            Ok(status)
+        }
+
+        fn location(&self) -> Option<String> {
+            let mut buf = [0u16; 4096];
+            let mut len: u32 = std::mem::size_of_val(&buf) as u32;
+            let mut idx: u32 = 0;
+            // SAFETY: `len` is the size of `buf` in bytes.
+            unsafe { WinHttpQueryHeaders(self.req.0, WINHTTP_QUERY_LOCATION, PCWSTR::null(), Some(buf.as_mut_ptr().cast()), &mut len, &mut idx) }.ok()?;
+            String::from_utf16(buf.get(..len as usize / 2)?).ok()
+        }
+
+        /// Reads the next part of the body into `dst`; 0 at the end.
+        fn read(&self, dst: &mut [u8]) -> Result<usize, u32> {
+            let mut avail: u32 = 0;
+            // SAFETY: live request handle.
+            unsafe { WinHttpQueryDataAvailable(self.req.0, &mut avail) }.map_err(|e| win32_err(&e))?;
+            if avail == 0 {
+                return Ok(0);
+            }
+            let want = (avail as usize).min(dst.len()) as u32;
+            let mut got: u32 = 0;
+            // SAFETY: `dst` holds at least `want` bytes.
+            unsafe { WinHttpReadData(self.req.0, dst.as_mut_ptr().cast(), want, &mut got) }.map_err(|e| win32_err(&e))?;
+            Ok(got as usize)
+        }
+    }
+
+    /// Sends one hardened GET (W9-03) and waits for the response headers. Follows no redirect.
+    fn send_get(url: &str, resolve_ms: i32, connect_ms: i32, send_ms: i32, receive_ms: i32) -> Result<Response, u32> {
         let parsed = parse_https_url(url).ok_or(WIN32_ERROR_INVALID_PARAMETER)?;
-        let deadline = Instant::now() + total_budget;
 
         // SAFETY: static agent string, AUTOMATIC_PROXY, no proxy bypass, synchronous mode.
         let session = unsafe { WinHttpOpen(w!("Shanjie-Updater"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0) };
@@ -642,23 +734,22 @@ mod win_impl {
         // SAFETY: live request handle after successful SendRequest.
         unsafe { WinHttpReceiveResponse(req.0, std::ptr::null_mut()) }.map_err(|e| win32_err(&e))?;
 
+        Ok(Response { req, _connect: connect, _session: session })
+    }
+
+    pub(crate) fn fetch_https_manifest_with_timeouts(
+        url: &str,
+        resolve_ms: i32,
+        connect_ms: i32,
+        send_ms: i32,
+        receive_ms: i32,
+        total_budget: Duration,
+    ) -> Result<Vec<u8>, u32> {
+        let deadline = Instant::now() + total_budget;
+        let resp = send_get(url, resolve_ms, connect_ms, send_ms, receive_ms)?;
+
         // Only HTTP 200 OK is accepted; any 3xx/4xx/5xx fails without reading body.
-        let mut status: u32 = 0;
-        let mut status_len: u32 = std::mem::size_of::<u32>() as u32;
-        let mut idx: u32 = 0;
-        // SAFETY: `status` is 4 bytes matching `WINHTTP_QUERY_FLAG_NUMBER`.
-        unsafe {
-            WinHttpQueryHeaders(
-                req.0,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                PCWSTR::null(),
-                Some((&mut status as *mut u32).cast()),
-                &mut status_len,
-                &mut idx,
-            )
-        }
-        .map_err(|e| win32_err(&e))?;
-        validate_http_status(status)?;
+        validate_http_status(resp.status()?)?;
 
         // Fast-reject declared Content-Length > MAX_MANIFEST_BYTES.
         let mut clen: u32 = 0;
@@ -667,7 +758,7 @@ mod win_impl {
         // SAFETY: optional header query into 4-byte u32.
         if unsafe {
             WinHttpQueryHeaders(
-                req.0,
+                resp.req.0,
                 WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
                 PCWSTR::null(),
                 Some((&mut clen as *mut u32).cast()),
@@ -681,19 +772,100 @@ mod win_impl {
             return Err(WIN32_ERROR_INVALID_PARAMETER);
         }
 
-        read_bounded_body(deadline, |dst| {
-            let mut avail: u32 = 0;
-            // SAFETY: live request handle.
-            unsafe { WinHttpQueryDataAvailable(req.0, &mut avail) }.map_err(|e| win32_err(&e))?;
-            if avail == 0 {
-                return Ok(0);
+        read_bounded_body(deadline, |dst| resp.read(dst))
+    }
+
+    // ---- The installer: download, check, start ----
+
+    const INSTALLER_BUDGET: Duration = Duration::from_secs(3600);
+
+    /// Gets the installer at `url` into the new file `path`: HTTP 200 straight away, or after the one redirect GitHub sends to its asset hosts.
+    fn download_installer(url: &str, path: &Path) -> Result<(), u32> {
+        let deadline = Instant::now() + INSTALLER_BUDGET;
+        let mut resp = send_get(url, 5000, 10_000, 10_000, 30_000)?;
+        let status = resp.status()?;
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let to = resp.location().filter(|l| redirect_allowed(l)).ok_or(status)?;
+            resp = send_get(&to, 5000, 10_000, 10_000, 30_000)?;
+        }
+        validate_http_status(resp.status()?)?;
+
+        let io = |e: std::io::Error| e.raw_os_error().map_or(WIN32_ERROR_INVALID_PARAMETER, |c| c as u32);
+        let mut file = OpenOptions::new().write(true).create_new(true).open(path).map_err(io)?;
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut total = 0u64;
+        loop {
+            if Instant::now() > deadline {
+                return Err(12002); // ERROR_WINHTTP_TIMEOUT
             }
-            let want = (avail as usize).min(dst.len()) as u32;
-            let mut got: u32 = 0;
-            // SAFETY: `dst` holds at least `want` bytes.
-            unsafe { WinHttpReadData(req.0, dst.as_mut_ptr().cast(), want, &mut got) }.map_err(|e| win32_err(&e))?;
-            Ok(got as usize)
-        })
+            let got = resp.read(&mut buf)?;
+            if got == 0 {
+                break;
+            }
+            total += got as u64;
+            if total > MAX_INSTALLER_BYTES {
+                return Err(WIN32_ERROR_INVALID_PARAMETER);
+            }
+            file.write_all(&buf[..got]).map_err(io)?;
+        }
+        file.sync_all().map_err(io)
+    }
+
+    /// Opens `path` so that nobody can write, rename or delete it while the handle lives, and returns the handle when its SHA-256 is `want`.
+    fn open_checked(path: &Path, want: &str) -> Option<File> {
+        let mut file = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ.0).open(path).ok()?;
+        let mut hash = sha256::Sha256::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match file.read(&mut buf).ok()? {
+                0 => break,
+                n => hash.update(&buf[..n]),
+            }
+        }
+        (sha256::to_hex(&hash.finalize()) == want).then_some(file)
+    }
+
+    /// Removes the download folders of earlier updates; one whose installer still runs stays until the next time.
+    fn remove_old_downloads(temp: &Path) {
+        for entry in std::fs::read_dir(temp).into_iter().flatten().flatten() {
+            if entry.file_name().to_str().is_some_and(is_download_folder) && entry.file_type().is_ok_and(|t| t.is_dir()) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+
+    /// Downloads the newest version's installer, checks it against the signed manifest and starts it. Blocking, for the user's press only.
+    /// The manifest is fetched again here, so nothing the registry holds decides what runs.
+    pub(crate) fn install_update() -> bool {
+        if !shanjie_win_proto::UPDATES_ENABLED {
+            return false;
+        }
+        let Some(manifest) = fetch_https_manifest(feed_url()).ok().and_then(|raw| parse_and_verify_manifest(&raw, pubkey_b64()).ok()) else {
+            return false;
+        };
+        if !is_newer(manifest.version, shanjie_win_proto::APP_VERSION.tuple()) {
+            return false;
+        }
+        let Some(want) = installer_digest(&manifest, BUILD_ARCH) else { return false };
+        let temp = std::env::temp_dir();
+        remove_old_downloads(&temp);
+        let dir = temp.join(format!("{DOWNLOAD_FOLDER_PREFIX}{}-{}", std::process::id(), now_unix()));
+        if std::fs::create_dir(&dir).is_err() {
+            return false;
+        }
+        let path = dir.join(release_asset_name(BUILD_ARCH, WinInstallerKind::SetupExe, manifest.version));
+        let started = download_installer(&installer_url_for(BUILD_ARCH, manifest.version), &path).is_ok()
+            && open_checked(&path, want).is_some_and(|held| {
+                let path_w: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+                // SAFETY: NUL-terminated path of the file `held` keeps unchanged until the process exists.
+                let h = unsafe { ShellExecuteW(None, w!("open"), PCWSTR(path_w.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+                drop(held);
+                (h.0 as isize) > 32
+            });
+        if !started {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        started
     }
 
     pub fn now_unix() -> u64 {
@@ -750,12 +922,12 @@ mod win_impl {
         let _ = open_download_page_checked(hwnd, ver);
     }
 
-    /// Re-reads and re-validates `HKCU\<IDS.settings_key>\Update` (anti-link) and opens ONLY
-    /// `download_url_for(ver)` when every S5 precondition holds; otherwise does nothing (WIN-W12 S5).
+    /// The menu's 有新版本 item. Re-reads and re-validates `HKCU\<IDS.settings_key>\Update` (anti-link) and updates ONLY when every S5
+    /// precondition holds; otherwise does nothing (WIN-W12 S5).
     pub fn run_open_update() {
         let st = reg::read_update_state();
         if let Some(ver) = validated_open_update_version(cfg!(feature = "release-ids"), cfg!(feature = "timing"), shanjie_win_proto::APP_VERSION.tuple(), &st) {
-            open_download_page(None, ver);
+            show_update_notification(ver, true);
         }
     }
 
@@ -763,7 +935,6 @@ mod win_impl {
 
     struct NotifyState {
         hwnd: HWND,
-        version: (u16, u16, u16),
         clicked: bool,
     }
 
@@ -818,22 +989,14 @@ mod win_impl {
                 NOTIFY_CALLBACK_MSG => {
                     let ev = (lparam.0 & 0xFFFF) as u32;
                     if ev == NIN_BALLOONUSERCLICK || ev == WM_LBUTTONUP {
-                        let ver = NOTIFY.with(|c| {
-                            let mut g = c.borrow_mut();
-                            let st = g.as_mut().filter(|s| s.hwnd == hwnd)?;
-                            if st.clicked {
-                                return None;
+                        NOTIFY.with(|c| {
+                            if let Some(st) = c.borrow_mut().as_mut().filter(|s| s.hwnd == hwnd) {
+                                st.clicked = true;
                             }
-                            st.clicked = true;
-                            Some(st.version)
                         });
-                        if let Some(v) = ver {
-                            // Zero TLS borrow held across ShellExecuteW and PostQuitMessage.
-                            open_download_page(Some(hwnd), v);
-                            // SAFETY: exits notification message loop cleanly.
-                            unsafe {
-                                PostQuitMessage(0);
-                            }
+                        // SAFETY: exits the message loop; `show_update_notification` then updates.
+                        unsafe {
+                            PostQuitMessage(0);
                         }
                         return LRESULT(0);
                     }
@@ -879,9 +1042,10 @@ mod win_impl {
         }
     }
 
-    /// Shows a native `Shell_NotifyIconW` (`NIF_INFO`) update notification for up to 25 seconds,
-    /// opening the official release download page on click, and ALWAYS calling `NIM_DELETE` before returning.
-    pub fn show_update_notification(ver: (u16, u16, u16)) {
+    /// Shows a native `Shell_NotifyIconW` (`NIF_INFO`) update notification for up to 25 seconds, and updates on a click: the notice changes to
+    /// the downloading one, then the installer opens, or the release page when that failed. `pressed`: the user already asked (the menu), so
+    /// it starts at once. ALWAYS calls `NIM_DELETE` before returning.
+    pub fn show_update_notification(ver: (u16, u16, u16), pressed: bool) {
         // SAFETY: standard Win32 hidden popup window + Shell_NotifyIconW lifecycle; RAII guard ensures NIM_DELETE.
         unsafe {
             let Ok(hmod) = GetModuleHandleW(None) else { return };
@@ -894,12 +1058,11 @@ mod win_impl {
             NOTIFY.with(|c| {
                 *c.borrow_mut() = Some(NotifyState {
                     hwnd,
-                    version: ver,
-                    clicked: false,
+                    clicked: pressed,
                 });
             });
 
-            let (title, body) = notification_text(ver);
+            let (title, body) = if pressed { downloading_text(ver) } else { notification_text(ver) };
             let mut nid = NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                 hWnd: hwnd,
@@ -915,16 +1078,35 @@ mod win_impl {
             copy_wide_trunc(&mut nid.szInfoTitle, title);
             copy_wide_trunc(&mut nid.szInfo, &body);
 
+            let clicked = || NOTIFY.with(|c| c.borrow().as_ref().is_some_and(|s| s.clicked));
+            let update = || {
+                if !install_update() {
+                    open_download_page(Some(hwnd), ver);
+                }
+            };
             if Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
                 let _guard = TrayIconGuard(nid);
                 let _ = Shell_NotifyIconW(NIM_SETVERSION, &nid);
-                let _ = SetTimer(Some(hwnd), NOTIFY_TIMER_ID, NOTIFY_TIMEOUT_MS, None);
-                let mut msg = MSG::default();
-                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
+                if !pressed {
+                    let _ = SetTimer(Some(hwnd), NOTIFY_TIMER_ID, NOTIFY_TIMEOUT_MS, None);
+                    let mut msg = MSG::default();
+                    while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                    let _ = KillTimer(Some(hwnd), NOTIFY_TIMER_ID);
+                    if clicked() {
+                        let (title, body) = downloading_text(ver);
+                        copy_wide_trunc(&mut nid.szInfoTitle, title);
+                        copy_wide_trunc(&mut nid.szInfo, &body);
+                        let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+                    }
                 }
-                let _ = KillTimer(Some(hwnd), NOTIFY_TIMER_ID);
+                if clicked() {
+                    update();
+                }
+            } else if pressed {
+                update();
             }
 
             let _ = DestroyWindow(hwnd);
@@ -943,14 +1125,14 @@ mod win_impl {
         let st = check_now();
         if st.auto_check && st.notify && st.status == UpdateStatus::Available {
             if let Some(ver) = st.available_version {
-                show_update_notification(ver);
+                show_update_notification(ver, false);
             }
         }
     }
 }
 
 #[cfg(windows)]
-pub(crate) use win_impl::open_download_page_checked;
+pub(crate) use win_impl::{install_update, open_download_page_checked};
 #[cfg(windows)]
 pub use win_impl::{check_now, run_background_check, run_open_update};
 #[cfg(all(windows, test))]
@@ -983,12 +1165,10 @@ mod tests {
     }
 
     #[test]
-    fn prod_pubkey_matches_build_app_sh_and_release_yml() {
+    fn prod_pubkey_is_the_one_the_mac_version_carries() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let build_app = std::fs::read_to_string(root.join("scripts/build-app.sh")).expect("read build-app.sh");
-        let release_yml = std::fs::read_to_string(root.join(".github/workflows/release.yml")).expect("read release.yml");
-        assert!(build_app.contains(PROD_PUBKEY_B64), "PROD_PUBKEY_B64 must match scripts/build-app.sh");
-        assert!(release_yml.contains(PROD_PUBKEY_B64), "PROD_PUBKEY_B64 must match .github/workflows/release.yml");
+        let public = std::fs::read_to_string(root.join("macos/update-key.pub")).expect("read macos/update-key.pub");
+        assert_eq!(public.trim(), PROD_PUBKEY_B64);
         assert!(decode_base64_exact::<32>(PROD_PUBKEY_B64).is_some(), "PROD_PUBKEY_B64 must be canonical 32-byte Base64");
     }
 
@@ -1235,7 +1415,7 @@ mod tests {
         let p = parse_https_url(PROD_FEED_URL).expect("prod URL valid");
         assert_eq!(p.host, "raw.githubusercontent.com");
         assert_eq!(p.port, 443);
-        assert_eq!(p.path, "/Nanako0129/BopoMola/main/windows-update.txt");
+        assert_eq!(p.path, "/1cscar/autokey/autokey/windows/updates.txt");
 
         let p2 = parse_https_url("https://127.0.0.1:8443/windows-update.txt").expect("localhost port valid");
         assert_eq!(p2.host, "127.0.0.1");
@@ -1258,7 +1438,7 @@ mod tests {
             assert!(parse_https_url(bad).is_none(), "expected URL rejection for {bad:?}");
         }
 
-        assert_eq!(download_url_for((1, 2, 3)), "https://github.com/Nanako0129/BopoMola/releases/tag/v1.2.3");
+        assert_eq!(download_url_for((1, 2, 3)), "https://github.com/1cscar/autokey/releases/tag/win-1.2.3");
         assert!(is_newer((1, 2, 4), (1, 2, 3)));
         assert!(!is_newer((1, 2, 3), (1, 2, 3)));
         assert!(!is_newer((1, 2, 2), (1, 2, 3)));
@@ -1316,28 +1496,56 @@ mod tests {
     }
 
     #[test]
+    fn the_installer_comes_from_this_projects_release_and_github_only() {
+        assert_eq!(installer_url_for(WinArch::X64, (1, 2, 3)), "https://github.com/1cscar/autokey/releases/download/win-1.2.3/autokey-1.2.3-x64-setup.exe");
+        assert!(parse_https_url(&installer_url_for(WinArch::Arm64, (1, 2, 3))).is_some());
+        assert!(redirect_allowed("https://release-assets.githubusercontent.com/a/b?sp=r&sig=x%3D"));
+        assert!(redirect_allowed("https://objects.githubusercontent.com/a"));
+        for bad in [
+            "http://release-assets.githubusercontent.com/a",
+            "https://release-assets.githubusercontent.com:8443/a",
+            "https://release-assets.githubusercontent.com.evil.example/a",
+            "https://evil.example/release-assets.githubusercontent.com",
+            "https://github.com/1cscar/autokey",
+            "/relative",
+            "",
+        ] {
+            assert!(!redirect_allowed(bad), "{bad}");
+        }
+
+        let m1 = parse_and_verify_manifest(&signed(M1_BODY, M1_SIG), TEST_PUBKEY_B64).unwrap();
+        assert_eq!(installer_digest(&m1, WinArch::X64), Some(m1.sha256_x64.as_str()));
+        assert_eq!(installer_digest(&m1, WinArch::Arm64), None, "no digest, no install");
+
+        assert!(is_download_folder("autokey-update-12-1797"));
+        for other in ["autokey-update-", "autokey-update-notes", "autokey", "autokey-update-1.txt"] {
+            assert!(!is_download_folder(other), "{other}");
+        }
+    }
+
+    #[test]
     fn release_asset_names_match_release_yml_and_have_no_spaces() {
         let ver = (1, 0, 0);
         let x64_msi = release_asset_name(WinArch::X64, WinInstallerKind::Msi, ver);
         let x64_setup = release_asset_name(WinArch::X64, WinInstallerKind::SetupExe, ver);
 
-        assert_eq!(x64_msi, "bopomola-1.0.0-x64.msi");
-        assert_eq!(x64_setup, "bopomola-1.0.0-x64-setup.exe");
+        assert_eq!(x64_msi, "autokey-1.0.0-x64.msi");
+        assert_eq!(x64_setup, "autokey-1.0.0-x64-setup.exe");
 
         assert_eq!(
             release_checksum_asset_name(WinArch::X64, WinInstallerKind::Msi, ver),
-            "bopomola-1.0.0-x64.msi.sha256"
+            "autokey-1.0.0-x64.msi.sha256"
         );
         assert_eq!(
             release_checksum_asset_name(WinArch::X64, WinInstallerKind::SetupExe, ver),
-            "bopomola-1.0.0-x64-setup.exe.sha256"
+            "autokey-1.0.0-x64-setup.exe.sha256"
         );
 
         // ARM64 ships the MSI and the self-made setup.exe too (windows-tip.md §8).
         let arm64_msi = release_asset_name(WinArch::Arm64, WinInstallerKind::Msi, ver);
         let arm64_setup = release_asset_name(WinArch::Arm64, WinInstallerKind::SetupExe, ver);
-        assert_eq!(arm64_msi, "bopomola-1.0.0-arm64.msi");
-        assert_eq!(arm64_setup, "bopomola-1.0.0-arm64-setup.exe");
+        assert_eq!(arm64_msi, "autokey-1.0.0-arm64.msi");
+        assert_eq!(arm64_setup, "autokey-1.0.0-arm64-setup.exe");
 
         for name in [&x64_msi, &x64_setup, &arm64_msi, &arm64_setup] {
             assert!(!name.contains(' '), "asset name must not contain spaces: {name}");
@@ -1345,7 +1553,7 @@ mod tests {
         }
         assert_eq!(
             download_url_for(ver),
-            "https://github.com/Nanako0129/BopoMola/releases/tag/v1.0.0"
+            "https://github.com/1cscar/autokey/releases/tag/win-1.0.0"
         );
 
         // `publish` only runs on a tag push and the dry run never reaches it, so this is where a Windows asset missing from the
@@ -1455,7 +1663,7 @@ mod tests {
         assert_eq!(manifest.sha256_arm64, None);
         assert_eq!(
             download_url_for(manifest.version),
-            "https://github.com/Nanako0129/BopoMola/releases/tag/v1.0.0"
+            "https://github.com/1cscar/autokey/releases/tag/win-1.0.0"
         );
 
         // Malformed `.sha256` sidecars MUST fail closed.

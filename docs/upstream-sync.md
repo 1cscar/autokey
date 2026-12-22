@@ -10,6 +10,6 @@
 同步時要確認：
 
 - `windows/proto/src/ids.rs` 保留本專案的兩組身分。
-- `UPDATES_ENABLED` 仍是 `false`；更新來源與公鑰是上游的。
+- `windows/settings/src/updater.rs` 的更新來源、下載網址與公鑰仍是本專案的（公鑰和 `macos/update-key.pub` 相同），沒有被改回上游的。
 - 安裝資料夾、UpgradeCode、捷徑與產品名稱沒有被改回。
 - 按鍵習慣 0、1、2 的測試不變。
