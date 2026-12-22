@@ -1360,6 +1360,10 @@ jobs:
             Copy-Item -Recurse -Force build/msi/a/bin $mixBin
             [xml]$wxsXml = Get-Content -LiteralPath windows/installer/shanjie.wxs -Raw -Encoding UTF8
             $env:SHANJIE_PRODUCT_NAME = $wxsXml.Wix.Product.Name
+            # As build-msi.ps1 does: no source path of the runner in the DLLs, which check-msi.ps1 would report besides the fault under test.
+            foreach ($t in 'X86_64_PC_WINDOWS_MSVC', 'AARCH64_PC_WINDOWS_MSVC') {
+              Set-Item "env:CARGO_TARGET_${t}_RUSTFLAGS" "--remap-path-prefix=$env:USERPROFILE\.cargo=cargo --remap-path-prefix=$PWD=autokey"
+            }
             cargo build --release --locked --target-dir build/msi/cargo -p shanjie-tip --features release-ids
             if ($LASTEXITCODE -ne 0) { throw 'cargo build of x64 shanjie-tip for wrong-arch-binary failed' }
             Copy-Item -Force build/msi/cargo/release/shanjie_tip.dll "$mixBin/shanjie_tip.dll"

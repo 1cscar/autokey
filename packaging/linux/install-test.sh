@@ -230,15 +230,16 @@ pass "installed fcitx5 E2E"
 as_tester bash "$T/e2e-installed.sh" "$T/ibus_e2e.py" || fail "the installed IBus E2E failed"
 pass "installed IBus E2E"
 
-# Without the bigram model the same test must fail: the engine reads only /usr/share/bopomola/data.
-rm /usr/share/bopomola/data/lm/bigram.sjlm
+# Without the lexicon the same test must fail: the engine reads only /usr/share/bopomola/data. (Without the bigram model alone it still types,
+# docs/spec/windows-tip.md §6.13.)
+rm /usr/share/bopomola/data/lexicon/*
 neg_rc=0
 neg_out="$(as_tester bash "$T/e2e-installed.sh" "$T/ibus_e2e.py" 2>&1)" || neg_rc=$?
 printf '%s\n' "$neg_out"
-[ "$neg_rc" -ne 0 ] || fail "the installed E2E passed without bigram.sjlm"
+[ "$neg_rc" -ne 0 ] || fail "the installed E2E passed without the lexicon"
 grep -qF 'engine never handled a key' <<< "$neg_out" || fail "negative E2E failed for an unexpected reason (missing 'engine never handled a key')"
 ! grep -qF 'FAIL ibus-daemon CRITICAL:' <<< "$neg_out" || fail "negative E2E hit an ibus-daemon CRITICAL error"
-pass "installed E2E fails without bigram.sjlm"
+pass "installed E2E fails without the lexicon"
 
 # ---- purge all four packages and compare (§2.4 item 6) ----
 if [ "$fmt" = deb ]; then
