@@ -118,12 +118,13 @@ cleanup() {
 trap cleanup EXIT
 [ "$NO_COPY" = 1 ] || ditto "$SRC" "$STAGE/$NAME.app"
 
-# 2. Keep the previous version as PREV (replacing an older one kept there), then move the new
-#    bundle into place. It is moved aside first and then unregistered
-#    from LaunchServices, and the new one is registered in step 3, so the system resolves the
-#    bundle ID to the installed copy. Not measured on a real system yet; the user's install test
-#    checks which copy runs.
+# 2. Put the new bundle in place and keep the previous version as PREV (replacing an older one kept
+#    there). The two change places in one step (the new bundle's helper does it): an input method
+#    missing even for a moment is dropped from the system's input menu until the next restart
+#    (docs/spec/macos-autokey.md §7). Without the helper, or if the exchange fails, the old one is
+#    moved aside first.
 OLD=
+SWAPPED=
 if [ -e "$DEST" ]; then OLD="$DEST"; fi
 if [ -n "$OLD" ]; then
   if [ -e "$PREV" ]; then
@@ -136,14 +137,18 @@ if [ -n "$OLD" ]; then
     unregister "$OLD"
     mv "$OLD" "$PREV"
   else
-    # Move first, unregister after: if the move fails, the old bundle stays registered where it is.
-    mv "$OLD" "$PREV"
-    MOVED=1
-    unregister "$PREV"
+    if has_enable_helper "$STAGE/$NAME.app" && "$STAGE/$NAME.app/$ENABLE_HELPER" --swap "$STAGE/$NAME.app" "$DEST"; then
+      mv "$STAGE/$NAME.app" "$PREV"
+      SWAPPED=1
+    else
+      echo "warning: replaced in two steps; if $NAME is missing from the input menu, restart the Mac" >&2
+      mv "$OLD" "$PREV"
+      MOVED=1
+    fi
   fi
   KEPT=1
 fi
-[ "$NO_COPY" = 1 ] || mv "$STAGE/$NAME.app" "$DEST"
+[ "$NO_COPY" = 1 ] || [ -n "$SWAPPED" ] || mv "$STAGE/$NAME.app" "$DEST"
 MOVED=
 [ "$KEPT" = 1 ] && echo "previous version kept at ~/Library/Input Methods/$(basename "$PREV")"
 # Test hook (scripts/test-install-ime.sh): stop after the file swap, before touching running

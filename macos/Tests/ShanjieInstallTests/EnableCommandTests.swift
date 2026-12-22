@@ -24,6 +24,31 @@ final class EnableCommandTests: XCTestCase {
         }
     }
 
+    func testSwapTakesOnlyAStagedBundleNextToTheInstalledOne() {
+        let im = "/x/Library/Input Methods", staged = "\(im)/.autokey-staging-abc/autokey.app"
+        XCTAssertNotNil(EnableCommand.swapPaths(["--swap", staged, "\(im)/autokey.app"]))
+        for bad in [["--swap", staged], ["swap", staged, "\(im)/autokey.app"], ["--swap", staged, "\(im)/autokey-dev.app"],
+                    ["--swap", "\(im)/other/autokey.app", "\(im)/autokey.app"], ["--swap", staged, "/y/autokey.app"],
+                    ["--swap", "a/autokey.app", "autokey.app"], ["--swap", "\(im)/.autokey-staging-abc/Other.app", "\(im)/Other.app"]] {
+            XCTAssertNil(EnableCommand.swapPaths(bad), "\(bad)")
+        }
+    }
+
+    func testSwapExchangesTheTwoBundles() throws {
+        let fs = FileManager.default
+        let root = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fs.removeItem(at: root) }
+        let installed = root.appendingPathComponent("autokey.app"), staged = root.appendingPathComponent(".autokey-staging-1/autokey.app")
+        for (url, text) in [(installed, "old"), (staged, "new")] {
+            try fs.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url.appendingPathComponent("v"))
+        }
+        XCTAssertTrue(EnableCommand.swap(staged: staged.path, installed: installed.path))
+        XCTAssertEqual(try String(contentsOf: installed.appendingPathComponent("v"), encoding: .utf8), "new")
+        XCTAssertEqual(try String(contentsOf: staged.appendingPathComponent("v"), encoding: .utf8), "old")
+        XCTAssertFalse(EnableCommand.swap(staged: root.path + "/none", installed: installed.path))
+    }
+
     func testHostUsesTheRealExecutablePathAndInstalledBundleID() throws {
         let fs = FileManager.default
         let root = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)

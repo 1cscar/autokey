@@ -55,6 +55,12 @@ final class Helper: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         updater.checkForUpdates()
+        // Above other apps' windows until it is answered: with Stage Manager on, a normal window leaves for the edge of the screen as soon as
+        // another app is used, and is easily missed. Sparkle opens several windows, one after another.
+        let t = Timer(timeInterval: 0.25, repeats: true) { _ in
+            for w in NSApp.windows where w.isVisible && w.level == .normal { w.level = .floating }
+        }
+        RunLoop.main.add(t, forMode: .common)
     }
 
     private func showWhenQuiet() {

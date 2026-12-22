@@ -7,7 +7,7 @@ A phone-style Zhuyin (Bopomofo) input method for Windows and Mac. Type only the 
 | | Download | Needs |
 |---|---|---|
 | **Windows** | [⬇ Latest](https://github.com/1cscar/autokey/releases/latest): `autokey-<version>-x64-setup.exe` | Windows 10 22H2 or 11 (x64) |
-| **Mac** | [⬇ 0.1.0](https://github.com/1cscar/autokey/releases/tag/mac-0.1.0): `autokey-mac-0.1.0-installer.zip` | macOS 14 or later, Apple silicon |
+| **Mac** | [⬇ 0.1.1](https://github.com/1cscar/autokey/releases/tag/mac-0.1.1): `autokey-mac-0.1.1-installer.zip` | macOS 14 or later, Apple silicon |
 
 "Code → Download ZIP" is the source, not the installer. The two versions are numbered and updated separately.
 
@@ -20,7 +20,7 @@ Free software under the [GNU AGPL 3.0](LICENSE): anyone may use, change, share, 
 
 **Windows**: Windows 10 22H2 or Windows 11, x64. Download `autokey-<version>-x64-setup.exe` from [Releases](https://github.com/1cscar/autokey/releases), run it, then switch with `Win + Space`. The installer is **not code-signed**, so SmartScreen may warn; you can check the SHA-256 or build it yourself.
 
-**Mac**: macOS 14 or later on Apple silicon; Intel Macs are not supported. Unzip `autokey-mac-<version>-installer.zip` and open the installer. It has **no Apple Developer ID**, so macOS blocks it the first time: close the warning, then use System Settings → Privacy & Security → Open Anyway. After installing, add autokey in System Settings → Keyboard → Input Sources → Edit… → + → Chinese, Traditional. If autokey is missing from the input menu after reinstalling, restart the Mac.
+**Mac**: macOS 14 or later on Apple silicon; Intel Macs are not supported. Unzip `autokey-mac-<version>-installer.zip` and open the installer. It has **no Apple Developer ID**, so macOS blocks it the first time: close the warning, then use System Settings → Privacy & Security → Open Anyway. After installing, add autokey in System Settings → Keyboard → Input Sources → Edit… → + → Chinese, Traditional. Later versions are offered automatically and installed on a click; 0.1.0 cannot do this, so install the newer version once by hand. If autokey is missing from the input menu after installing, restart the Mac.
 
 ## Build
 
@@ -28,7 +28,7 @@ Free software under the [GNU AGPL 3.0](LICENSE): anyone may use, change, share, 
 
 ```bash
 scripts/fetch-models.sh
-SHANJIE_VERSION=0.1.0 make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey
+SHANJIE_VERSION=0.1.1 make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey
 make installer
 ```
 

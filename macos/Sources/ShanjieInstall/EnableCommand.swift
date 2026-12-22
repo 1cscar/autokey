@@ -29,6 +29,24 @@ package enum EnableCommand {
         arguments.isEmpty
     }
 
+    /// `--swap <staged> <installed>` (scripts/install-ime.sh): the new bundle in a staging folder next to the installed one of the same name.
+    /// Nothing else is accepted.
+    package static func swapPaths(_ arguments: [String]) -> (staged: String, installed: String)? {
+        guard arguments.count == 3, arguments[0] == "--swap", arguments[1].hasPrefix("/"), arguments[2].hasPrefix("/") else { return nil }
+        let staged = URL(fileURLWithPath: arguments[1]), installed = URL(fileURLWithPath: arguments[2])
+        let folder = staged.deletingLastPathComponent()
+        guard ["autokey.app", "autokey-dev.app"].contains(installed.lastPathComponent), staged.lastPathComponent == installed.lastPathComponent,
+              folder.lastPathComponent.hasPrefix(".autokey-staging-"),
+              folder.deletingLastPathComponent().path == installed.deletingLastPathComponent().path else { return nil }
+        return (staged.path, installed.path)
+    }
+
+    /// Exchanges the two in one step, so there is no moment without an installed input method: the system's input menu drops one it cannot
+    /// find, and does not list it again until the next restart (docs/spec/macos-autokey.md §7).
+    package static func swap(staged: String, installed: String) -> Bool {
+        renamex_np(staged, installed, UInt32(RENAME_SWAP)) == 0
+    }
+
     package static func isDeveloperID(
         validity: OSStatus, team: OSStatus, identifier: OSStatus?, releaseBuild: Bool = false
     ) -> Bool? {

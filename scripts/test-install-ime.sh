@@ -93,6 +93,24 @@ run "$H" "$T/v2/$APP" >/dev/null
 no_staging "$H" || fail "reinstall left a staging directory"
 no_calls overwrite
 
+# 2b. With the enable helper the two bundles change places in one step (docs/spec/macos-autokey.md §7), and there is no two-step warning. The
+#     stand-in does what EnableCommand.swap does and records the call.
+stub "$T/v3/$APP" v3
+mkdir -p "$T/v3/$APP/Contents/Helpers"
+cat > "$T/v3/$APP/Contents/Helpers/autokey" <<EOF
+#!/usr/bin/env python3
+import ctypes, sys
+open("$T/swapped", "a").write(sys.argv[1] + "\n")
+sys.exit(ctypes.CDLL(None).renamex_np(sys.argv[2].encode(), sys.argv[3].encode(), 2) != 0)
+EOF
+chmod +x "$T/v3/$APP/Contents/Helpers/autokey"
+err=$(run "$H" "$T/v3/$APP" 2>&1 >/dev/null)
+[ -z "$err" ] && [ "$(cat "$T/swapped")" = --swap ] || fail "the bundles were not exchanged in one step: $err"
+[ "$(marker "$IM/$APP")" = v3 ] && [ "$(marker "$IM/.autokey-previous")" = v2 ] || fail "the exchange left the wrong bundles"
+no_staging "$H" || fail "the exchange left a staging directory"
+no_calls exchange
+run "$H" "$T/v2/$APP" >/dev/null 2>&1
+
 # 3. Reinstall from the installed copy itself: a real reinstall (the copy is staged first), so the
 #    kept previous version is now that same v2.
 run "$H" "$IM/$APP" >/dev/null

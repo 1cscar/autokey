@@ -65,6 +65,9 @@ func finish(_ report: EnableCommand.Report) -> Never {
     exit(report.exitCode)
 }
 
+if let paths = EnableCommand.swapPaths(Array(CommandLine.arguments.dropFirst())) {
+    exit(EnableCommand.swap(staged: paths.staged, installed: paths.installed) ? 0 : 1)
+}
 guard EnableCommand.acceptsArguments(Array(CommandLine.arguments.dropFirst())) else {
     finish(EnableCommand.report(.usage))
 }

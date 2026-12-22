@@ -7,7 +7,7 @@
 | | 下載 | 需要 |
 |---|---|---|
 | **Windows** | [⬇ 最新版](https://github.com/1cscar/autokey/releases/latest)，選 `autokey-<版本>-x64-setup.exe` | Windows 10 22H2 或 11（x64） |
-| **Mac** | [⬇ 0.1.0](https://github.com/1cscar/autokey/releases/tag/mac-0.1.0)，選 `autokey-mac-0.1.0-installer.zip` | macOS 14 以上，Apple 晶片 |
+| **Mac** | [⬇ 0.1.1](https://github.com/1cscar/autokey/releases/tag/mac-0.1.1)，選 `autokey-mac-0.1.1-installer.zip` | macOS 14 以上，Apple 晶片 |
 
 「Code → Download ZIP」是原始碼，不是安裝檔。兩版各自更新，版本號不同。
 
@@ -47,7 +47,7 @@
 3. 照畫面安裝，再到「系統設定 → 鍵盤 → 輸入方式 → 編輯⋯」按「+」，選「繁體中文」裡的 autokey，按「加入」。
 4. 從選單列的輸入法圖示、`Control + 空白鍵` 或地球鍵切到 autokey。
 
-重新安裝或換版本後，如果選單裡沒有 autokey，請重新開機。
+之後的新版本會自動通知，按一下就能更新；0.1.0 沒有這個功能，要手動裝一次新版。如果裝完後選單裡沒有 autokey，請重新開機。
 
 設定在選單列 autokey 圖示的選單裡。移除：先在「輸入方式」移除 autokey，再刪掉 `~/Library/Input Methods/autokey.app`（裝給所有帳號的在 `/Library/Input Methods`）。
 
@@ -85,7 +85,7 @@ msiexec /i autokey.msi /qn /norestart
 
 ```bash
 scripts/fetch-models.sh
-SHANJIE_VERSION=0.1.0 make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey
+SHANJIE_VERSION=0.1.1 make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey
 make installer
 ```
 
