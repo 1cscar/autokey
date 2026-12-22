@@ -141,6 +141,11 @@ impl Engine {
         let word = self.display.clone();
         self.pred.retain(|p| !(p.start == 0 && p.word == word));
         self.pred.insert(0, Pred { word, reading: self.syls.clone(), start: 0, key: DECODED.to_string(), weight: 0.0, from_next: false });
+        if self.syls.len() == 1 && self.cursor == 1 && self.predict_on {
+            if let Some(st) = self.lm.clone() {
+                self.mobile_characters_first(&st, 0, &[]);
+            }
+        }
         self.mobile_user_words(1);
     }
 
@@ -509,6 +514,15 @@ impl Engine {
         }
     }
 
+    /// docs/spec/mobile-scheme.md §3: with one character typed since syllable `s`, the characters it can be come first, and the words that go on
+    /// past what is typed follow them, chosen before or not.
+    fn mobile_characters_first(&mut self, st: &LmState, s: usize, units: &[Unit]) {
+        let typed = self.syls.len() + units.len();
+        let more = self.mobile_query(st, s, units, Mode::MX, PREDICT_MAX);
+        self.mobile_push(more);
+        self.pred.sort_by_key(|p| p.start + p.reading.len() > typed);
+    }
+
     /// docs/spec/mobile-scheme.md §3: the words over every unit (the row as computed, or the toned lookup), words that start in the finished
     /// syllables, sentences, then words over the first units only.
     fn mobile_unfinished_row(&mut self) {
@@ -526,6 +540,7 @@ impl Engine {
             }
         }
         if units.len() < 2 {
+            self.mobile_characters_first(&st, n, &units);
             return;
         }
         let (key, v) = self.mobile_context(n, &st);
@@ -556,8 +571,14 @@ impl Engine {
     fn mobile_warm(&mut self) {
         let Some(m) = self.mobile_model().filter(|_| self.predict_on) else { return };
         let (key, epoch, pool) = (self.mobile_front(&m, "", 1), m.pred_epoch(), self.rerank_pool);
+        // The one before may still hold the model, and a key that finds it held leaves the row unordered: this one waits for it, and the key waits for
+        // this one.
+        let before = self.mob_warm.take();
         // A thread that does not start leaves the work to the key that needs it.
         self.mob_warm = std::thread::Builder::new().spawn(move || {
+            if let Some(t) = before {
+                let _ = t.join();
+            }
             let _ = crate::tinylm::rowpool::scope(pool, || m.ll_pred_at(&["\u{7684}"], &key, epoch));
         }).ok();
     }

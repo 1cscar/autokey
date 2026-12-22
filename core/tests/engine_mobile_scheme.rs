@@ -591,3 +591,47 @@ fn the_text_in_front_orders_the_words() {
     e.set_rerank(false).unwrap();
     assert_eq!(row(&mut e, "他說後天不行，那就改成", "au/wu0"), plain[1]);
 }
+
+/// docs/spec/mobile-scheme.md §3: while one character is typed, the characters come first and the words that go on past it follow them, also a word
+/// that was chosen before.
+#[test]
+fn one_typed_character_lists_characters_before_longer_words() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let one = |w: &String| w.chars().count() == 1;
+    for model in [false, true] {
+        let mut e = engine(Layout::Standard);
+        e.load_tinylm(&root.join("data/lm/tinylm.sjtl")).unwrap();
+        e.set_rerank(model).unwrap();
+        // ㄒ, ㄒㄧㄢ, ㄒㄧㄢˋ, ㄨㄛ, ㄇˊ
+        for keys in ["v", "vu0", "vu04", "ji", "a6"] {
+            for left in ["", "選字會出"] {
+                e.reset(ResetMode::Discard);
+                e.set_left_context(left);
+                let row = ty(&mut e, keys).candidates;
+                assert!(row.len() == 9 && row.iter().all(one), "{keys} {left}: {row:?}");
+                // The longer words are still on the list, after every character of the row.
+                let all = key(&mut e, KeyKind::Down).candidates;
+                if keys == "vu0" {
+                    assert!(all.iter().any(|w| w == "現在"), "{all:?}");
+                }
+            }
+        }
+        // Two characters typed: a word over both comes first, as before.
+        e.reset(ResetMode::Discard);
+        assert_eq!(ty(&mut e, "vu0y").candidates[0].chars().count(), 2);
+        // A finished syllable in front and one initial: the word over both, then the characters for the initial.
+        e.reset(ResetMode::Discard);
+        let row = ty(&mut e, "au/6w").candidates;
+        assert!(row[0] == "明天" && row[1..].iter().all(one), "{row:?}");
+    }
+    // Chosen before, a longer word still waits for its second character.
+    let mut e = engine(Layout::Standard);
+    e.set_learning(true);
+    for _ in 0..3 {
+        let all = { ty(&mut e, "vu0"); key(&mut e, KeyKind::Down) };
+        let at = all.candidates.iter().position(|w| w == "現在").unwrap();
+        assert_eq!(e.pick(at).unwrap().unwrap().commit, "現在");
+        e.reset(ResetMode::Discard);
+    }
+    assert!(one(&ty(&mut e, "vu0").candidates[0]));
+}
