@@ -111,7 +111,7 @@ public final class SettingsHost {
         s.models = models
         s.location = location
         s.displayName = displayName
-        s.versionText = Updates.versionText(shell.updates?.version ?? shell.appVersion)
+        s.versionText = Updates.versionText(shell.appVersion)
         return s
     }
 
@@ -131,13 +131,8 @@ public final class SettingsHost {
     public func updatesState() -> UpdatesState? {
         guard let u = shell.updates else { return nil }
         var s = UpdatesState()
-        s.checking = u.checking
         s.lastCheck = u.lastCheck
-        s.result = u.result
-        s.available = u.available
         s.autoCheck = u.autoCheck
-        s.notifyEnabled = u.notifyEnabled
-        s.showsPermissionLine = u.showsPermissionLine
         return s
     }
 
@@ -160,7 +155,7 @@ public final class SettingsHost {
         case .diagPreview:
             // Random, so a later connection cannot name an earlier connection's preview (§1.6 P2-7); within 2^53 for JSON.
             let id = Int.random(in: 1...(1 << 53))
-            let text = Self.fitted(shell.diag.export(version: shell.updates?.version ?? shell.appVersion ?? "0.0.0"), id: id)
+            let text = Self.fitted(shell.diag.export(version: shell.appVersion ?? "0.0.0"), id: id)
             preview = (id, text, shell.diag.clears)
             onEvent?(.diagPreview(id: id, text: text))
         case .copyDiag(let id):
@@ -171,12 +166,6 @@ public final class SettingsHost {
         case .closeDiagPreview: preview = nil
         case .checkNow: shell.updates?.checkNow()
         case .setAutoCheck(let on): shell.updates?.setAutoCheck(on)
-        case .setNotify(let on): shell.updates?.setNotify(on)
-        case .install:
-            // Only while an update is on offer (§1.2): the check decided, not the window.
-            guard let u = shell.updates, u.available != nil else { return }
-            u.install()
-        case .openNotificationSettings: shell.updates?.openNotificationSettings()
         case .importShuangpin:
             guard !importBusy, !importPanelOpen else { return }
             onImportRequest?()
@@ -189,8 +178,6 @@ public final class SettingsHost {
             if let file = shell.userWords, file.createIfMissing() { onEditUserWords?(file.url) }
         case .refreshExternal:
             sendStatus()
-            // docs/spec/install-and-update.md §3.8: the user may have just changed it in System Settings and come back.
-            shell.updates?.refreshPermission()
         }
     }
 

@@ -76,8 +76,3 @@ public enum ShuangpinImportFailure: String, Codable, CaseIterable, Sendable, Equ
     case invalid
     case save
 }
-
-/// The last update check's outcome (docs/spec/install-and-update.md §3.4–§3.6).
-public enum UpdateResult: String, Codable, Equatable, Sendable {
-    case upToDate, available, failed
-}

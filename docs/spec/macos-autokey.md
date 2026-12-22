@@ -14,11 +14,31 @@
 - Swift 目標、C 函式與 `SHANJIE_*` 變數沿用上游的名稱，使用者看不到。模型檔從上游的 Release 下載。
 - `IdentityTests` 與 `scripts/check-app.sh` 擋下上游的 ID、Team、更新來源與網站，也擋下任何家目錄路徑（打包時用 `strip -S` 去掉除錯資訊）。
 
-## 2. 沒有自動更新
+## 2. 自動更新
 
-- 沒有 Sparkle、更新程式與通知；entitlements 沒有 `network.client`，輸入法不連網。
-- 「關於」頁只有一個在瀏覽器開啟 GitHub Release 的連結。
-- Mac 的標籤是 `mac-X.Y.Z`，Windows 是 `win-X.Y.Z`；不用 `v` 開頭（會觸發上游的發版流程）。
+只有一個程式會連網：`Contents/Helpers/autokey 更新.app`（ID 是輸入法的 ID 加 `.updater`），不在沙盒、沒有 entitlements，內嵌 Sparkle（版本釘在 `macos/Package.resolved`，去掉給沙盒程式用的 XPC 服務）。輸入法與設定程式沒有 `network.client`，不連結 Sparkle，也沒有連網的程式碼（`IdentityTests`、`scripts/check-app.sh`）。
+
+**什麼時候檢查**
+- 「自動檢查更新」預設開，在「關於」頁可關。開著時每天最多一次：輸入法啟動 60 秒後看一次，之後每小時看是否到期；時鐘被往回調時視為到期。設定存在輸入法自己的偏好裡（`updateAutoCheck`、`updateLastCheck`）。
+- 到期時輸入法只開啟更新程式，不經手結果。更新程式先安靜地查；沒有新版或查不到時不顯示任何東西就結束。
+- 有新版時，等鍵盤滑鼠停下 8 秒才顯示視窗；等了一小時還等不到就結束，隔天再查。
+- 「立即檢查」不受開關與一天一次的限制，不論結果都會顯示。輸入法用「帶著文件開啟」告訴更新程式這是使用者按的：沙盒程式帶的啟動參數會被系統丟掉。
+- 使用者按下安裝才會更新；不會自己裝。「跳過這個版本」有效。
+
+**信任什麼**
+- 輸入法的 Info.plist 有 `SUFeedURL`（主分支的 `macos/updates.xml`）與 `SUPublicEDKey`（`macos/update-key.pub`）。更新程式只讀包著它的那一份輸入法，而且那一份必須裝在 `Input Methods` 資料夾。
+- 清單與下載檔都要有對應的 EdDSA 簽章，下載檔在解壓縮前就驗。不收安裝套件（`.pkg`），不接受換金鑰。App 是 ad-hoc 簽章，沒有開發者身分可以比對，所以能不能更新只看這把金鑰：**私鑰遺失就無法再發更新，外洩則別人可以發假的更新**。私鑰只在發版者的鑰匙圈（帳號 `autokey`）。
+- 送出去的只有對 GitHub 的下載要求；`SUEnableSystemProfiling` 是 false，不送電腦資料。
+
+**哪些組建會更新**
+- 只有 `AUTOKEY_UPDATES=1` 且是正式 ID 的組建有上面的設定；其他組建不檢查，「關於」頁會說明。
+- `AUTOKEY_UPDATE_TEST_FEED`、`AUTOKEY_UPDATE_TEST_KEY` 供本機演練，只收開發版 ID、`http://127.0.0.1` 與另一把金鑰。
+
+**發版**
+1. 寫 `docs/releases/mac-X.Y.Z.txt`（純文字，更新視窗會顯示），提交。
+2. `scripts/package-release.sh X.Y.Z` 產生 `build/release/`：安裝程式、給更新用的 zip（和安裝程式裡的那一份逐位元相同）、SHA-256 與簽好的 `updates.xml`。
+3. 裝這一份來測。通過後才建標籤與 Release，附上前三個檔案。Mac 的標籤是 `mac-X.Y.Z`，Release 加 `--latest=false`；Windows 是 `win-X.Y.Z`；不用 `v` 開頭（會觸發上游的發版流程）。
+4. 最後把 `updates.xml` 放到 `macos/updates.xml` 推到主分支。這一步之後使用者才看得到新版，所以下載檔必須已經公開。推其他程式碼不會觸發更新。
 
 ## 3. 按鍵
 
@@ -58,4 +78,4 @@ SwiftUI 的側邊欄視窗，分頁依序是狀態、一般、選字、外觀、
 
 ## 8. 驗證
 
-`MobileShellTests`、`IdentityTests`、`CandidateCellTests`；其餘照 `CONTRIBUTING.md`。
+`MobileShellTests`、`IdentityTests`、`CandidateCellTests`、`UpdatesTests`、`UpdateHostTests`；其餘照 `CONTRIBUTING.md`。

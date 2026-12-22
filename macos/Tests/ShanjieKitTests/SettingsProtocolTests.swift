@@ -9,8 +9,8 @@ final class SettingsProtocolTests: XCTestCase {
         var c: [SettingsCommand] = [
             .hello(protocolVersion: SettingsWire.protocolVersion, build: "b0123456789abcdef"),
             .clearLearning, .setBackupExcluded(true), .setBackupExcluded(false), .removeAppProfile("com.apple.TextEdit"),
-            .setDiagLog(true), .diagPreview, .copyDiag(id: 7), .closeDiagPreview, .checkNow, .setAutoCheck(false), .setNotify(true),
-            .install, .openNotificationSettings, .importShuangpin, .cancelShuangpinImport, .resetShuangpinScheme, .resetHalfPunctMask,
+            .setDiagLog(true), .diagPreview, .copyDiag(id: 7), .closeDiagPreview, .checkNow, .setAutoCheck(false),
+            .importShuangpin, .cancelShuangpinImport, .resetShuangpinScheme, .resetHalfPunctMask,
             .refreshExternal, .editUserWords,
         ]
         for k in BoolSetting.allCases { c += [.set(.bool(k, true)), .set(.bool(k, false))] }
@@ -49,8 +49,7 @@ final class SettingsProtocolTests: XCTestCase {
         st.pausedSecure = true
         var u = UpdatesState()
         u.lastCheck = Date(timeIntervalSince1970: 1_797_000_000)
-        u.result = .available
-        u.available = "1.3.0"
+        u.autoCheck = false
         let events: [SettingsEvent] = [
             .hello(protocolVersion: 1, build: "x"), .snapshot(s), .status(st), .updates(u), .updates(nil),
             .show(.candidates), .show(nil), .close, .diagPreview(id: 3, text: "一行\n兩行"),
@@ -127,7 +126,7 @@ final class SettingsProtocolTests: XCTestCase {
         m.setGlassTint(0.3); m.setCandidateVertical(true); m.setCandidateForward(true); m.setProfileMode(.chat)
         m.removeAppProfile("com.apple.TextEdit"); m.clear(); m.refreshExternal(); m.setDiagLog(false); m.openDiagPreview()
         m.apply(.diagPreview(id: 9, text: "x")); m.copyDiagPreview(); m.openDiagPreview(); m.apply(.diagPreview(id: 10, text: "y"))
-        m.closeDiagPreview(); m.checkNow(); m.setAutoCheck(true); m.setNotify(true); m.installUpdate(); m.openNotificationSettings()
+        m.closeDiagPreview(); m.checkNow(); m.setAutoCheck(true);
         m.setMobile(true); m.setEnglishCandidates(true); m.editUserWords()
 
         func kind(_ c: SettingsCommand) -> String {

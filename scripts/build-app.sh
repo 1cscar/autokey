@@ -15,6 +15,10 @@
 #                    The input mode ID, the connection name, the settings program's bundle ID (<ID>.settings), the preferences domain and
 #                    the sandbox container all follow the ID.
 #   OUT_DIR          default build, relative to the repository; the app is $OUT_DIR/<folder above>
+#   AUTOKEY_UPDATES  1: the published build (scripts/package-release.sh), which autokey 更新.app keeps up to date. Needs the shipping ID.
+#                    Unset, the bundle has no feed and nothing replaces it (docs/spec/macos-autokey.md §2).
+#   AUTOKEY_UPDATE_TEST_FEED, AUTOKEY_UPDATE_TEST_KEY
+#                    both or neither: a feed on this Mac (http://127.0.0.1) and a throwaway key, for the update drill. Refused with the shipping ID.
 #   SHANJIE_TIMING   1: the timing build (docs/spec/semantic-rerank.md §8.6), compiled with -DSHANJIE_TIMING. A measuring build
 #                    never ships. Unset, the swift build command is the same as without it.
 #
@@ -22,8 +26,8 @@
 # the release asset (autokey-<version>-macos.zip) keep the ASCII name.
 set -euo pipefail
 
-# No updater, no feed and no network entitlement (docs/spec/install-and-update.md §3): this build never connects anywhere, and
-# scripts/check-app.sh fails on a bundle that carries any of the three.
+# The feed of the published builds; its key is macos/update-key.pub. scripts/check-app.sh has its own copy of the address.
+FEED_URL='https://raw.githubusercontent.com/1cscar/autokey/autokey/macos/updates.xml'
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 fail() { echo "error: $*" >&2; exit 1; }
@@ -106,6 +110,32 @@ fi
 VERSION="${VERSION:-0.0.0}"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version '$VERSION' is not MAJOR.MINOR.PATCH"
 
+FEED= KEY=
+if [ -n "${AUTOKEY_UPDATE_TEST_FEED:-}${AUTOKEY_UPDATE_TEST_KEY:-}" ]; then
+  [ "$BUNDLE_ID" != "$SHIPPING_ID" ] && [ -z "${AUTOKEY_UPDATES:-}" ] || fail "the update drill needs a development bundle ID"
+  [[ "${AUTOKEY_UPDATE_TEST_FEED:-}" =~ ^http://127\.0\.0\.1:[0-9]+/[A-Za-z0-9._/-]+$ ]] || fail "AUTOKEY_UPDATE_TEST_FEED is not on http://127.0.0.1"
+  FEED="$AUTOKEY_UPDATE_TEST_FEED" KEY="${AUTOKEY_UPDATE_TEST_KEY:-}"
+  [ "$KEY" != "$(cat macos/update-key.pub)" ] || fail "the update drill must not use the published key"
+elif [ -n "${AUTOKEY_UPDATES:-}" ]; then
+  [ "$AUTOKEY_UPDATES" = 1 ] || fail "AUTOKEY_UPDATES must be 1 or unset"
+  [ "$BUNDLE_ID" = "$SHIPPING_ID" ] || fail "AUTOKEY_UPDATES=1 needs BUNDLE_ID=$SHIPPING_ID"
+  FEED="$FEED_URL" KEY="$(cat macos/update-key.pub)"
+fi
+UPDATE_KEYS=
+if [ -n "$FEED" ]; then
+  [[ "$KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || fail "the update key is not 44 base64 characters"
+  # The feed and the notes are signed as well as the download, which is checked before it is opened; only a press installs; no packages.
+  UPDATE_KEYS="  <key>SUFeedURL</key><string>$FEED</string>
+  <key>SUPublicEDKey</key><string>$KEY</string>
+  <key>SURequireSignedFeed</key><true/>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SUAllowsKeyRotationBeforeExtraction</key><false/>
+  <key>SUAllowsPackageUpdates</key><false/>
+  <key>SUAllowsAutomaticUpdates</key><false/>
+  <key>SUEnableAutomaticChecks</key><false/>
+  <key>SUEnableSystemProfiling</key><false/>"
+fi
+
 TIMING_FLAGS=()
 case "${SHANJIE_TIMING:-}" in
   "") ;;
@@ -118,7 +148,8 @@ cargo build --release --locked -p core
 # The evaluation CLI builds lexicon-core.sjlx, predidx-core.sjpi and bigram.sjli below (docs/spec/lexicon-binary.md §7, docs/spec/prediction-index-binary.md §5,
 # docs/spec/models.md §2.4); scripts/check-app.sh rebuilds them with the same binary.
 cargo build --release --locked -p cli --bin shanjie-eval
-swift build -c release --package-path macos ${TIMING_FLAGS[@]+"${TIMING_FLAGS[@]}"}
+# --force-resolved-versions: Sparkle exactly as macos/Package.resolved pins it.
+swift build -c release --package-path macos --force-resolved-versions ${TIMING_FLAGS[@]+"${TIMING_FLAGS[@]}"}
 BIN_DIR="$(swift build -c release --package-path macos --show-bin-path)"
 BIN="$BIN_DIR/Shanjie"
 [ -x "$BIN" ] || fail "the Swift build produced no executable"
@@ -150,6 +181,17 @@ SETTINGS_APP="$APP/Contents/Helpers/autokey 設定.app"
 mkdir -p "$SETTINGS_APP/Contents/MacOS"
 install -m 755 "$BIN_DIR/ShanjieSettings" "$SETTINGS_APP/Contents/MacOS/autokey-settings"
 strip -S "$SETTINGS_APP/Contents/MacOS/autokey-settings"
+# autokey 更新.app (docs/spec/macos-autokey.md §2): not sandboxed, and the only program here that connects. Its Info.plist names no feed and
+# no key: it takes them from the input method that contains it. Sparkle's XPC services are for sandboxed programs, so they are left out.
+UPDATER="$APP/Contents/Helpers/autokey 更新.app"
+FRAMEWORK="$UPDATER/Contents/Frameworks/Sparkle.framework"
+[ -x "$BIN_DIR/ShanjieUpdater" ] && [ -d "$BIN_DIR/Sparkle.framework" ] || fail "the Swift build produced no updater"
+mkdir -p "$UPDATER/Contents/MacOS" "$UPDATER/Contents/Resources" "$UPDATER/Contents/Frameworks"
+install -m 755 "$BIN_DIR/ShanjieUpdater" "$UPDATER/Contents/MacOS/autokey-updater"
+strip -S "$UPDATER/Contents/MacOS/autokey-updater"
+ditto "$BIN_DIR/Sparkle.framework" "$FRAMEWORK"
+rm -rf "$FRAMEWORK/Versions/B/XPCServices" "$FRAMEWORK/XPCServices"
+[ -e "$FRAMEWORK/Versions/B/Autoupdate" ] && [ -d "$FRAMEWORK/Versions/B/Updater.app" ] || fail "Sparkle's layout changed"
 # One ID per build, in both Info.plists: the handshake refuses a settings program from another build (an input method still running
 # from before an update). Not a security measure; holding the two pipes is the only authentication (docs/spec/macos-shell.md §9.4).
 BUILD_ID="$(uuidgen)"
@@ -178,6 +220,33 @@ target/release/shanjie-eval lmidx build --lm "$RES/bigram.sjlm" --out "$RES/bigr
 cp data/models.tsv "$RES/"
 swift scripts/make-icon.swift "$RES/autokey.tiff"
 scripts/compile-app-icon.sh "$RES"   # the app icon (docs/spec/macos-shell.md §1.4): Assets.car and AppIcon.icns
+cp "$RES/AppIcon.icns" "$UPDATER/Contents/Resources/"
+# LSUIElement: a check that finds nothing shows nothing, not even in the Dock.
+cat > "$UPDATER/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <!-- Without these Sparkle's windows would be in English. -->
+  <key>CFBundleLocalizations</key><array><string>zh-Hant</string><string>en</string></array>
+  <key>CFBundleAllowMixedLocalizations</key><true/>
+  <key>CFBundleExecutable</key><string>autokey-updater</string>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID.updater</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>autokey 更新</string>
+  <key>CFBundleDisplayName</key><string>autokey 更新</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+</dict>
+</plist>
+EOF
+plutil -lint "$UPDATER/Contents/Info.plist" >/dev/null
 cat > "$SETTINGS_APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -208,7 +277,7 @@ for ((i = 0; i < ${#BUNDLED[@]}; i += 2)); do
 done
 scripts/attribution.sh > "$RES/LICENSES/CC-BY-SA-4.0-attribution.txt"
 # Apache-2.0 section 4: whoever receives the program gets the notice and BopoMola's licence.
-cp NOTICE LICENSES/BopoMola-Apache-2.0.txt LICENSES/BopoMola-pinyin-Apache-2.0.txt "$RES/LICENSES/"
+cp NOTICE LICENSES/BopoMola-Apache-2.0.txt LICENSES/BopoMola-pinyin-Apache-2.0.txt LICENSES/Sparkle-MIT.txt "$RES/LICENSES/"
 
 # One input mode (docs/spec/macos-shell.md §7); the keyboard layout is chosen in its menu, not by mode.
 MODE="$BUNDLE_ID.zhuyin"
@@ -269,6 +338,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>TISInputSourceID</key><string>$BUNDLE_ID</string>
   <key>TISIntendedLanguage</key><string>zh-Hant</string>
   <key>ShanjieBuildID</key><string>$BUILD_ID</string>
+$UPDATE_KEYS
   <key>tsInputMethodCharacterRepertoireKey</key><array><string>Hant</string></array>
   <key>tsInputMethodIconFileKey</key><string>autokey.tiff</string>
   <key>ComponentInputModeDict</key>
@@ -330,9 +400,13 @@ plutil -lint "$SETTINGS_ENTITLEMENTS" >/dev/null
 # docs/spec/install-and-update.md §2.4, §2.5, §7.2); check-app.sh asserts both.
 chmod -R a+rX,go-w "$APP"
 
-# Ad-hoc, inside out, never --deep (docs/spec/install-and-update.md §2.5): the two helpers, then the input method.
+# Ad-hoc, inside out, never --deep (docs/spec/install-and-update.md §2.5): the updater's parts, the helpers, then the input method. No hardened
+# runtime: with it the system refuses an ad-hoc framework, which has no team to compare.
+for code in "$FRAMEWORK/Versions/B/Autoupdate" "$FRAMEWORK/Versions/B/Updater.app" "$FRAMEWORK" "$UPDATER"; do
+  codesign --force --sign - "$code"
+done
 codesign --force --sign - --identifier "$BUNDLE_ID.enable" "$ENABLE"
 codesign --force --sign - --entitlements "$SETTINGS_ENTITLEMENTS" "$SETTINGS_APP"
 codesign --force --sign - --entitlements "$ENTITLEMENTS" "$APP"
 codesign --verify --strict --deep "$APP"
-echo "built $APP ($BUNDLE_ID $VERSION, ad-hoc)"
+echo "built $APP ($BUNDLE_ID $VERSION, ad-hoc, updates: ${FEED:-none})"

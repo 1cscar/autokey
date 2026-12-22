@@ -12,6 +12,8 @@ let libcore = repoRoot + "/target/release/libcore.a"
 let package = Package(
     name: "Shanjie",
     platforms: [.macOS("14.0")],
+    // Only autokey 更新.app links it (docs/spec/macos-autokey.md §2): the input method itself has no network code.
+    dependencies: [.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0")],
     targets: [
         // Header-only module over core/include/shanjie.h; see Sources/CShanjie/module.modulemap.
         .systemLibrary(name: "CShanjie", path: "Sources/CShanjie"),
@@ -56,6 +58,13 @@ let package = Package(
         .executableTarget(
             name: "ShanjieEnable",
             dependencies: ["ShanjieInstall"]
+        ),
+        // autokey 更新.app (docs/spec/macos-autokey.md §2), at Contents/Helpers of the input method: the only program that connects.
+        .executableTarget(
+            name: "ShanjieUpdater",
+            dependencies: ["UpdateHost", .product(name: "Sparkle", package: "Sparkle")],
+            swiftSettings: [.swiftLanguageMode(.v5)],
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
         // Which input method bundle a helper belongs to (docs/spec/install-and-update.md §6.3); Foundation only.
         .target(name: "UpdateHost"),

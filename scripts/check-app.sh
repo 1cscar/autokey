@@ -12,8 +12,9 @@
 # EXPECTED_BUNDLE_ID defaults to the shipping ID; the folder and names follow from it (the table in docs/spec/install-and-update.md
 # §2.1, the same as scripts/build-app.sh). The app defaults to build/<folder>.
 #
-# autokey has no updater: no Sparkle, no feed or update key in any Info.plist, no network entitlement, and no string of the
-# upstream project's identity or update source in the executables (docs/spec/install-and-update.md §3).
+# Only autokey 更新.app connects (docs/spec/macos-autokey.md §2): Sparkle is there and nowhere else, the input method has no network
+# entitlement, and its Info.plist has either no update key at all or exactly the published ones. UPDATES=1 requires them (a release);
+# UPDATE_TEST_FEED and UPDATE_TEST_KEY name the drill's. No executable carries the upstream project's identity or update source.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -260,24 +261,39 @@ done
 # The Kneser-Ney side file (docs/spec/models.md §3.5, §8.1): against the hash recorded in git, like tinylm.sjtl; the bundled selftest then
 # shows the small model paired with it (a mismatch would leave 語意校正 off).
 grep -q 'kn.sjkn' "$R/LICENSES/CC-BY-SA-4.0-attribution.txt" || fail "the attribution file does not list kn.sjkn"
-# No updater (docs/spec/install-and-update.md §3): no Sparkle key in any Info.plist, no framework, and no string that names the
-# upstream project's bundle ID, signing team, feed or key in any executable. The attribution (NOTICE, LICENSES, the About page) names
+# The update keys (docs/spec/macos-autokey.md §2): in the input method's Info.plist only, and there all or none, with these values. No string names
+# the upstream project's bundle ID, signing team, feed or key in any executable. The attribution (NOTICE, LICENSES, the About page) names
 # BopoMola on purpose, so the name itself is not searched for.
 while IFS= read -r -d '' f; do
   K="$(python3 -I -c 'import plistlib, sys
 print(" ".join(sorted(k for k in plistlib.load(open(sys.argv[1], "rb")) if k.startswith("SU") or k == "ShanjieUpdateBuild")))' "$f")" || fail "cannot read $f"
-  [ -z "$K" ] || fail "$f sets $K"
-done < <(find "$APP" -name Info.plist -print0)
-[ -z "$(find "$APP" -iname '*sparkle*' -print -quit)" ] || fail "the bundle carries Sparkle"
+  [ -z "$K" ] || [ "$f" = "$PLIST" ] || fail "$f sets $K"
+done < <(find "$APP" -name Info.plist -not -path '*/Sparkle.framework/*' -print0)
+FEED="${UPDATE_TEST_FEED:-https://raw.githubusercontent.com/1cscar/autokey/autokey/macos/updates.xml}" \
+KEY="${UPDATE_TEST_KEY:-$(cat "$ROOT/macos/update-key.pub")}" UPDATES="${UPDATES:-}" python3 -I - "$PLIST" <<'PY' || fail "the update keys of the input method"
+import os, plistlib, sys
+got = {k: v for k, v in plistlib.load(open(sys.argv[1], "rb")).items() if k.startswith("SU")}
+want = {"SUFeedURL": os.environ["FEED"], "SUPublicEDKey": os.environ["KEY"], "SURequireSignedFeed": True, "SUVerifyUpdateBeforeExtraction": True,
+        "SUAllowsKeyRotationBeforeExtraction": False, "SUAllowsPackageUpdates": False, "SUAllowsAutomaticUpdates": False,
+        "SUEnableAutomaticChecks": False, "SUEnableSystemProfiling": False}
+if got != want and (got or os.environ["UPDATES"]):
+    sys.exit("error: the update keys are not exactly the published ones: %s" % sorted(k for k in got.keys() | want.keys() if got.get(k) != want.get(k)))
+PY
+UPDATER="$APP/Contents/Helpers/autokey 更新.app"
+FRAMEWORK="$UPDATER/Contents/Frameworks/Sparkle.framework"
+SP="$(find "$APP" -iname '*sparkle*' -not -path "$FRAMEWORK/*" -not -path "$FRAMEWORK" -not -name Sparkle-MIT.txt -print -quit)"
+[ -z "$SP" ] || fail "Sparkle outside autokey 更新.app: $SP"
 [ ! -e "$APP/Contents/Frameworks" ] || fail "the bundle has a Frameworks folder"
 while IFS= read -r -d '' f; do
   [[ "$(file -b "$f")" == Mach-O* ]] || continue
   STR="$(strings -a - "$f")" || fail "strings $f"
-  for w in com.nyanako 2LJ882GPY8 SUFeedURL appcast.xml bopomola.dev Sparkle.framework; do
+  for w in com.nyanako 2LJ882GPY8 bopomola.dev Nanako0129/BopoMola/main; do
     ! grep -qF "$w" <<<"$STR" || fail "$f contains $w"
   done
+  LINKS="$(otool -L "$f")" || fail "otool -L $f"
+  case "$f" in "$UPDATER"/*) ;; *) ! grep -q 'Sparkle.framework' <<<"$LINKS" || fail "$f links Sparkle" ;; esac
 done < <(find "$APP" -type f -perm -u+x -print0)
-for f in NOTICE BopoMola-Apache-2.0.txt BopoMola-pinyin-Apache-2.0.txt LICENSE; do
+for f in Sparkle-MIT.txt NOTICE BopoMola-Apache-2.0.txt BopoMola-pinyin-Apache-2.0.txt LICENSE; do
   [ -s "$APP/Contents/Resources/LICENSES/$f" ] || fail "Resources/LICENSES/$f is missing"
 done
 # No file names the account that built it (docs/spec/macos-autokey.md §1).
@@ -302,12 +318,12 @@ echo "check 2: ok"
 [ -z "$(find "$APP" -name '*.xpc')" ] || fail "the bundle contains an .xpc"
 codesign --verify --strict --deep "$APP" || fail "codesign --verify --strict --deep"
 "$ROOT/scripts/check-entitlements.sh" "$APP" || fail "entitlements"
-# Contents/Helpers holds exactly the enable helper and autokey 設定.app; the enable helper carries no entitlements.
+# Contents/Helpers holds exactly the enable helper, autokey 設定.app and autokey 更新.app; the enable helper carries no entitlements.
 ENABLE="$APP/Contents/Helpers/autokey"
 SETTINGS_APP="$APP/Contents/Helpers/autokey 設定.app"
 [ -e "$ENABLE" ] && [ -d "$SETTINGS_APP" ] \
-  && [ "$(find "$APP/Contents/Helpers" -mindepth 1 -maxdepth 1 -print0 | tr -cd '\000' | wc -c)" -eq 2 ] \
-  || fail "Contents/Helpers is not exactly autokey and autokey 設定.app"
+  && [ "$(find "$APP/Contents/Helpers" -mindepth 1 -maxdepth 1 -print0 | tr -cd '\000' | wc -c)" -eq 3 ] && [ -d "$UPDATER" ] \
+  || fail "Contents/Helpers is not exactly autokey, autokey 設定.app and autokey 更新.app"
 [ -f "$ENABLE" ] && [ ! -L "$ENABLE" ] && [ -x "$ENABLE" ] && [ "$(stat -f '%Lp' "$ENABLE")" = 755 ] \
   || fail "the enable helper is not a regular executable with mode 755"
 [[ "$(file -b "$ENABLE")" == Mach-O*" executable "* ]] || fail "the enable helper is not a Mach-O executable"
@@ -338,6 +354,22 @@ grep -q ' _main$' <<<"$SSYMS" || fail "nm $SEXE lists no _main (the core-symbol 
 ! grep -q '_shanjie_engine_' <<<"$SSYMS" || fail "the settings program carries the core"
 ILIBS="$(otool -L "$APP/Contents/MacOS/autokey")" || fail "otool -L the input method"
 ! grep -q SwiftUI <<<"$ILIBS" || fail "the input method links SwiftUI (the settings window belongs to autokey 設定.app)"
+# autokey 更新.app (docs/spec/macos-autokey.md §2): its own ID and version, no Dock icon, no entitlements, no way to be opened by a link or a file type.
+UPLIST="$UPDATER/Contents/Info.plist"
+plutil -lint "$UPLIST" >/dev/null || fail "the updater's Info.plist does not lint"
+[ "$(pb CFBundleIdentifier "$UPLIST")" = "$ID.updater" ] || fail "the updater's bundle ID is not $ID.updater"
+[ "$(pb CFBundleVersion "$UPLIST")" = "$(pb CFBundleVersion)" ] || fail "the updater has another version"
+[ "$(plutil -extract LSUIElement raw -expect bool -o - "$UPLIST" 2>/dev/null)" = true ] || fail "the updater is not LSUIElement"
+for k in CFBundleURLTypes CFBundleDocumentTypes NSServices; do
+  ! pb "$k" "$UPLIST" >/dev/null 2>&1 || fail "the updater's Info.plist declares $k"
+done
+for code in "$FRAMEWORK/Versions/B/Autoupdate" "$FRAMEWORK/Versions/B/Updater.app" "$FRAMEWORK" "$UPDATER"; do
+  codesign --verify --strict "$code" || fail "codesign --verify --strict: $code"
+  [ -z "$(codesign -d --entitlements - "$code" 2>/dev/null || true)" ] || fail "$code carries entitlements"
+done
+[ "$(pb CFBundleShortVersionString "$FRAMEWORK/Versions/B/Resources/Info.plist")" = "$(python3 -I -c 'import json, sys
+print(next(p["state"]["version"] for p in json.load(open(sys.argv[1]))["pins"] if p["identity"] == "sparkle"))' "$ROOT/macos/Package.resolved")" ] \
+  || fail "Sparkle is not the version of macos/Package.resolved"
 # Permissions (docs/spec/install-and-update.md §2.4: a zip extracted under umask 077 once gave 0700 bundles): a root-owned copy in
 # /Library must be readable and runnable by every user and changeable by nobody else. Symlinks are left out of the write
 # check: their own mode is not used.

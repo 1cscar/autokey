@@ -236,6 +236,6 @@ Signed-off-by: 你的名字 <你的 email>
 輸入法看得到使用者打的每一個字，以下規則沒有例外：
 
 - 日誌只能記靜態字串與回傳碼，不能記組字、候選、按鍵或 App 名稱（`docs/spec/privacy.md` §3）。
-- 不能新增連網，除非是預設關閉、使用者明確開啟的功能（`docs/spec/privacy.md` §8）。
+- 不能新增連網，除非是預設關閉、使用者明確開啟的功能（`docs/spec/privacy.md` §8）。唯一的例外是 Mac 版檢查更新：由輸入法以外的程式進行，不送出輸入內容，可以關掉（`docs/spec/macos-autokey.md` §2）。
 - 診斷紀錄只能有列舉、布林與清理過的 bundle ID，只在記憶體、安全輸入時不記 Shift、不新增客戶端讀取（`docs/spec/privacy.md` §11）。
 - 不申請「輸入監控」或「輔助使用」權限；InputMethodKit 不需要。

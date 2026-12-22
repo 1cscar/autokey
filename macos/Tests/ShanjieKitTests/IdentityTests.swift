@@ -1,10 +1,9 @@
 import XCTest
 
-/// autokey keeps nothing of BopoMola's identity: its bundle IDs, signing team, updater and site must not come back with a change taken from
+/// autokey keeps nothing of BopoMola's identity: its bundle IDs, signing team, update source and site must not come back with a change taken from
 /// upstream. The name may appear only where its origin is credited or its published models are named.
 final class IdentityTests: XCTestCase {
-    private static let banned = ["com.nyanako", "2LJ882GPY8", "SUFeedURL", "SUPublicEDKey", "appcast.xml", "bopomola.dev", "import Sparkle",
-                                 "sparkle-project", "Sparkle.framework"]
+    private static let banned = ["com.nyanako", "2LJ882GPY8", "BopoMola/main", "bopomola.dev", "cM3S7qQf78Hi2yH5gwD"]
 
     private func files(_ folder: String, _ kinds: Set<String>) throws -> [URL] {
         let root = TestData.repo.appendingPathComponent(folder)
@@ -27,5 +26,17 @@ final class IdentityTests: XCTestCase {
         let build = try String(contentsOf: TestData.repo.appendingPathComponent("scripts/build-app.sh"), encoding: .utf8)
         XCTAssertTrue(build.contains("io.github.1cscar.inputmethod.autokey"))
         XCTAssertFalse(build.contains("com.apple.security.network"))
+    }
+
+    /// docs/spec/macos-autokey.md §2: only autokey 更新.app can connect.
+    func testOnlyTheUpdaterHasNetworkCode() throws {
+        for url in try files("macos/Sources", ["swift"]) where !url.path.contains("/ShanjieUpdater/") {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            for word in ["import Sparkle", "URLSession", "import Network", "NWConnection"] {
+                XCTAssertFalse(text.contains(word), "\(word) in \(url.lastPathComponent)")
+            }
+        }
+        let package = try String(contentsOf: TestData.repo.appendingPathComponent("macos/Package.swift"), encoding: .utf8)
+        XCTAssertEqual(package.components(separatedBy: ".product(name: \"Sparkle\"").count, 2)
     }
 }

@@ -68,9 +68,6 @@ public enum SettingsCommand: Equatable, Sendable {
     case closeDiagPreview
     case checkNow
     case setAutoCheck(Bool)
-    case setNotify(Bool)
-    case install
-    case openNotificationSettings
     case importShuangpin
     case cancelShuangpinImport
     case resetShuangpinScheme
@@ -117,9 +114,6 @@ extension SettingsCommand {
         case .closeDiagPreview: o = ["t": "closeDiagPreview"]
         case .checkNow: o = ["t": "checkNow"]
         case .setAutoCheck(let v): o = ["t": "setAutoCheck", "v": v]
-        case .setNotify(let v): o = ["t": "setNotify", "v": v]
-        case .install: o = ["t": "install"]
-        case .openNotificationSettings: o = ["t": "openNotificationSettings"]
         case .importShuangpin: o = ["t": "importShuangpin"]
         case .cancelShuangpinImport: o = ["t": "cancelShuangpinImport"]
         case .resetShuangpinScheme: o = ["t": "resetShuangpinScheme"]
@@ -190,7 +184,6 @@ extension SettingsCommand {
         case "setBackupExcluded": try keys(["v"]); return .setBackupExcluded(try bool("v"))
         case "setDiagLog": try keys(["v"]); return .setDiagLog(try bool("v"))
         case "setAutoCheck": try keys(["v"]); return .setAutoCheck(try bool("v"))
-        case "setNotify": try keys(["v"]); return .setNotify(try bool("v"))
         case "removeAppProfile":
             try keys(["bundle"])
             let b = try string("bundle")
@@ -200,7 +193,7 @@ extension SettingsCommand {
         default:
             let bare: [String: SettingsCommand] = [
                 "clearLearning": .clearLearning, "diagPreview": .diagPreview, "closeDiagPreview": .closeDiagPreview,
-                "checkNow": .checkNow, "install": .install, "openNotificationSettings": .openNotificationSettings,
+                "checkNow": .checkNow,
                 "importShuangpin": .importShuangpin, "cancelShuangpinImport": .cancelShuangpinImport,
                 "resetShuangpinScheme": .resetShuangpinScheme, "resetHalfPunctMask": .resetHalfPunctMask,
                 "refreshExternal": .refreshExternal, "editUserWords": .editUserWords,
@@ -277,15 +270,10 @@ public struct SettingsStatus: Codable, Equatable, Sendable {
     public init() {}
 }
 
-/// The 關於 page's update state (§1.2 `updates`; docs/spec/install-and-update.md §3.4–§3.8).
+/// The 關於 page's update state (docs/spec/macos-autokey.md §2).
 public struct UpdatesState: Codable, Equatable, Sendable {
-    public var checking = false
     public var lastCheck: Date?
-    public var result: UpdateResult?
-    public var available: String?
     public var autoCheck = true
-    public var notifyEnabled = true
-    public var showsPermissionLine = false
     public init() {}
 }
 

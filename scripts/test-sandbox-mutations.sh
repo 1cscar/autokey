@@ -13,14 +13,17 @@
 #   3 one more entitlement                            check-entitlements.sh fails
 #   4 network.client                                  check-entitlements.sh fails (the sandbox is what keeps the program off the network)
 #   5 an .xpc in the bundle                           check-app.sh check 3 fails (no .xpc anywhere)
-#   6 a Sparkle.framework                             check-app.sh check 2 fails
+#   6 a Sparkle.framework of the input method's own   check-app.sh check 2 fails
 #   7 another framework                               check-app.sh check 2 fails (no Frameworks folder)
-#   8 SUFeedURL in the input method's Info.plist      check-app.sh check 2 fails
+#   8 another feed in the input method's Info.plist   check-app.sh check 2 fails
+#  13 another update key there                        check-app.sh check 2 fails
+#  14 entitlements on the updater                     check-app.sh check 3 fails
+#  15 the updater gone                                check-app.sh check 3 fails
 #   9 SUEnableAutomaticChecks in the settings one     check-app.sh check 2 fails
 #  10 upstream's bundle ID inside an executable       check-app.sh check 2 fails
 #  11 a container-migration.plist                     check-app.sh check 2 fails (it would move another program's data)
 #  12 a home folder path in a file                   check-app.sh check 2 fails
-#  17 another item in Contents/Helpers                check-app.sh check 3 fails (exactly the two helpers)
+#  17 another item in Contents/Helpers                check-app.sh check 3 fails (exactly the three helpers)
 #  18 a file with mode 700                            check-app.sh check 3 fails (o+r)
 #  19 a directory without o+x                         check-app.sh check 3 fails
 #  20 an executable without o+x                       check-app.sh check 3 fails
@@ -103,13 +106,18 @@ A="$(copy 5)"; mkdir -p "$A/Contents/XPCServices"; touch "$A/Contents/XPCService
 app_fails 5 "$A" 3 "the bundle contains an .xpc"
 
 A="$(copy 6)"; mkdir -p "$A/Contents/Frameworks/Sparkle.framework"
-app_fails 6 "$A" 2 "the bundle carries Sparkle"
+app_fails 6 "$A" 2 "Sparkle outside autokey 更新.app"
 
 A="$(copy 7)"; mkdir -p "$A/Contents/Frameworks/Other.framework"
 app_fails 7 "$A" 2 "the bundle has a Frameworks folder"
 
-A="$(copy 8)"; plutil -insert SUFeedURL -string https://example.com/feed.xml "$A/Contents/Info.plist"
-app_fails 8 "$A" 2 "sets SUFeedURL"
+A="$(copy 8)"; plutil -remove SUFeedURL "$A/Contents/Info.plist" >/dev/null 2>&1 || true
+plutil -insert SUFeedURL -string https://example.com/feed.xml "$A/Contents/Info.plist"
+app_fails 8 "$A" 2 "the update keys are not exactly the published ones"
+
+A="$(copy 13)"; plutil -remove SUPublicEDKey "$A/Contents/Info.plist" >/dev/null 2>&1 || true
+plutil -insert SUPublicEDKey -string AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= "$A/Contents/Info.plist"
+app_fails 13 "$A" 2 "the update keys are not exactly the published ones"
 
 A="$(copy 9)"; plutil -insert SUEnableAutomaticChecks -bool false "$A/Contents/Helpers/autokey 設定.app/Contents/Info.plist"
 app_fails 9 "$A" 2 "sets SUEnableAutomaticChecks"
@@ -156,7 +164,7 @@ A="$(copy 26)"; sign --entitlements "$T/one.plist" "$A/$E"; resign_app "$A"
 app_fails 26 "$A" 3 "Helpers/autokey carries entitlements"
 
 A="$(copy 27)"; rm "$A/$E"; resign_app "$A"
-app_fails 27 "$A" 3 "Contents/Helpers is not exactly autokey and autokey 設定.app"
+app_fails 27 "$A" 3 "Contents/Helpers is not exactly autokey, autokey 設定.app and autokey 更新.app"
 
 A="$(copy 28)"; rm "$A/$E"; ln -s ../MacOS/autokey "$A/$E"; resign_app "$A"
 app_fails 28 "$A" 3 "the enable helper is not a regular executable with mode 755"
@@ -190,5 +198,12 @@ app_fails 35 "$A" 3 "ShanjieBuildID is missing or differs"
 A="$(copy 36)"; ents "$A/$SA" "$T/36.plist"
 sign_settings "$A/$SA" "$T/36.plist" --identifier io.github.1cscar.inputmethod.autokey.other; resign_app "$A"
 app_fails 36 "$A" 3 "the settings program's signing identifier is not io.github.1cscar.inputmethod.autokey.settings"
+
+UA="Contents/Helpers/autokey 更新.app"
+A="$(copy 14)"; sign --entitlements "$T/one.plist" "$A/$UA"; resign_app "$A"
+app_fails 14 "$A" 3 "autokey 更新.app carries entitlements"
+
+A="$(copy 15)"; rm -rf "${A:?}/$UA"; resign_app "$A"
+app_fails 15 "$A" 3 "Contents/Helpers is not exactly"
 
 echo "sandbox mutations: all as expected"

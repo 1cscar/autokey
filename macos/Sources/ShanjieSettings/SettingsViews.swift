@@ -601,8 +601,8 @@ private struct StatusRow: View {
     }
 }
 
-/// The 關於 page (docs/spec/macos-shell.md §9): version, the bundled models, where the program comes from and its licence. The program never
-/// goes on the network, so there is no update control: the releases page opens in the browser.
+/// The 關於 page (docs/spec/macos-shell.md §9): version, the bundled models, where the program comes from and its licence. The checks and
+/// the updates are autokey 更新.app's (docs/spec/macos-autokey.md §2).
 private struct AboutSections: View {
     private static let source = URL(string: "https://github.com/1cscar/autokey")!
     private static let releases = URL(string: "https://github.com/1cscar/autokey/releases")!
@@ -612,8 +612,17 @@ private struct AboutSections: View {
     var body: some View {
         Section("autokey") {
             LabeledContent("版本", value: model.snapshot.versionText)
-            LabeledContent("新版本") { Link("在 GitHub 查看", destination: Self.releases) }
-            Text("autokey 不連網，也不會自動更新；選字記憶與設定只存在這台 Mac。").font(.caption).foregroundStyle(.secondary)
+            if let u = model.updates {
+                Toggle(UpdateText.toggle, isOn: Binding(get: { u.autoCheck }, set: { model.setAutoCheck($0) }))
+                LabeledContent("上次檢查") {
+                    HStack {
+                        if let d = u.lastCheck { Text(d, format: .dateTime.month().day().hour().minute()) } else { Text(UpdateText.never) }
+                        Button(UpdateText.checkNow) { model.checkNow() }
+                    }
+                }
+            }
+            LabeledContent("所有版本") { Link("在 GitHub 查看", destination: Self.releases) }
+            Text(model.updates == nil ? UpdateText.localBuild : UpdateText.note).font(.caption).foregroundStyle(.secondary)
         }
         // docs/spec/models.md §1; no section when models.tsv is missing or unreadable.
         if !model.snapshot.models.isEmpty {

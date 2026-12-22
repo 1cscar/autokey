@@ -451,7 +451,8 @@ func runServer() -> Never {
         shuangpinStore: DefaultsShuangpinStore(), shuangpinFileStore: Shell.shuangpinSchemesURL().map { DiskShuangpinFileStore(directory: $0) },
         simplifiedOutputStore: DefaultsSimplifiedOutputStore(), assetModeStore: DefaultsAssetModeStore(),
         mobileStore: DefaultsMobileStore(), userWords: Shell.userWordsFile())
-    // No updater (docs/spec/install-and-update.md §3): `Shell.updates` stays nil, so nothing checks, connects or notifies.
+    let updates = Updater.updates()
+    App.shell?.updates = updates
     App.shell?.appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
     let settings = SettingsLauncher(shell: App.shell)
     App.shell?.onOpenSettings = { settings.show() }
@@ -463,7 +464,8 @@ func runServer() -> Never {
         MainActor.assumeIsolated { App.shell?.trimMemory() }
     }
     memoryPressure.resume()
-    withExtendedLifetime((server, memoryPressure)) { app.run() }
+    updates?.closeSettings = { then in settings.close(then: then) }
+    withExtendedLifetime((server, memoryPressure, updates.map { Updater(updates: $0) })) { app.run() }
     exit(0)
 }
 

@@ -108,8 +108,6 @@ public struct MenuEntry: Equatable, Sendable {
         case toggleItPack
         case toggleAppChat
         case openSettings
-        /// docs/spec/install-and-update.md §3.4–§3.6: a silent check, then autokey 更新 (docs/spec/install-and-update.md §4) if it confirms one.
-        case installUpdate
     }
 
     /// docs/spec/macos-shell.md §7: what the app makes of the entry. A header is the system's menu section header
@@ -291,11 +289,6 @@ extension Session {
             items.append(MenuEntry(title: T.appChat, action: .toggleAppChat, checked: profile(for: bundle) == Shell.chat,
                                    enabled: shell.profileMode == .auto))
         }
-        // docs/spec/install-and-update.md §3.4–§3.6: only while a newer version is known; never shown otherwise.
-        // Greyed while a check runs (the press would be ignored).
-        if let u = shell.updates, let v = u.available {
-            items.append(MenuEntry(title: UpdateText.menu(v), action: .installUpdate, enabled: !u.checking))
-        }
         items.append(MenuEntry(title: T.settings, action: .openSettings))
         items.append(MenuEntry(title: T.clear, action: .clear))
         items.append(MenuEntry(title: T.excludeBackup, action: .toggleBackup, checked: shell.backupExcluded))
@@ -333,8 +326,6 @@ extension Session {
             toggleAppChat()
         case .openSettings:
             shell.openSettings()
-        case .installUpdate:
-            shell.updates?.install()
         }
     }
 }

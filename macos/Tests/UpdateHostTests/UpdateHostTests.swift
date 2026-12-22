@@ -107,4 +107,28 @@ final class UpdateHostTests: XCTestCase {
         let h = try helper(in: home + "/Library/Input Methods", "autokey.app")
         XCTAssertNotNil(UpdateHost.host(helper: h, roots: UpdateHost.roots(home: tmp.path + "/linkhome")))
     }
+
+    // docs/spec/macos-autokey.md §2
+    func testTheFeedIsHttpsOrThisMac() {
+        for ok in ["https://example.com/f.xml", "http://127.0.0.1:8000/f.xml"] { XCTAssertEqual(UpdateHost.feedURL(info: ["SUFeedURL": ok]), ok) }
+        for bad in ["http://example.com/f.xml", "http://127.0.0.1.example.com/f.xml", "file:///tmp/f.xml", "https:///f.xml", ""] {
+            XCTAssertNil(UpdateHost.feedURL(info: ["SUFeedURL": bad]), bad)
+        }
+        XCTAssertNil(UpdateHost.feedURL(info: [:]))
+        XCTAssertNil(UpdateHost.feedURL(info: nil))
+        XCTAssertNil(UpdateHost.feedURL(info: ["SUFeedURL": 1]))
+    }
+
+    func testOnlyApplicationsAreInstalled() {
+        XCTAssertTrue(UpdateHost.allowsInstall(type: "application"))
+        for t in ["package", "interactive-package", ""] { XCTAssertFalse(UpdateHost.allowsInstall(type: t)) }
+    }
+
+    func testTheWindowWaitsUntilNobodyTypes() {
+        XCTAssertEqual(UpdateHost.wait(idle: 0, waited: 0), .wait)
+        XCTAssertEqual(UpdateHost.wait(idle: 7.9, waited: 100), .wait)
+        XCTAssertEqual(UpdateHost.wait(idle: 8, waited: 0), .show)
+        XCTAssertEqual(UpdateHost.wait(idle: 1, waited: 3600), .giveUp)
+        XCTAssertEqual(UpdateHost.wait(idle: 60, waited: 7200), .show)
+    }
 }

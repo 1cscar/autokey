@@ -2,7 +2,7 @@
 
 # autokey
 
-A phone-style Zhuyin (Bopomofo) input method for Windows and Mac. Type only the first symbol of each syllable (`ㄇㄊ` gives 明天); English has candidates too. Everything runs on your computer, with no network access.
+A phone-style Zhuyin (Bopomofo) input method for Windows and Mac. Type only the first symbol of each syllable (`ㄇㄊ` gives 明天); English has candidates too. Everything you type stays on your computer.
 
 | | Download | Needs |
 |---|---|---|

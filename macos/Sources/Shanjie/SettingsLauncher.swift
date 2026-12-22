@@ -16,7 +16,7 @@ final class SettingsLauncher {
     static let killGrace: TimeInterval = 2
     /// `selectLayout` rebuilds the engine for about a second on the main thread: at most one every this many seconds, newest wins (§1.2).
     static let layoutInterval: TimeInterval = 2
-    /// `refreshExternal` reads secure input and the backup flag, `checkNow` goes to the network: repeats closer than this are dropped.
+    /// `refreshExternal` reads secure input and the backup flag, `checkNow` opens the updater: repeats closer than this are dropped.
     static let debounce: TimeInterval = 1
     /// Commands that do synchronous work on the main thread (read and check a scheme file, export the diagnostics, open the update
     /// helper, System Settings or a dialog): repeats closer than this are dropped. A person clicks far slower.
@@ -240,7 +240,7 @@ final class SettingsLauncher {
             case .refreshExternal, .checkNow:
                 if throttled(c, Self.debounce) { continue }
                 host.apply(c)
-            case .set(.shuangpinScheme), .diagPreview, .install, .openNotificationSettings, .clearLearning, .importShuangpin,
+            case .set(.shuangpinScheme), .diagPreview, .clearLearning, .importShuangpin,
                  .resetShuangpinScheme, .editUserWords:
                 if throttled(c, Self.heavyInterval) { continue }
                 host.apply(c)

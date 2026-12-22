@@ -89,7 +89,6 @@ final class ShanjieInputController: IMKInputController {
         case .toggleItPack: #selector(toggleItPack(_:))
         case .toggleAppChat: #selector(toggleAppChat(_:))
         case .openSettings: #selector(openSettings(_:))
-        case .installUpdate: #selector(installUpdate(_:))
         }
     }
 
@@ -113,7 +112,6 @@ final class ShanjieInputController: IMKInputController {
     @objc func toggleItPack(_ sender: Any?) { perform(.toggleItPack) }
     @objc func toggleAppChat(_ sender: Any?) { perform(.toggleAppChat) }
     @objc func openSettings(_ sender: Any?) { perform(.openSettings) }
-    @objc func installUpdate(_ sender: Any?) { perform(.installUpdate) }
 }
 
 /// The controller's current IMKTextInput client.
