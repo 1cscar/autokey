@@ -63,6 +63,19 @@ pub fn pubkey_b64() -> &'static str {
     PROD_PUBKEY_B64
 }
 
+/// Where this build gets installers from (`update-test` compile-time override only when that non-shipping feature is enabled).
+fn asset_url_prefix() -> &'static str {
+    #[cfg(feature = "update-test")]
+    {
+        if let Some(u) = option_env!("SHANJIE_TEST_UPDATE_ASSETS") {
+            if !u.is_empty() {
+                return u;
+            }
+        }
+    }
+    ASSET_URL_PREFIX
+}
+
 /// Constructs the official download URL strictly from validated numeric `(major, minor, patch)` (W9-02).
 pub fn download_url_for(ver: (u16, u16, u16)) -> String {
     format!("{DOWNLOAD_URL_PREFIX}{}.{}.{}", ver.0, ver.1, ver.2)
@@ -73,7 +86,7 @@ pub const BUILD_ARCH: WinArch = if cfg!(target_arch = "aarch64") { WinArch::Arm6
 
 /// The release asset URL of the `arch` installer of `ver`, from validated numbers only.
 pub fn installer_url_for(arch: WinArch, ver: (u16, u16, u16)) -> String {
-    format!("{ASSET_URL_PREFIX}{}.{}.{}/{}", ver.0, ver.1, ver.2, release_asset_name(arch, WinInstallerKind::SetupExe, ver))
+    format!("{}{}.{}.{}/{}", asset_url_prefix(), ver.0, ver.1, ver.2, release_asset_name(arch, WinInstallerKind::SetupExe, ver))
 }
 
 /// The SHA-256 the signed manifest gives for the `arch` installer, if it has one.
@@ -475,6 +488,16 @@ pub fn parse_https_url(url: &str) -> Option<ParsedHttpsUrl> {
     })
 }
 
+/// Where a request goes and whether over TLS: always, but for the drill of a non-shipping `update-test` build, which may ask a server on
+/// this computer (`http://127.0.0.1:<port>/`) so that nothing has to be published for it.
+fn endpoint(url: &str) -> Option<(ParsedHttpsUrl, bool)> {
+    #[cfg(feature = "update-test")]
+    if let Some(rest) = url.strip_prefix("http://127.0.0.1:") {
+        return Some((parse_https_url(&format!("https://127.0.0.1:{rest}"))?, false));
+    }
+    Some((parse_https_url(url)?, true))
+}
+
 /// Applies WinHTTP TLS protocol policy: attempts TLS 1.2 + TLS 1.3 first, and on Win10 22H2 (build 19045)
 /// `ERROR_INVALID_PARAMETER` explicitly falls back to TLS 1.2 ONLY (never TLS 1.0/1.1, W9-03).
 pub fn choose_tls_protocol<F>(mut set_proto: F) -> Result<u32, u32>
@@ -575,7 +598,7 @@ mod win_impl {
     use windows::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
         WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH, WINHTTP_DISABLE_COOKIES, WINHTTP_DISABLE_REDIRECTS,
-        WINHTTP_ENABLE_SSL_REVOCATION, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_ENABLE_FEATURE, WINHTTP_OPTION_REDIRECT_POLICY,
+        WINHTTP_ENABLE_SSL_REVOCATION, WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_ENABLE_FEATURE, WINHTTP_OPTION_REDIRECT_POLICY,
         WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_OPTION_SECURE_PROTOCOLS, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION,
         WINHTTP_QUERY_STATUS_CODE,
     };
@@ -688,7 +711,8 @@ mod win_impl {
 
     /// Sends one hardened GET (W9-03) and waits for the response headers. Follows no redirect.
     fn send_get(url: &str, resolve_ms: i32, connect_ms: i32, send_ms: i32, receive_ms: i32) -> Result<Response, u32> {
-        let parsed = parse_https_url(url).ok_or(WIN32_ERROR_INVALID_PARAMETER)?;
+        let (parsed, tls) = endpoint(url).ok_or(WIN32_ERROR_INVALID_PARAMETER)?;
+        let secure = if tls { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
 
         // SAFETY: static agent string, AUTOMATIC_PROXY, no proxy bypass, synchronous mode.
         let session = unsafe { WinHttpOpen(w!("Shanjie-Updater"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0) };
@@ -717,14 +741,16 @@ mod win_impl {
 
         let path_w = wide_nul(&parsed.path);
         // SAFETY: live connect handle, GET method, WINHTTP_FLAG_SECURE (TLS mandatory, zero IGNORE flags).
-        let req = unsafe { WinHttpOpenRequest(connect.0, w!("GET"), PCWSTR(path_w.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE) };
+        let req = unsafe { WinHttpOpenRequest(connect.0, w!("GET"), PCWSTR(path_w.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), secure) };
         if req.is_null() {
             return Err(unsafe { GetLastError().0 });
         }
         let req = WinHttpHandle(req);
 
         // Request-level hardening (W9-03): revocation on, redirects off, cookies off, autologon high, ZERO SECURITY_FLAG_IGNORE_*.
-        set_option_u32(req.0, WINHTTP_OPTION_ENABLE_FEATURE, WINHTTP_ENABLE_SSL_REVOCATION)?;
+        if tls {
+            set_option_u32(req.0, WINHTTP_OPTION_ENABLE_FEATURE, WINHTTP_ENABLE_SSL_REVOCATION)?;
+        }
         set_option_u32(req.0, WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER)?;
         set_option_u32(req.0, WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS)?;
         set_option_u32(req.0, WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)?;
@@ -780,7 +806,7 @@ mod win_impl {
     const INSTALLER_BUDGET: Duration = Duration::from_secs(3600);
 
     /// Gets the installer at `url` into the new file `path`: HTTP 200 straight away, or after the one redirect GitHub sends to its asset hosts.
-    fn download_installer(url: &str, path: &Path) -> Result<(), u32> {
+    pub(super) fn download_installer(url: &str, path: &Path) -> Result<(), u32> {
         let deadline = Instant::now() + INSTALLER_BUDGET;
         let mut resp = send_get(url, 5000, 10_000, 10_000, 30_000)?;
         let status = resp.status()?;
@@ -812,7 +838,7 @@ mod win_impl {
     }
 
     /// Opens `path` so that nobody can write, rename or delete it while the handle lives, and returns the handle when its SHA-256 is `want`.
-    fn open_checked(path: &Path, want: &str) -> Option<File> {
+    pub(super) fn open_checked(path: &Path, want: &str) -> Option<File> {
         let mut file = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ.0).open(path).ok()?;
         let mut hash = sha256::Sha256::new();
         let mut buf = vec![0u8; 64 * 1024];
@@ -1493,6 +1519,38 @@ mod tests {
         // Expired deadline returns ERROR_WINHTTP_TIMEOUT (12002) without looping.
         let past = std::time::Instant::now() - std::time::Duration::from_millis(1);
         assert_eq!(read_bounded_body(past, |_| Ok(1)), Err(12002));
+    }
+
+    /// A drill build takes plain HTTP from this computer alone; every other build never does.
+    #[test]
+    fn only_a_drill_build_may_ask_this_computer_without_tls() {
+        let local = endpoint("http://127.0.0.1:8123/updates.txt").map(|(u, tls)| (u.host, u.port, tls));
+        assert_eq!(local, cfg!(feature = "update-test").then(|| ("127.0.0.1".to_owned(), 8123, false)));
+        for bad in ["http://127.0.0.1/x", "http://127.0.0.10:80/x", "http://localhost:8123/x", "http://example.com/x", "http://127.0.0.1:80@evil.example/x"] {
+            assert!(endpoint(bad).is_none(), "{bad}");
+        }
+        assert!(endpoint(PROD_FEED_URL).unwrap().1, "the published feed is always over TLS");
+    }
+
+    /// The real path to GitHub: TLS, its one redirect, the hash, and the file nobody can change while it is held. Needs the network and
+    /// 130 MB: `cargo test -p shanjie-settings -- --ignored the_public_installer`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "downloads 130 MB from GitHub"]
+    fn the_public_installer_downloads_checks_and_is_held() {
+        use super::win_impl::{download_installer, open_checked};
+        const SHA: &str = "899672d4cd4ac62347b1e185fe823b34256caafe60afb965955657b0a65e39ba";
+        let dir = std::env::temp_dir().join(format!("autokey-download-test-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("setup.exe");
+        assert_eq!(download_installer("https://github.com/1cscar/autokey/releases/download/0.3.2/autokey-0.3.2-x64-setup.exe", &path), Ok(()));
+        assert!(open_checked(&path, &SHA.replace('8', "9")).is_none(), "another hash");
+        let held = open_checked(&path, SHA).expect("the published hash");
+        assert!(std::fs::write(&path, "x").is_err() && std::fs::remove_file(&path).is_err() && std::fs::rename(&path, dir.join("other.exe")).is_err(), "held");
+        drop(held);
+        assert!(download_installer("https://github.com/1cscar/autokey/releases/download/0.3.2/no-such-file", &dir.join("none")).is_err());
+        assert!(!dir.join("none").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
