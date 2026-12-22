@@ -1131,6 +1131,13 @@ Windows 可能載著一個不在使用者清單上的輸入法。量到：系統
 - 不解除安裝、也不寫任何鍵盤配置。接管關著或暫停時不做事。
 - 驗證：`tools/tsf-harness/apps/run.ps1 -Other` 把自己的測試視窗換到另一種已載入的語言，看多久換回來。
 
+### 6.16 更新時已經開著的程式（0.3.3）
+
+升級後，原本就開著的 App 還載著舊的 DLL，連的是新的常駐程序。DLL 在 `Welcome.build_hash` 和自己的不同時會把介面降級（`client.rs` 的 `sanitize_mismatched_config`、`sanitize_mismatched_out`）：手機式的候選窗與單按 Shift 都關掉，直到 App 重開。量到：0.3.2 升級到 0.3.3 之後，先前開著的 App 打得出注音但沒有候選窗。
+
+- 常駐程序在 `Welcome` 把 `Hello` 的 `build_hash` 原樣送回，所以 `PROTO` 相同就當成同一版，已經裝在使用者電腦上的舊 DLL 也適用。
+- 因此**格式或欄位的意思一改，就必須提高 `PROTO`**；`PROTO` 不同的照舊收到 `Refuse { 1 }`，那個 App 要重開。
+
 ## 7. 設定程式（`windows/settings` + `windows/settings-ui`，`shanjie-settings.exe`）
 
 C++/WinRT + Windows App SDK（WinUI 3 模組化自包含）視窗子系統執行檔（`windows/settings-ui`），靜態連結 Rust 後端函式庫 `shanjie_settings.lib`（`windows/settings`，`staticlib` + `rlib`），靜態 CRT、零 delay-load，位於與 `shanjie_tip.dll`、`shanjie-host.exe` 相同的安裝資料夾，並隨附模組化 WinUI 3 執行期檔案與語系資源（`zh-TW`、`zh-Hant`、`en-US`、`Microsoft.UI.Xaml`）。MSI 於每機開始功能表建立唯一一份非通告捷徑（`%ProgramData%\Microsoft\Windows\Start Menu\Programs\善解輸入法設定.lnk`，無參數、無 HKCU、解除安裝自動移除，§6.2），亦可由標準 TSF `ITfFnConfigure::Show` 或直接啟動（Windows 11 現代「設定」`SettingsHandlers_Language.dll` 實測不呼叫第三方 `ITfFnConfigure`，見 §3.5）。

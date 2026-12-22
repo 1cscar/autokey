@@ -870,8 +870,8 @@ fn handle_menu_action(client: &Client, sctx: &ServerCtx, action: MenuAction) {
 fn serve(p: &Pipe, conn: u64, sctx: &ServerCtx) {
     let Ok(first) = p.read_frame(soon(HELLO)) else { return };
     let mut session = HostSession::default();
-    let (seq, app_id) = match session.accept(&first) {
-        Accept::Msg(seq, ClientMsg::Hello { app_id, .. }) => (seq, app_id),
+    let (seq, build_hash, app_id) = match session.accept(&first) {
+        Accept::Msg(seq, ClientMsg::Hello { build_hash, app_id, .. }) => (seq, build_hash, app_id),
         Accept::VersionMismatch(seq) => return last_word(p, seq, &ServerMsg::Refuse { reason: proto::REFUSE_PROTO }),
         _ => return,
     };
@@ -896,7 +896,10 @@ fn serve(p: &Pipe, conn: u64, sctx: &ServerCtx) {
     if !pid_image_matches(client.pid, &sctx.settings_exe) {
         diag::record_app_switch(&diag::process_basename(client.pid));
     }
-    if !send(p, seq, &ServerMsg::Welcome { build_hash: proto::BUILD_HASH, config: client_config_for(&client) }) {
+    // The client's own number back: a program that was open during an upgrade still runs the DLL of before, and on another number that DLL turns
+    // the candidates of key scheme 3 and the Shift switch off until the program is restarted. The same `PROTO` means the same format and
+    // meaning; a change of either must raise it (docs/spec/windows-tip.md §6.16).
+    if !send(p, seq, &ServerMsg::Welcome { build_hash, config: client_config_for(&client) }) {
         return;
     }
     // F2/F3/F6/F7: derive per-connection base learning read/write authority strictly from verified client token;

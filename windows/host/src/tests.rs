@@ -206,6 +206,25 @@ fn a_proto_5_hello_is_refused_with_reason_1() {
     }
 }
 
+/// docs/spec/windows-tip.md §6.16: a program that was open during an upgrade runs the DLL of another build of the same protocol. It is told its
+/// own number, so it keeps its candidates and the Shift switch.
+#[test]
+fn a_program_of_another_build_is_answered_as_an_equal() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let name = server_name();
+    let access = 0x0000_0001 | 0x0000_0002 | 0x0010_0000 | 0x0002_0000;
+    let flags = FILE_FLAGS_AND_ATTRIBUTES(FILE_FLAG_OVERLAPPED.0 | SECURITY_SQOS_PRESENT.0 | SECURITY_IDENTIFICATION.0);
+    for number in [proto::BUILD_HASH, proto::BUILD_HASH ^ 1, 0] {
+        // SAFETY: NUL-terminated name.
+        let h = unsafe { CreateFileW(PCWSTR(name.as_ptr()), access, FILE_SHARE_MODE(0), None, OPEN_EXISTING, flags, None) }.need("the test pipe opens");
+        let pipe = Pipe::new(h).need("event");
+        let hello = proto::encode_client(5, &ClientMsg::Hello { build_hash: number, pid: std::process::id(), tid: 0, app_id: vec![] }).need("encode");
+        pipe.write_all(&hello, deadline()).need("write");
+        let f = pipe.read_frame(deadline()).need("an answer");
+        check(matches!(proto::decode_server(&f), Some((5, ServerMsg::Welcome { build_hash, .. })) if build_hash == number), "its own number comes back");
+    }
+}
+
 // ---- the candidate window (docs/spec/windows-tip.md §3.15) ----
 // `Direct` (testkit) is the core with the rerank off: what the host shows for a key before any rerank is applied is the n-gram's answer, rerank on or off.
 
