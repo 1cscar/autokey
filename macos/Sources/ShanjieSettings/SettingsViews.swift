@@ -287,6 +287,15 @@ struct SettingsPageForm: View {
                 Text(MenuText.shiftSideLeft).tag(ShiftSide.left)
             }
             .disabled(!model.shiftSideEnabled)
+            if model.mobile && model.shiftToggle {
+                LabeledContent {
+                    Button(MenuText.openKeyboardSettings) {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+                    }
+                } label: {
+                    Titled(MenuText.capsLock, MenuText.capsLockNote)
+                }
+            }
             if model.mobile {
                 Toggle(isOn: bind(model.englishCandidates, model.setEnglishCandidates)) {
                     Titled(MenuText.englishCandidates, MenuText.englishCandidatesNote)

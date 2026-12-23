@@ -7,7 +7,7 @@
 | | 下載 | 需要 |
 |---|---|---|
 | **Windows** | [⬇ 最新版](https://github.com/1cscar/autokey/releases/latest)，選 `autokey-<版本>-x64-setup.exe` | Windows 10 22H2 或 11（x64） |
-| **Mac** | [⬇ 0.1.1](https://github.com/1cscar/autokey/releases/tag/mac-0.1.1)，選 `autokey-mac-0.1.1-installer.zip` | macOS 14 以上，Apple 晶片 |
+| **Mac** | [⬇ 0.1.2](https://github.com/1cscar/autokey/releases/tag/mac-0.1.2)，選 `autokey-mac-0.1.2-installer.zip` | macOS 14 以上，Apple 晶片 |
 
 「Code → Download ZIP」是原始碼，不是安裝檔。兩版各自更新，版本號不同。
 
@@ -21,7 +21,7 @@
 - **簡拼注音**：只打聲母或第一個注音就出候選詞，也可以打完整注音。
 - **注音或拼音二選一**：標準、倚天、漢語拼音、雙拼；單按 `Shift` 切換中英文。
 - **英文候選字**：打英文時補完單字、猜下一個字。
-- **`Tab` 往右選字**，空白鍵送出，`Enter` 送出原文。
+- **`Tab` 或 `→` 往右選字**，空白鍵送出，`Enter` 送出原文；只選前面一段時，剩下的留著繼續選。
 - **三種按鍵習慣**（Windows）：手機式、微軟注音、Mac。
 - **接管輸入法**（Windows，預設關）：打開後輸入法清單只留 autokey；打不了字時會自動換回微軟注音。
 - **輸入內容不連網**：打的字、選字記憶都只存在本機。每天到 GitHub 看一次有沒有新版（可以在設定的「關於」關掉），不送出任何輸入內容，按下更新才會下載。
@@ -85,7 +85,7 @@ msiexec /i autokey.msi /qn /norestart
 
 ```bash
 scripts/fetch-models.sh
-SHANJIE_VERSION=0.1.1 make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey
+SHANJIE_VERSION=0.1.2 make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey
 make installer
 ```
 

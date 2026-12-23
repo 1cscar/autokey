@@ -52,7 +52,7 @@ Swift 程式放在 `macos/`（`Package.swift`，swift-tools 6.0，平台 macOS 1
 | `LSUIElement`、`LSHasLocalizedDisplayName` | true |
 | `InputMethodConnectionName` | `${BUNDLE_ID}_Connection`（等於 mach-register 例外） |
 | `InputMethodServerControllerClass`、`InputMethodServerDelegateClass` | `ShanjieInputController` |
-| `TICapsLockLanguageSwitchCapable` | false：Caps Lock 由本輸入法自己切換中英（`docs/spec/mobile-scheme.md` §11），系統不把它換成 ABC |
+| `TICapsLockLanguageSwitchCapable` | true：讓系統設定列出「使用大寫鎖定鍵來切換『ABC』」的開關（`docs/spec/macos-autokey.md` §3） |
 | `TISInputSourceID`、`TISIntendedLanguage` | `$BUNDLE_ID`、`zh-Hant` |
 | `ComponentInputModeDict` | 恰好一個輸入模式 `$BUNDLE_ID.zhuyin`（`TISIntendedLanguage` zh-Hant、`tsInputModeScriptKey` smTradChinese、選單與面板圖示 `shanjie.tiff` 且 `TISIconIsTemplate`），`tsVisibleInputModeOrderedArrayKey` 只有它 |
 | `Sparkle` 與 `ShanjieUpdateBuild` 相關鍵 | 見 `docs/spec/install-and-update.md` |

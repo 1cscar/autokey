@@ -436,7 +436,7 @@ root 階段成功之後（或 `moveToSystem` 時不經 root 階段），在安�
 
 ### 5.11 試打
 
-最後一頁「✓ 已經裝好了」：一個可輸入的一般文字框（不是 `NSSecureTextField`——安全輸入會讓善解反灰；內容不存到任何地方）、「切換到善解」按鈕、一句「之後從選單列的輸入法選單，或按 Caps Lock、⌃空白鍵切換到善解。」、「完成」。
+最後一頁「✓ 已經裝好了」：一個可輸入的一般文字框（不是 `NSSecureTextField`——安全輸入會讓善解反灰；內容不存到任何地方）、「切換到善解」按鈕、一句「之後從選單列的輸入法選單，或按 ⌃空白鍵切換到善解。」、「完成」。
 
 - 「切換到善解」只在使用者按下時做，不會自動切換：`Registration.selectMode` 在已啟用的 source 裡只選輸入方式 ID 等於 `<已安裝那一份的 ID>.zhuyin` 且 `kTISPropertyInputSourceIsSelectCapable` 為真的那一個（同一個 bundle ID 也會列出輸入法本體——不能選，以及停用失敗時留下的舊模式，選錯會靜靜地沒切到；純函式 `InstallerFlow.modeIndex`），呼叫 `TISSelectInputSource`，讓文字框成為 first responder，0.3 秒後重讀 `TISCopyCurrentKeyboardInputSource`，不是善解才算失敗（回傳 noErr 但沒切過去，例如安全輸入開著，第三方輸入法反灰，也算失敗）。
 - 失敗時按鈕旁寫「切換失敗。請從選單列的輸入法選單選『善解輸入法』。」
