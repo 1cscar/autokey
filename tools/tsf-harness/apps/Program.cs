@@ -59,7 +59,7 @@ class Harness : Form {
     readonly RichTextBox rich = new RichTextBox { Bounds = new Rectangle(10, 390, 420, 50) };
     readonly System.Windows.Controls.TextBox wpf = new System.Windows.Controls.TextBox();
     readonly ElementHost host = new ElementHost { Bounds = new Rectangle(450, 350, 420, 40) };
-    IProfileMgr mgr; readonly string shots; int bad, count; static bool trace, modes, quick, leave, other; static string only, across;
+    IProfileMgr mgr; readonly string shots; int bad, count; static bool trace, modes, quick, leave, other; static string only, across, phone; static bool list;
 
     Harness(string shots) {
         this.shots = shots;
@@ -202,6 +202,50 @@ class Harness : Form {
         await Event(0x10, 0); await Event(0x10, 2); await Task.Delay(200); await Type("a"); var en = await Until(f, x => x == "a"); await Key(0x1B); await Reset(f);
         await Event(0x10, 0); await Event(0x10, 2); await Task.Delay(200); await Type("a"); var zh = await Until(f, x => x == "ㄇ"); await Key(0x1B); await Reset(f);
         Check(f, "Shift " + when, en == "a" && zh == "ㄇ", Show(en) + " then " + Show(zh));
+    }
+
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, int data, UIntPtr extra);
+    readonly List<Tuple<string, Bitmap>> sheet = new List<Tuple<string, Bitmap>>();
+    Native.Rect? Window1() { var w = Windows(); return w.Count > 0 ? w.Values.First() : (Native.Rect?)null; }
+    /// The candidate window as it is on the screen, for the picture at the end.
+    void Snap(string what) {
+        var w = Window1(); if (w == null) { sheet.Add(Tuple.Create(what + ": no window", new Bitmap(10, 10))); return; }
+        var b = new Bitmap(w.Value.r - w.Value.l, w.Value.b - w.Value.t); using (var g = Graphics.FromImage(b)) g.CopyFromScreen(w.Value.l, w.Value.t, 0, 0, b.Size); sheet.Add(Tuple.Create(what, b));
+    }
+    async Task Wheel(int notches) { var w = Window1().Value; SetCursorPos((w.l + w.r) / 2 - 20, w.t + (w.b - w.t) / 2); await Task.Delay(120); mouse_event(0x800, 0, 0, notches * 120, UIntPtr.Zero); await Task.Delay(350); }
+    static string At(Native.Rect? w) { return w == null ? "none" : w.Value.l + "," + w.Value.t + " " + (w.Value.r - w.Value.l) + "x" + (w.Value.b - w.Value.t); }
+    static bool Same(Native.Rect? a, Native.Rect? b) { return a != null && b != null && At(a) == At(b); }
+    /// `--phone=<picture.png>`: the row of the phone-style scheme with the mouse and Tab (docs/spec/mobile-scheme.md §8); `list`: the vertical list is set.
+    async Task Phone(Field[] fields, Field wide, string picture, bool list) {
+        foreach (var f in fields) {
+            await f.Focus(); await Reset(f); var t0 = Stopwatch.StartNew(); do { await Type("a"); if (await Until(f, x => x == "ㄇ") == "ㄇ") break; await Key(0x1B); await Reset(f); } while (t0.ElapsedMilliseconds < 20000);
+            await Candidates(true); await Task.Delay(150); var row = Window1(); Snap(f.Name + " S1");
+            await Wheel(1); var up = await f.Text(); Check(f, "S1, wheel up does nothing", up == "ㄇ" && Same(row, Window1()), Show(up) + " " + At(Window1()));
+            await Wheel(-1); var down = await f.Text(); Snap(f.Name + " wheel down once"); Check(f, "S1, wheel down turns the page and starts choosing", Han(down), Show(down));
+            await Wheel(-1); var down2 = await f.Text(); Snap(f.Name + " wheel down twice"); Check(f, "the wheel turns on", Han(down2) && down2 != down, Show(down2)); await Reset(f);
+            if (!list) {
+                await Type("a"); await Candidates(true); await Task.Delay(150); await Key(0x28); await Task.Delay(250); var byKey = Window1(); Snap(f.Name + " after the down arrow"); await Reset(f);
+                await Type("a"); await Candidates(true); await Task.Delay(150); var w = Window1().Value; int h = w.b - w.t;
+                SetCursorPos(w.r - h * 4 / 10, w.t + h / 2); await Task.Delay(150); mouse_event(2, 0, 0, 0, UIntPtr.Zero); await Task.Delay(40); mouse_event(4, 0, 0, 0, UIntPtr.Zero); await Task.Delay(300);
+                var byMouse = Window1(); Snap(f.Name + " after the expand button"); Check(f, "the expand button is the down arrow", byMouse != null && byMouse.Value.b - byMouse.Value.t > h * 2 && Same(byKey, byMouse), At(byMouse) + " by key " + At(byKey)); await Reset(f);
+            }
+            await Type("a"); await Candidates(true); var seen = new List<string>();
+            for (int i = 1; i <= 12; i++) { await Key(9); await Task.Delay(120); seen.Add(await f.Text()); Snap(f.Name + " Tab " + i); }
+            Check(f, "twelve Tabs go through twelve items", seen.Distinct().Count() >= 11 && seen.All(x => x.Length > 0), string.Join(" ", seen)); await Reset(f);
+        }
+        if (!list) {
+            // Near the end of a line, where a longer item wraps to the next one.
+            await wide.Focus(); await Reset(wide); await Task.Delay(100);
+            for (int fill = 0; fill < 3; fill++) {
+                await Reset(wide); await Js("{let x=t; x.value='國'.repeat(" + (fill * 2 + 17) + "); x.setSelectionRange(x.value.length,x.value.length);}"); await Task.Delay(100);
+                await Type("aw"); await Candidates(true); await Task.Delay(200); var from = Window1(); await Key(9); await Task.Delay(200); var first = Window1(); var lefts = new List<string>(); bool still = first != null;
+                for (int i = 0; i < 12; i++) { await Key(9); await Task.Delay(130); var w = Window1(); lefts.Add(At(w)); still &= w != null && w.Value.l == first.Value.l && w.Value.t == first.Value.t; }
+                Check(wide, "the window stays while choosing after " + (fill * 2 + 17) + " characters", still, "S1 " + At(from) + "; " + string.Join("; ", lefts.Distinct())); await Reset(wide);
+            }
+        }
+        int width = Math.Max(500, sheet.Max(x => x.Item2.Width) + 20), y = 8; using (var all = new Bitmap(width, sheet.Sum(x => x.Item2.Height + 26) + 16)) using (var g = Graphics.FromImage(all)) {
+            g.Clear(Color.Gray); foreach (var x in sheet) { g.DrawString(x.Item1, SystemFonts.DefaultFont, Brushes.White, 8, y); g.DrawImageUnscaled(x.Item2, 8, y + 16); y += x.Item2.Height + 26; } all.Save(picture); }
     }
 
     /// `--leave-english`: one Shift, then the program ends in English mode.
@@ -347,7 +391,7 @@ class Harness : Form {
         web.NavigateToString("<meta charset=utf-8><body style='font:18px sans-serif'><input id=i size=40><br><textarea id=t cols=40 rows=2></textarea><div id=c contenteditable style='border:1px solid;min-height:28px;width:420px'></div>" +
             "<input id=chat size=40 placeholder=chat><input id=p type=password><script>window.log=[];for(const n of ['keydown','compositionstart','input'])document.addEventListener(n,e=>log.push(n+':'+(e.key||e.data||'')+(e.keyCode?'/'+e.keyCode:'')),true);window.sent=0;chat.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229)window.sent++}</script>");
         await done.Task;
-        if (!quick && !leave && !other && across == null) await Idle(); Activate(); Native.SetForegroundWindow(Handle); await Task.Delay(300); Front();
+        if (!quick && !leave && !other && across == null && phone == null) await Idle(); Activate(); Native.SetForegroundWindow(Handle); await Task.Delay(300); Front();
         Console.WriteLine("browser engine " + env.BrowserVersionString);
         mgr = (IProfileMgr)Activator.CreateInstance(System.Type.GetTypeFromCLSID(new Guid("33C53A50-F456-4884-B049-85FD643ECFED")));
         var keyboard = new Guid("34745C63-B2F0-4784-8B67-5E12C8701A31"); Profile old; mgr.GetActiveProfile(ref keyboard, out old);
@@ -359,6 +403,7 @@ class Harness : Form {
                 Local("WinForms TextBox", () => box.Focus(), s => box.Text = s, () => box.Text, true), Local("RichEdit", () => rich.Focus(), s => rich.Text = s, () => WindowText(rich.Handle)),
                 Local("WPF TextBox", () => { host.Focus(); wpf.Focus(); }, s => wpf.Text = s, () => wpf.Text), Web("p", "Chromium password", true) };
             if (trace) { await Trace(fields[0]); return; }
+            if (phone != null) { await Phone(new[] { fields[0], fields.First(x => x.Name == "RichEdit") }, fields[1], phone, list); return; }
             if (across != null) { await Across(new[] { fields[0], fields.First(x => x.Name == "RichEdit") }, across); return; }
             if (other) { foreach (var f in fields.Where(x => !x.Password && !x.Hidden && (only == null || x.Name.Contains(only)))) await OtherLanguage(f); return; }
             if (leave) { await LeaveEnglish(fields.First(x => only == null || x.Name.Contains(only))); return; }
@@ -380,7 +425,7 @@ class Harness : Form {
     [STAThread]
     static int Main(string[] a) {
         Native.SetProcessDpiAwarenessContext((IntPtr)(-4)); Console.OutputEncoding = Encoding.UTF8; Application.EnableVisualStyles();
-        trace = a.Contains("--trace"); modes = a.Contains("--modes"); quick = a.Contains("--quick"); leave = a.Contains("--leave-english"); other = a.Contains("--other-language"); across = a.Where(x => x.StartsWith("--across-upgrade=")).Select(x => x.Substring(17)).FirstOrDefault(); only = a.Where(x => x.StartsWith("--only=")).Select(x => x.Substring(7)).FirstOrDefault(); var h = new Harness(a.FirstOrDefault(x => !x.StartsWith("--"))); Application.Run(h);
+        trace = a.Contains("--trace"); modes = a.Contains("--modes"); quick = a.Contains("--quick"); leave = a.Contains("--leave-english"); other = a.Contains("--other-language"); list = a.Contains("--list"); phone = a.Where(x => x.StartsWith("--phone=")).Select(x => x.Substring(8)).FirstOrDefault(); across = a.Where(x => x.StartsWith("--across-upgrade=")).Select(x => x.Substring(17)).FirstOrDefault(); only = a.Where(x => x.StartsWith("--only=")).Select(x => x.Substring(7)).FirstOrDefault(); var h = new Harness(a.FirstOrDefault(x => !x.StartsWith("--"))); Application.Run(h);
         Console.WriteLine("HARNESS-DONE checks=" + h.count + " failed=" + h.bad); return h.bad > 0 ? 1 : 0;
     }
 }
