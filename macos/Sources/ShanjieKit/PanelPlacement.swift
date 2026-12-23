@@ -28,7 +28,7 @@ public enum PanelPlacement {
     /// - `line`: the client's text line (origin bottom-left); `nil` when it gave none.
     /// - `last`: the last line the client gave, used when `line` is `nil` (a remembered line, not a remembered corner, which
     ///   depends on the size of the panel it was worked out for). One whose origin no screen frame holds (its screen is gone) is not used this time (the caller keeps it). With
-    ///   neither, the panel sits at the bottom-left of the main screen's visible frame for this size, which is never remembered.
+    ///   neither, the panel sits in the middle of the bottom of the main screen's visible frame, which is never remembered.
     ///   The screen is the one whose frame holds the line used, else the main one.
     /// - `size`: the panel's size.
     /// - `sideHeight`: the height used to decide below or above the line, `size.height` when `nil`. A panel whose height
@@ -42,7 +42,7 @@ public enum PanelPlacement {
         let line = line ?? last.flatMap { l in screens.contains { $0.frame.contains(l.origin) } ? l : nil }
         let index = screenIndex(for: line, in: screens, main: main)
         let visible = screens[index].visibleFrame
-        guard let line else { return (NSPoint(x: visible.minX, y: visible.minY + size.height), index) }
+        guard let line else { return (NSPoint(x: max(visible.midX - size.width / 2, visible.minX).rounded(), y: visible.minY + size.height + gap), index) }
         var x = line.minX - alignOffset
         var top = line.minY - gap
         // No room below: above the line instead.

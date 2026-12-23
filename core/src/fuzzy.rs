@@ -57,6 +57,29 @@ fn neighbours() -> HashMap<char, Vec<char>> {
     out
 }
 
+fn with_symbol(chars: &[char], i: usize, c: char) -> Vec<char> {
+    let mut v = chars.to_vec();
+    v[i] = c;
+    v
+}
+
+/// docs/spec/mobile-scheme.md §3: other spellings of one unfinished unit, by the sounds of `FUZZY_PAIRS`.
+pub(crate) fn confused_spellings(chars: &[char]) -> Vec<Vec<char>> {
+    let other = |c: char| FUZZY_PAIRS.iter().filter_map(move |&(a, b)| if c == a { Some(b) } else if c == b { Some(a) } else { None });
+    chars.iter().enumerate().flat_map(|(i, &c)| other(c).map(move |o| with_symbol(chars, i, o))).collect()
+}
+
+/// The same for a key beside the right one, when it is a symbol of the same column: for two symbols or more, on the standard keyboard.
+pub(crate) fn neighbour_spellings(chars: &[char], layout: Layout) -> Vec<Vec<char>> {
+    if chars.len() < 2 || layout != Layout::Standard {
+        return Vec::new();
+    }
+    static NEAR: std::sync::OnceLock<HashMap<char, Vec<char>>> = std::sync::OnceLock::new();
+    let near = NEAR.get_or_init(neighbours);
+    let same = |c: char| near.get(&c).into_iter().flatten().copied().filter(move |&o| column(o) == column(c));
+    chars.iter().enumerate().flat_map(|(i, &c)| same(c).map(move |o| with_symbol(chars, i, o))).collect()
+}
+
 /// Splits a syllable into its symbols and its tone marks (everything else, in order).
 fn split(syl: &str) -> (Vec<char>, String) {
     (syl.chars().filter(|&c| is_symbol(c)).collect(), syl.chars().filter(|&c| !is_symbol(c)).collect())

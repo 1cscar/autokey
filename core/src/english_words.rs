@@ -48,6 +48,11 @@ impl EnglishWords {
         self.words.binary_search_by(|(x, _)| x.cmp(&w)).ok().map(|i| self.words[i].1)
     }
 
+    /// `low` (lower case) as it is written, when it is a word that may be offered.
+    pub fn known(&self, low: &str) -> Option<String> {
+        self.find(low).filter(|&q| q > 0).map(|_| self.written(low))
+    }
+
     /// Up to `limit` words for the letters typed, best first, in the capitals they are to be written with; never what was typed itself.
     /// `prev` is the word in front, in lower case ("" when there is none).
     pub fn row(&self, typed: &str, prev: &str, limit: usize) -> Vec<String> {

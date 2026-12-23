@@ -207,5 +207,52 @@ public final class SampleCandidateBar: NSView {
 /// grows downward leaves the first row where it was.
 public final class GridView: NSView {
     public override var isFlipped: Bool { true }
+
+    /// One step of the wheel: 1 forward, -1 back.
+    public var onPage: ((Int) -> Void)?
+    private var wheel = WheelSteps()
+    public override func scrollWheel(with event: NSEvent) {
+        // What a trackpad goes on sending after the fingers left would run through the whole list.
+        guard event.momentumPhase.isEmpty else { return }
+        if event.phase == .began { wheel = WheelSteps() }
+        let d = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
+        if let step = wheel.add(Double(d), precise: event.hasPreciseScrollingDeltas) { onPage?(step) }
+    }
+}
+
+/// Wheel movement as steps through the candidates (docs/spec/mobile-scheme.md §8): a notch of a wheel is one, on a trackpad every `distance` points.
+public struct WheelSteps {
+    static let distance = 40.0
+    private var sum = 0.0
+    public init() {}
+
+    /// Down or to the left (negative, as the content moves) is forward.
+    public mutating func add(_ delta: Double, precise: Bool) -> Int? {
+        guard delta != 0 else { return nil }
+        guard precise else { return delta < 0 ? 1 : -1 }
+        if sum * delta < 0 { sum = 0 }
+        sum += delta
+        guard abs(sum) >= Self.distance else { return nil }
+        let step = sum < 0 ? 1 : -1
+        sum = 0
+        return step
+    }
+}
+
+/// The expand mark: a button without a look of its own.
+@MainActor
+public final class ExpandMark: NSView {
+    public var onClick: (() -> Void)?
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    public override func mouseDown(with event: NSEvent) { onClick?() }
+    public override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    public override func accessibilityPerformPress() -> Bool { onClick?(); return onClick != nil }
+    public override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("展開更多候選字")
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
 }
 

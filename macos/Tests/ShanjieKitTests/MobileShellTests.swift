@@ -111,6 +111,9 @@ final class MobileShellTests: XCTestCase {
         XCTAssertEqual(c.panel.selected, 0)
         XCTAssertTrue(c.press(pageDown))
         XCTAssertTrue(c.panel.first > 0 || c.panel.selected > 0)
+        XCTAssertEqual(c.client.marked, c.panel.items[c.panel.selected], "the text shows what is highlighted")
+        c.press(Keys.esc)
+        c.press(Keys.esc)
         XCTAssertEqual(c.client.marked, "ㄇ")
     }
 
@@ -124,14 +127,6 @@ final class MobileShellTests: XCTestCase {
         p.type("nihao")
         p.press(Keys.space)
         XCTAssertEqual(p.client.text, "你好")
-    }
-
-    /// Caps Lock on: the keys still type Zhuyin inside a composition, and macOS decides outside one.
-    func testCapsLockInsideACompositionChangesNothing() {
-        let c = make()
-        c.type("a")
-        c.type("w", flags: .capsLock)
-        XCTAssertEqual(c.client.marked, "ㄇㄊ")
     }
 
     func testAHeldSpaceTypesNoSpacesAfterTheText() {
@@ -183,11 +178,13 @@ final class MobileShellTests: XCTestCase {
         XCTAssertEqual(c.client.marked, "ㄇㄊ")
     }
 
-    func testCapsLockGivesCapitalsAndShiftTurnsThemBack() {
+    /// The light is the English state, not capitals: Shift makes one.
+    func testWithCapsLockLitShiftMakesTheCapital() {
         let c = make()
-        tapShift(c)
-        english(c, "ABc", caps: true)
-        XCTAssertEqual(c.client.marked, "ABc")
+        for (ch, flags) in [("a", NSEvent.ModifierFlags([.capsLock, .shift])), ("b", .capsLock)] {
+            XCTAssertTrue(c.session.handle(Keys.event(Keys.code(for: Character(ch)), flags: flags, characters: ch.uppercased(), ignoring: ch)))
+        }
+        XCTAssertEqual(c.client.marked, "Ab")
     }
 
     func testTheSwitchSendsWhatIsOpen() {
@@ -318,5 +315,141 @@ final class MobileShellTests: XCTestCase {
         XCTAssertNil(file.read())
         try Data([0xFF, 0xFE]).write(to: file.url)
         XCTAssertNil(file.read())
+    }
+
+    // MARK: the selection
+
+    private let right: UInt16 = 124, caps: UInt16 = 57
+
+    /// → goes in without Tab, and the composition shows what is highlighted.
+    func testRightChoosesAndTheTextShowsIt() {
+        let c = make()
+        c.type("aw")
+        let row = c.panel.items
+        c.press(right)
+        XCTAssertEqual(c.panel.selected, 1)
+        XCTAssertEqual(c.client.marked, row[1])
+        c.press(left)
+        XCTAssertEqual(c.panel.selected, -1)
+        XCTAssertEqual(c.client.marked, "ㄇㄊ")
+    }
+
+    /// 「今天」 of 「今天天氣」 stays in, the panel asks for the rest from its first item, and a click elsewhere sends what is shown.
+    func testAPartIsKeptAndTheRestIsAskedAgain() throws {
+        let c = make()
+        c.type("rupwu0wu0fu4")
+        XCTAssertEqual(c.panel.items.first, "今天天氣")
+        let at = try XCTUnwrap(c.panel.items.firstIndex(of: "今天"))
+        for _ in 0..<at { c.press(right) }
+        c.press(Keys.space)
+        XCTAssertEqual(c.client.text, "")
+        XCTAssertTrue(c.client.marked.hasPrefix("今天"))
+        XCTAssertEqual(c.panel.items.first, "天氣")
+        XCTAssertEqual(c.panel.selected, -1)
+        c.press(right)
+        let shown = c.client.marked
+        c.session.commitComposition()
+        XCTAssertEqual(c.client.text, shown)
+    }
+
+    /// The mark opens the grid, the wheel goes on and back, and neither does anything without a composition or under the other habit.
+    func testTheMarkAndTheWheel() {
+        let c = make()
+        c.type("a")
+        XCTAssertGreaterThan(c.panel.total, 9, "the whole list is counted before anything is chosen")
+        c.panel.onPage?(1)
+        XCTAssertEqual(c.panel.first + c.panel.selected, 9)
+        c.panel.onPage?(-1)
+        XCTAssertEqual(c.panel.selected, -1)
+        c.panel.onExpand?()
+        XCTAssertEqual(c.panel.columns, 9)
+        XCTAssertGreaterThan(c.panel.total, 45)
+        c.press(Keys.esc)
+        c.press(Keys.esc)
+        XCTAssertFalse(c.panel.visible)
+        c.panel.onExpand?()
+        c.panel.onPage?(1)
+        XCTAssertFalse(c.panel.visible)
+        XCTAssertEqual(c.client.text, "")
+        let other = make(store: MemoryMobileStore(mobile: false))
+        other.type("su3cl3")
+        other.panel.onExpand?()
+        XCTAssertEqual(other.panel.columns, 0)
+    }
+
+    func testTheRowRollsWithTwoMoreInSight() {
+        let c = make()
+        c.type("a")
+        for _ in 0..<6 { c.press(right) }
+        XCTAssertEqual([c.panel.first, c.panel.selected], [0, 6])
+        c.press(right)
+        XCTAssertEqual([c.panel.first, c.panel.selected], [1, 6])
+    }
+
+    // MARK: Caps Lock
+
+    private func capsLock(_ c: Controller, _ on: Bool) {
+        _ = c.session.handle(Keys.event(caps, flags: on ? .capsLock : [], type: .flagsChanged, time: time))
+    }
+
+    /// The light means this input method's English: words in lower case with candidates, Shift for a capital, and Chinese again when it goes out.
+    func testCapsLockIsEnglishHere() {
+        let c = make()
+        capsLock(c, true)
+        XCTAssertTrue(c.session.shell.engineAscii)
+        XCTAssertEqual(english(c, "TOMOR", caps: true), [true, true, true, true, true])
+        XCTAssertEqual(c.client.marked, "tomor")
+        XCTAssertTrue(c.panel.items.contains("tomorrow"))
+        capsLock(c, false)
+        XCTAssertEqual(c.client.text, "tomor", "the word goes in when the light goes out")
+        XCTAssertFalse(c.session.shell.engineAscii)
+        c.type("aw")
+        XCTAssertEqual(c.client.marked, "ㄇㄊ")
+    }
+
+    /// Chinese in progress goes in first; the light found lit by a key counts too; it also ends the English a lone Shift began.
+    func testCapsLockWithTextAndFromAnotherPlace() {
+        let c = make()
+        c.type("aw")
+        capsLock(c, true)
+        XCTAssertTrue(c.session.shell.engineAscii)
+        capsLock(c, false)
+        c.press(Keys.esc)
+        c.press(Keys.esc)
+        XCTAssertFalse(c.session.shell.engineAscii)
+        english(c, "AB", caps: true)
+        XCTAssertEqual(c.client.marked, "ab", "no event of the key came: the letter's own flags tell")
+        capsLock(c, false)
+        tapShift(c)
+        XCTAssertTrue(c.session.shell.engineAscii)
+        capsLock(c, true)
+        capsLock(c, false)
+        XCTAssertFalse(c.session.shell.engineAscii)
+    }
+
+    /// Where no word opens the shell types the letter itself; a password field gets what the keyboard gives.
+    func testCapsLockInATerminalAndInAPassword() {
+        let c = make(bundle: "com.apple.Terminal")
+        capsLock(c, true)
+        XCTAssertEqual(english(c, "LS", caps: true), [true, true])
+        XCTAssertEqual(c.client.text, "ls")
+        secure = true
+        XCTAssertEqual(english(c, "A", caps: true), [false])
+        XCTAssertEqual(c.client.text, "ls")
+    }
+
+    /// Under the complete-Zhuyin habit Caps Lock stays macOS's.
+    func testCapsLockUnderTheOtherHabit() {
+        let c = make(store: MemoryMobileStore(mobile: false))
+        capsLock(c, true)
+        XCTAssertFalse(c.session.shell.engineAscii)
+        XCTAssertEqual(english(c, "A", caps: true), [false])
+    }
+
+    func testWheelSteps() {
+        var w = WheelSteps()
+        XCTAssertEqual([w.add(-1, precise: false), w.add(3, precise: false), w.add(0, precise: false)], [1, -1, nil])
+        XCTAssertEqual((0..<8).compactMap { _ in w.add(-10, precise: true) }, [1, 1])
+        XCTAssertEqual([w.add(-30, precise: true), w.add(30, precise: true), w.add(15, precise: true)], [nil, nil, -1])
     }
 }

@@ -309,6 +309,17 @@ static int run_lm(const char *dir, const char *lm, const char *missing) {
   o = 0;
   CHECK(889, shanjie_engine_set_space_behavior(e, 0, &o) == 0 && o != 0 && o->handled == 1);
   shanjie_output_free(o);
+  /* set_mobile_scroll (docs/spec/mobile-scheme.md 4): 0 or 1; what it changes is core/tests/engine_mobile_scheme.rs's. */
+  o = 0;
+  CHECK(2001, shanjie_engine_set_mobile_scroll(0, 1, &o) == 1 && o == 0);
+  CHECK(2002, shanjie_engine_set_mobile_scroll(e, 1, 0) == 1);
+  o = &dummy;
+  CHECK(2003, shanjie_engine_set_mobile_scroll(e, 2, &o) == 2 && o == 0);
+  CHECK(2004, shanjie_engine_set_mobile_scroll(e, 1, &o) == 0 && o != 0 && o->handled == 1);
+  shanjie_output_free(o);
+  o = 0;
+  CHECK(2005, shanjie_engine_set_mobile_scroll(e, 0, &o) == 0 && o != 0 && o->handled == 1);
+  shanjie_output_free(o);
   /* set_punct_layout (docs/spec/keys-and-composition.md §8.1): codes like set_key_scheme; with 1 the ' key is U+3001. */
   o = 0;
   CHECK(860, shanjie_engine_set_punct_layout(0, 1, &o) == 1 && o == 0);

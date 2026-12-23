@@ -3,7 +3,7 @@
 //! Adapted from `alstonhsiao/BopoMola-pinyin` by Alston Hsiao (Apache-2.0), integrated into
 //! BopoMola's `Layout` system with asynchronous TinyLM reranking (`rerank_take` / `rerank_apply`)
 //! and `dispatch_flypy`-parity Mac / Windows MS punctuation rules.
-use super::mobile_scheme::{phone_page, phone_step, phone_window};
+use super::mobile_scheme::{emoji_of, phone_page, phone_row, phone_step, phone_window, EMOJI_AT, ENGLISH_AT, ENGLISH_MIN, EXTEND_MAX};
 use super::{
     colloquial, last_chars, ms_ctrl_punct_of, option_char, Engine, EngineError, JobWord, Key, KeyKind, Layout, MobileState, Output, PathWord, PatternWord, PunctPopup,
     RerankJob, ResetMode, Stretch, MOD_CAPSLOCK, MOD_COMMAND, MOD_CONTROL, MOD_OPTION, MOD_SHIFT, PAGE_SIZE, SENTINEL, TOPK,
@@ -78,7 +78,8 @@ impl SentenceData {
 enum Cover {
     /// A whole-line sentence: replaces all the letters.
     Sentence(SentenceData),
-    /// A word for the start of the letters: covers their first `letters` bytes, with its toned lexicon reading.
+    /// A word for the start of the letters: covers their first `letters` bytes, with its toned lexicon reading. Without a reading it is nothing to
+    /// learn: the front of the first sentence, an English word, an emoji (docs/spec/mobile-scheme.md §10).
     Word { letters: usize, reading: Vec<String> },
 }
 
@@ -128,6 +129,10 @@ pub(super) struct PinyinState {
     cands: Vec<Cand>,
     /// Highlighted candidate in `cands` (0 when empty).
     pub(super) sel: usize,
+    /// Key scheme 3 at the last decode: the list is in the order of docs/spec/mobile-scheme.md §10.
+    phone: bool,
+    /// The last choice for these letters, with its reading when it is a word over their start (docs/spec/mobile-scheme.md §6).
+    recent: Option<(String, Vec<String>)>,
     /// Key scheme 3 (docs/spec/mobile-scheme.md §10): `sel` is highlighted (S2, S3), and the list is expanded (S3).
     pub(super) entered: bool,
     pub(super) expanded: bool,
@@ -182,6 +187,9 @@ impl PinyinState {
     /// Rebuilds the displayed candidate list (`<= PINYIN_SENTENCES` sentences from `rerank_pool`,
     /// followed by non-duplicate prefix words from `prefix_words`).
     pub(super) fn rebuild_cands(&mut self) {
+        if self.phone {
+            return self.phone_cands();
+        }
         self.cands.clear();
         let mut taken: HashSet<String> = HashSet::new();
         for (text, data) in self.rerank_pool.iter().take(PINYIN_SENTENCES) {
@@ -202,6 +210,104 @@ impl PinyinState {
         }
         if self.sel >= self.cands.len() {
             self.sel = 0;
+        }
+    }
+
+    /// `rebuild_cands` under key scheme 3 (docs/spec/mobile-scheme.md §10): the first sentence, then of three syllables or more its own front parts and
+    /// one character, so that the first places are not all as long as the line; then the rest.
+    fn phone_cands(&mut self) {
+        let mut out: Vec<Cand> = Vec::new();
+        let mut taken: HashSet<String> = HashSet::new();
+        let mut push = |out: &mut Vec<Cand>, c: Cand| {
+            if !c.text.is_empty() && taken.insert(c.text.clone()) {
+                out.push(c);
+            }
+        };
+        let sentence = |(text, data): &(String, SentenceData)| Cand { text: text.clone(), cover: Cover::Sentence(data.clone()) };
+        let word = |w: &PrefixWordReading| Cand { text: w.word.clone(), cover: Cover::Word { letters: w.letters, reading: w.reading.clone() } };
+        let best = self.rerank_pool.first();
+        out.reserve(PINYIN_SENTENCES + self.prefix_words.len());
+        if let Some(b) = best {
+            push(&mut out, sentence(b));
+        }
+        let singles = || self.prefix_words.iter().filter(|w| w.reading.len() == 1);
+        match best.map_or(0, |b| b.1.words.iter().map(|w| w.syllables).sum::<usize>()) {
+            0 | 1 => {}
+            2 => {
+                self.rerank_pool.iter().filter(|b| b.1.words.len() == 1).take(PINYIN_SENTENCES).for_each(|b| push(&mut out, sentence(b)));
+                self.prefix_words.iter().filter(|w| w.reading.len() == 2).take(3).for_each(|w| push(&mut out, word(w)));
+                singles().take(2).for_each(|w| push(&mut out, word(w)));
+            }
+            _ => {
+                if let Some((_, data)) = best {
+                    let spans = data.spans();
+                    if let [front @ .., _] = &spans[..] {
+                        if front.len() > 1 {
+                            let text: String = front.iter().map(|x| x.2).collect();
+                            push(&mut out, Cand { text, cover: Cover::Word { letters: front[front.len() - 1].1, reading: Vec::new() } });
+                        }
+                        if let Some(&(_, end, text, reading, _)) = front.first() {
+                            push(&mut out, Cand { text: text.to_string(), cover: Cover::Word { letters: end, reading: reading.to_vec() } });
+                        }
+                    }
+                }
+                // The character the sentence begins with, when it can stand alone.
+                let first = best.and_then(|b| b.0.chars().next()).map(String::from).unwrap_or_default();
+                singles().find(|w| w.word == first).or_else(|| singles().next()).into_iter().for_each(|w| push(&mut out, word(w)));
+            }
+        }
+        for b in self.rerank_pool.iter().take(PINYIN_SENTENCES) {
+            push(&mut out, sentence(b));
+        }
+        for w in &self.prefix_words {
+            push(&mut out, word(w));
+        }
+        if let Some((text, reading)) = &self.recent {
+            match out.iter().position(|c| c.text == *text) {
+                Some(i) if i > 1 => out[1..=i].rotate_right(1),
+                Some(_) => {}
+                // It came from the expanded list: a word over as many syllables of the best sentence's letters.
+                None => {
+                    let end = best.and_then(|b| b.1.byte_spans.get(reading.len().wrapping_sub(1))).map(|s| s.1);
+                    if let Some(letters) = end {
+                        taken.insert(text.clone());
+                        out.insert(out.len().min(1), Cand { text: text.clone(), cover: Cover::Word { letters, reading: reading.clone() } });
+                    }
+                }
+            }
+        }
+        let all = self.letters.len();
+        let mut literal = |at: usize, text: String| {
+            if taken.insert(text.clone()) {
+                out.insert(at.min(out.len()), Cand { text, cover: Cover::Word { letters: all, reading: Vec::new() } });
+            }
+        };
+        if self.letters.len() >= ENGLISH_MIN {
+            if let Some(word) = crate::english_words::english_words().known(&self.letters) {
+                // One Chinese word over all the letters: they make sense in Chinese too.
+                let chinese = best.is_some_and(|b| b.1.words.len() == 1 && b.1.byte_spans.iter().all(|&(a, e)| e > a + 1));
+                literal(if chinese { ENGLISH_AT } else { 1 }, word);
+            }
+        }
+        if let Some(e) = self.rerank_pool.iter().take(3).find_map(|b| emoji_of(&b.0)) {
+            literal(EMOJI_AT, e.to_string());
+        }
+        self.cands = out;
+        if self.sel >= self.cands.len() {
+            self.sel = 0;
+        }
+    }
+
+    /// The letters behind a word over the first `letters` of them.
+    fn letters_after(&self, letters: usize) -> &str {
+        self.letters.get(letters..).unwrap_or("").trim_start_matches('\'')
+    }
+
+    /// How much of the letters item `i` stands for.
+    fn covers(&self, i: usize) -> usize {
+        match self.cands.get(i).map(|c| &c.cover) {
+            Some(Cover::Word { letters, .. }) => *letters,
+            _ => self.letters.len(),
         }
     }
 
@@ -254,6 +360,10 @@ impl Engine {
             let suf = p.preedit_suffix();
             preedit.push_str(suf);
             (base_utf16, utf16_len(suf))
+        } else if let Some(c) = st.cands.get(st.sel).filter(|_| st.entered) {
+            // docs/spec/mobile-scheme.md §4: the highlighted item stands in the composition.
+            preedit = format!("{}{}{}", st.picked, c.text, st.letters_after(st.covers(st.sel)));
+            (utf16_len(&st.picked), utf16_len(&c.text))
         } else if !st.letters.is_empty() {
             (utf16_len(&st.picked), utf16_len(&st.letters))
         } else {
@@ -269,7 +379,7 @@ impl Engine {
                 } else if self.pinyin_mobile() {
                     let (first, n, columns) = self.pinyin_window();
                     let list = st.cands[first..first + n].iter().map(|c| c.text.clone()).collect();
-                    let total = if st.entered { st.cands.len() } else { n };
+                    let total = if st.entered || self.mob_scroll { st.cands.len() } else { n };
                     (list, st.entered.then(|| st.sel - first), columns, first as u32, total as u32, if st.cand_vertical { 2 } else { 0 })
                 } else {
                     let first = st.sel / PAGE_SIZE * PAGE_SIZE;
@@ -677,7 +787,7 @@ impl Engine {
                 Some((true, text))
             }
             Cover::Word { letters, reading } => {
-                let same_as_top = top_sentence
+                let same_as_top = reading.is_empty() || top_sentence
                     .as_ref()
                     .and_then(SentenceData::first_word)
                     .is_some_and(|(b_end, w, _)| w == c.text && b_end == letters);
@@ -702,7 +812,7 @@ impl Engine {
                 st.picked_word_starts.push(st.picked.len());
                 st.picked.push_str(&c.text);
                 st.clear_cache();
-                let rest = st.letters.get(letters..).unwrap_or("").trim_start_matches('\'').to_string();
+                let rest = st.letters_after(letters).to_string();
                 st.letters = rest;
                 if st.letters.is_empty() {
                     let text = std::mem::take(&mut st.picked);
@@ -781,6 +891,7 @@ impl Engine {
         st.cands.clear();
         st.sel = 0;
         (st.entered, st.expanded) = (false, false);
+        st.phone = self.pinyin_mobile();
         if st.letters.is_empty() {
             st.cand_vertical = false;
             st.cand_ms = false;
@@ -841,13 +952,20 @@ impl Engine {
             st.prefix_words = match cached {
                 Some(words) => words,
                 None => {
-                    let words = front.prefix_words_from_best(self, &norm, pieces, units, PINYIN_WORDS);
+                    let mut words = front.prefix_words_from_best(self, &norm, pieces, units, PINYIN_WORDS);
+                    // The longer words may leave no room for one character.
+                    if st.phone && units.len() > 1 && !words.iter().any(|w| w.reading.len() == 1) {
+                        let one = front.prefix_words_from_best(self, &norm, pieces, &units[..1], PAGE_SIZE);
+                        words.truncate(PINYIN_WORDS - one.len());
+                        words.extend(one);
+                    }
                     st.prefix_cache = Some((p_tag, p_keys, p_spans, words.clone()));
                     words
                 }
             };
         }
         st.front = Some((index, front));
+        st.recent = if st.phone { self.recent(&st.letters) } else { None };
         st.rebuild_cands();
         if st.cands.is_empty() {
             st.cand_vertical = false;
@@ -954,20 +1072,26 @@ impl Engine {
         if index >= size || first + index >= self.pinyin.cands.len() {
             return None;
         }
-        Some(self.with_pinyin(|e, st| e.pinyin_pick(st, first + index).expect("checked above")))
+        let (mobile, send) = (self.pinyin_mobile(), self.mobile_sends());
+        Some(self.with_pinyin(|e, st| {
+            if mobile {
+                e.pinyin_mobile_pick(st, first + index, send)
+            } else {
+                e.pinyin_pick(st, first + index).expect("checked above")
+            }
+        }))
     }
 
     /// `page` in `Layout::Pinyin`: `delta` -1 or 1 moves to the previous or next page (the highlight to its first candidate);
     /// not handled without candidates. Caller (`Engine::page`) already validated `delta == -1 || delta == 1`.
     pub(super) fn pinyin_page(&mut self, delta: i32) -> Output {
         let mobile = self.pinyin_mobile();
-        self.with_pinyin(|_, st| {
-            if st.cands.is_empty() || (mobile && !st.entered) {
-                return (false, String::new());
-            }
+        self.with_pinyin(|e, st| {
             if mobile {
-                st.sel = phone_page(st.sel, st.cands.len(), st.expanded, delta);
-                return (true, String::new());
+                return (e.pinyin_mobile_page(st, delta), String::new());
+            }
+            if st.cands.is_empty() {
+                return (false, String::new());
             }
             if delta < 0 {
                 st.sel = (st.sel / PAGE_SIZE * PAGE_SIZE).saturating_sub(PAGE_SIZE);
@@ -1056,6 +1180,10 @@ impl Engine {
     /// before committing the remaining picked text and raw letters; the composition is cleared either way.
     pub(super) fn pinyin_reset(&mut self, mode: ResetMode) -> Output {
         self.with_pinyin(|e, st| {
+            // docs/spec/mobile-scheme.md §4: the highlighted item is what the composition shows, so it is what goes.
+            if st.entered && mode != ResetMode::Discard {
+                e.pinyin_mobile_pick(st, st.sel, false);
+            }
             let text = match mode {
                 ResetMode::Commit => format!(
                     "{}{}",
@@ -1088,12 +1216,42 @@ impl Engine {
 
     fn pinyin_window(&self) -> (usize, usize, u32) {
         let st = &self.pinyin;
-        phone_window(st.cands.len(), st.entered.then_some(st.sel), st.expanded)
+        phone_window(st.cands.len(), st.entered.then_some(st.sel), st.expanded, self.mob_scroll)
+    }
+
+    fn pinyin_mobile_page(&self, st: &mut PinyinState, delta: i32) -> bool {
+        let at = st.entered.then_some(st.sel);
+        let Some(to) = phone_page(at, st.cands.len(), st.expanded, st.cand_vertical, delta, self.mob_scroll) else { return false };
+        (st.sel, st.entered) = (to.unwrap_or(0), to.is_some());
+        true
+    }
+
+    /// S3 lists more words over the letters, and every character the first syllable can be, behind what is there.
+    fn pinyin_extend(&mut self, st: &mut PinyinState) {
+        let Some((index, front)) = st.front.take() else { return };
+        let norm = normalize(&st.letters);
+        if let Some((pieces, units)) = front.ranked_norm(&index, &norm).first() {
+            let more = [
+                front.prefix_words_from_best(self, &norm, pieces, units, PINYIN_WORDS * 2),
+                front.prefix_words_from_best(self, &norm, pieces, &units[..1], EXTEND_MAX),
+            ];
+            let mut taken: HashSet<String> = st.cands.iter().map(|c| c.text.clone()).collect();
+            for w in more.into_iter().flatten() {
+                if st.cands.len() < EXTEND_MAX && taken.insert(w.word.clone()) {
+                    st.cands.push(Cand { text: w.word, cover: Cover::Word { letters: w.letters, reading: w.reading } });
+                }
+            }
+        }
+        st.front = Some((index, front));
     }
 
     /// Picks item `i`. With `send`, what is complete goes to the app; else it stays as picked text.
     fn pinyin_mobile_pick(&mut self, st: &mut PinyinState, i: usize, send: bool) -> (bool, String) {
         let (base, base_full) = (st.base.clone(), st.base_full.clone());
+        if let Some(c) = st.cands.get(i).filter(|_| i > 0) {
+            let reading = if let Cover::Word { reading, .. } = &c.cover { reading.clone() } else { Vec::new() };
+            self.recent_add(st.letters.clone(), c.text.clone(), reading);
+        }
         let Some((_, text)) = self.pinyin_pick(st, i) else { return (true, String::new()) };
         if send || text.is_empty() {
             return (true, text);
@@ -1114,7 +1272,7 @@ impl Engine {
         }
         let keep = self.space_behavior == 2;
         if st.entered {
-            let row = st.sel / PAGE_SIZE * PAGE_SIZE;
+            let row = phone_row(len, st.sel, st.expanded, self.mob_scroll);
             match k.kind {
                 KeyKind::Char | KeyKind::Keypad if plain && ('1'..='9').contains(&k.ch) => {
                     return Some(self.pinyin_mobile_pick(st, row + (k.ch as usize - '1' as usize), !keep));
@@ -1122,7 +1280,7 @@ impl Engine {
                 KeyKind::Space => return Some(self.pinyin_mobile_pick(st, st.sel, !keep)),
                 KeyKind::Enter => return Some(self.pinyin_mobile_pick(st, st.sel, false)),
                 KeyKind::Char if plain && matches!(k.ch, '-' | '=') => {
-                    st.sel = phone_page(st.sel, len, st.expanded, if k.ch == '=' { 1 } else { -1 });
+                    self.pinyin_mobile_page(st, if k.ch == '=' { 1 } else { -1 });
                     return eaten;
                 }
                 KeyKind::Char if !(plain && (k.ch.is_ascii_lowercase() || k.ch == '\'')) && !self.is_flypy_backtick_leader_key(k, false) => {
@@ -1140,19 +1298,40 @@ impl Engine {
                 _ => {}
             }
             if let Some((to, expanded)) = phone_step(k, st.sel, len, st.expanded, st.cand_vertical) {
+                if expanded && !st.expanded {
+                    self.pinyin_extend(st);
+                }
                 (st.sel, st.entered, st.expanded) = (to.unwrap_or(0), to.is_some(), expanded);
                 return eaten;
             }
-            (st.sel, st.entered, st.expanded) = (0, false, false); // a letter goes on as in S1
+            // §4: a letter goes on after what is highlighted, as `Enter` and then the letter.
+            if k.kind == KeyKind::Char {
+                self.pinyin_mobile_pick(st, st.sel, false);
+            }
+            (st.sel, st.entered, st.expanded) = (0, false, false);
             return None;
         }
         match k.kind {
-            KeyKind::Tab if plain && len > 0 => (st.sel, st.entered) = (1.min(len - 1), true),
-            KeyKind::Down if len > 0 => (st.entered, st.expanded) = (true, !st.cand_vertical),
-            KeyKind::Char if plain && k.ch == '=' && len > PAGE_SIZE => (st.sel, st.entered) = (PAGE_SIZE, true),
+            KeyKind::Tab | KeyKind::Right if plain && len > 1 => (st.sel, st.entered) = (1, true),
+            // Nothing to choose: the item goes, and the Tab is the app's, as after an English word.
+            KeyKind::Tab if plain && len == 1 && st.covers(0) == st.letters.len() => {
+                return Some((false, self.pinyin_mobile_pick(st, 0, true).1));
+            }
+            KeyKind::Down if len > 0 => {
+                (st.entered, st.expanded) = (true, !st.cand_vertical);
+                if st.expanded {
+                    self.pinyin_extend(st);
+                }
+            }
+            KeyKind::Char if plain && k.ch == '=' => {
+                self.pinyin_mobile_page(st, 1);
+            }
+            KeyKind::Char | KeyKind::Keypad if plain && len > 0 && ('1'..='9').contains(&k.ch) => {
+                return Some(self.pinyin_mobile_pick(st, k.ch as usize - '1' as usize, !keep));
+            }
             KeyKind::Space if len > 0 => return Some(self.pinyin_mobile_pick(st, 0, !keep)),
             KeyKind::Space if st.letters.is_empty() => return None,
-            KeyKind::Char if plain && matches!(k.ch, '-' | '=') => {}
+            KeyKind::Char if plain && k.ch == '-' => {}
             // Unfinished letters go first, as in Zhuyin; what is picked stays.
             KeyKind::Esc if !st.picked.is_empty() && !st.letters.is_empty() => {
                 st.letters.clear();

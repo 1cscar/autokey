@@ -62,6 +62,9 @@ public final class CandidateCell: NSView {
     private var candidateWidth: CGFloat { min(naturalWidth, textLimit) }
     /// The item Space takes while nothing is selected (docs/spec/mobile-scheme.md §8): a faint capsule and an accent bar, never the selection's colour.
     public private(set) var isPreselected: Bool
+    /// docs/spec/mobile-scheme.md §8: the list goes on past this cell, which fades towards that side.
+    public enum Fade { case none, leading, trailing }
+    public var fade = Fade.none { didSet { if fade != oldValue { needsDisplay = true } } }
     /// The room for the candidate's text; the owner of the row sets it so that the row fits the screen.
     public var textLimit = CellMetrics.maxTextWidth {
         didSet {
@@ -169,6 +172,22 @@ public final class CandidateCell: NSView {
     }
 
     public override func draw(_ dirtyRect: NSRect) {
+        // 增加對比 keeps every candidate as it is.
+        guard fade != .none, !isSelected, !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
+              let context = NSGraphicsContext.current?.cgContext,
+              let mask = CGGradient(colorsSpace: nil, colors: [NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.2).cgColor] as CFArray, locations: [0, 1])
+        else { return drawContent() }
+        context.saveGState()
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        drawContent()
+        context.setBlendMode(.destinationIn)
+        let ends = [CGPoint(x: bounds.minX, y: 0), CGPoint(x: bounds.maxX, y: 0)]
+        context.drawLinearGradient(mask, start: ends[fade == .trailing ? 0 : 1], end: ends[fade == .trailing ? 1 : 0], options: [])
+        context.endTransparencyLayer()
+        context.restoreGState()
+    }
+
+    private func drawContent() {
         if isSelected {
             NSColor.controlAccentColor.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()

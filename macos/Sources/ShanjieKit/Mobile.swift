@@ -128,12 +128,13 @@ extension Shell {
 
 extension Session {
     /// The letter this event types, in lower case, with whether it is a capital: what the keyboard and Caps Lock made of it, as in any other app.
-    static func englishLetter(_ event: NSEvent) -> (ch: UInt32, capital: Bool)? {
+    /// `caps`: the light means English and not capitals (`Shell.capsEnglish`), so only Shift makes one.
+    static func englishLetter(_ event: NSEvent, caps: Bool = false) -> (ch: UInt32, capital: Bool)? {
         guard event.modifierFlags.isDisjoint(with: [.control, .option, .command]), KeyMap.keypadChars[event.keyCode] == nil,
               let s = event.characters, s.unicodeScalars.count == 1, let c = s.unicodeScalars.first else { return nil }
         switch c.value {
-        case 0x61...0x7A: return (c.value, false)
-        case 0x41...0x5A: return (c.value + 0x20, true)
+        case 0x61...0x7A: return (c.value, caps && event.modifierFlags.contains(.shift))
+        case 0x41...0x5A: return (c.value + 0x20, !caps || event.modifierFlags.contains(.shift))
         default: return nil
         }
     }
@@ -150,7 +151,7 @@ extension Session {
 
     /// docs/spec/mobile-scheme.md §11. The English state: a letter opens a word where words are wanted, and every key belongs to an open one.
     private func englishHandle(_ event: NSEvent) -> Bool? {
-        let letter = Self.englishLetter(event).map {
+        let letter = Self.englishLetter(event, caps: shell.capsEnglish).map {
             ShanjieKey(kind: KeyMap.char, ch: $0.ch, modifiers: ($0.capital ? KeyMap.modifiers(.shift) : 0) | KeyMap.english)
         }
         guard shell.composing else {

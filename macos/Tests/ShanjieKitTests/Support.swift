@@ -336,6 +336,8 @@ final class FakePanel: CandidatePanel {
     /// The glassTint of every show, in order.
     private(set) var glassTints: [Double] = []
     var onSelect: ((Int) -> Void)?
+    var onExpand: (() -> Void)?
+    var onPage: ((Int) -> Void)?
     /// The values `setGlassTint` was called with, in order.
     private(set) var retints: [Double] = []
 

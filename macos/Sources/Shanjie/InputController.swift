@@ -278,6 +278,8 @@ final class ShiftHintAdapter: ShiftHintPanel {
 @MainActor
 final class CandidatePanelAdapter: CandidatePanel {
     var onSelect: ((Int) -> Void)?
+    var onExpand: (() -> Void)?
+    var onPage: ((Int) -> Void)? { didSet { row.onPage = onPage } }
     private let window: PanelWindow
     private let glass = makeGlass()
     private var tintApplier = GlassTint.Applier()
@@ -572,12 +574,19 @@ final class CandidatePanelAdapter: CandidatePanel {
         // Up on the first row folds the grid back into
         // the bar the way it opened, the window shrinking upward while the cells fly back to the bar.
         let collapsing = !grid && shownColumns > 0 && window.isVisible
+        // docs/spec/mobile-scheme.md §8: the row rolled by a few items: the cells slide to their new places.
+        let rolling = preselects && !grid && !collapsing && !hint && window.isVisible && first != shownFirst
+            && abs(first - shownFirst) < candidates.count && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let size: NSSize
         let targets: [NSPoint]
         let oldCells = cellSet.cells
         let update = cellSet.update(candidates: candidates, notes: notes, selected: selected, first: first, columns: columns,
                                     numbered: !hint, preselect: preselects)
         let newCells = update.cells
+        for (i, cell) in newCells.enumerated() {
+            cell.fade = !preselects || grid || hint ? .none
+                : i == newCells.count - 1 && first + newCells.count < total ? .trailing : i == 0 && first > 0 ? .leading : .none
+        }
         fit(newCells, columns: columns, line: lineRect ?? lastLine)
         var gridWidth: CGFloat = 0
         var widened = false
@@ -636,11 +645,16 @@ final class CandidatePanelAdapter: CandidatePanel {
                 // A column widened while the grid stays open: cells slide from where the old widths put them.
                 for i in starts.indices { starts[i].x = oldGridXs[i % columns] }
             }
-            if expanding || collapsing {
+            if expanding || collapsing || rolling {
                 for i in newCells.indices {
                     let j = first + i - shownFirst
                     if oldCells.indices.contains(j) { starts[i] = oldCells[j].frame.origin }
                 }
+            }
+            if rolling, let kept = newCells.indices.first(where: { oldCells.indices.contains(first + $0 - shownFirst) }) {
+                // A cell that comes in moves along with the ones that stay.
+                let shift = starts[kept].x - targets[kept].x
+                for i in newCells.indices where !oldCells.indices.contains(first + i - shownFirst) { starts[i].x += shift }
             }
 
             // Collapsing: the grid cells whose candidates do not move into the bar stay where they are
@@ -692,7 +706,7 @@ final class CandidatePanelAdapter: CandidatePanel {
             animate(to: frame, duration: Metrics.expandDuration, cells: newCells, targets: targets)
         } else if collapsing {
             animate(to: frame, duration: Metrics.collapseDuration, cells: newCells, targets: targets)
-        } else if widened {
+        } else if widened || (rolling && !inPlace) {
             animate(to: frame, duration: Metrics.widenDuration, cells: newCells, targets: targets)
         } else if animating {
             settle(frame: frame)
@@ -720,7 +734,7 @@ final class CandidatePanelAdapter: CandidatePanel {
 
 
     /// a-3's expand mark at the bar's right end: a separator line and a chevron, both secondary.
-    /// Display only: the bar expands with the down arrow; a click on it does nothing.
+    /// The bar expands with the down arrow, and with a click on it under key scheme 3 (`onExpand`; the other habits' bars do not expand by mouse).
     private func chevron(barSize: NSSize) -> [NSView] {
         let left = barSize.width - Metrics.chevronArea
         let line = FilledView(frame: NSRect(x: left + Metrics.chevronSeparatorInset, y: ((barSize.height - Metrics.chevronSeparatorHeight) / 2).rounded(),
@@ -731,7 +745,11 @@ final class CandidatePanelAdapter: CandidatePanel {
         let view = NSImageView(image: image)
         view.contentTintColor = .tertiaryLabelColor  // h-3: secondary and semibold were brighter than a-3
         view.frame = NSRect(x: left + Metrics.chevronImageInset, y: 0, width: Metrics.chevronArea - Metrics.chevronImageInset, height: barSize.height)
-        return [line, view]
+        guard preselects else { return [line, view] }
+        view.contentTintColor = .secondaryLabelColor
+        let mark = ExpandMark(frame: NSRect(x: left, y: 0, width: Metrics.chevronArea, height: barSize.height))
+        mark.onClick = { [weak self] in self?.onExpand?() }
+        return [line, view, mark]
     }
 
     /// a-4's scroll indicator: a thin pill in the gutter, sized and placed by the visible rows' share

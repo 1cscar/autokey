@@ -72,6 +72,32 @@ final class CandidateCellTests: XCTestCase {
         XCTAssertEqual(b.cells.map(\.contentWidth), widths)
     }
 
+    /// docs/spec/mobile-scheme.md §8: the last cell of a row that goes on fades to its right; what is highlighted never does.
+    func testACellFadesTowardsWhereTheListGoesOn() throws {
+        func ink(_ fade: CandidateCell.Fade, selected: Bool = false) throws -> (left: Double, right: Double) {
+            let page = list(3)
+            let cell = CandidateCells().update(candidates: page.texts, notes: page.notes, selected: selected ? 2 : -1, first: 0, columns: 0, preselect: true).cells[2]
+            cell.fade = fade
+            let rep = try XCTUnwrap(cell.bitmapImageRepForCachingDisplay(in: cell.bounds))
+            cell.cacheDisplay(in: cell.bounds, to: rep)
+            var sums = (left: 0.0, right: 0.0)
+            for x in 0..<rep.pixelsWide {
+                for y in 0..<rep.pixelsHigh {
+                    let a = Double(rep.colorAt(x: x, y: y)?.alphaComponent ?? 0)
+                    if x < rep.pixelsWide / 2 { sums.left += a } else { sums.right += a }
+                }
+            }
+            return sums
+        }
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+        let full = try ink(.none), last = try ink(.trailing), first = try ink(.leading)
+        XCTAssertGreaterThan(full.right, 0)
+        XCTAssertLessThan(last.right, full.right * 0.65)
+        XCTAssertLessThan(first.left / max(full.left, 1), first.right / full.right)
+        let chosen = try ink(.none, selected: true), kept = try ink(.trailing, selected: true)
+        XCTAssertEqual(chosen.right, kept.right, accuracy: 0.01)
+    }
+
     func testTheLongestTextsAreCutFirstSoThatTheRowFits() {
         XCTAssertNil(CandidateFit.limit(texts: [100, 50], rest: 50, available: 200))
         XCTAssertEqual(CandidateFit.limit(texts: [30, 200, 200], rest: 20, available: 250), 100)

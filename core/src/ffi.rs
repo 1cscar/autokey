@@ -981,6 +981,40 @@ pub unsafe extern "C" fn shanjie_engine_set_ctrl_punct(
     rc
 }
 
+/// docs/spec/c-abi.md, docs/spec/mobile-scheme.md §4. `enabled` 0 (default) or 1: under key scheme 3 a candidate row that is not expanded rolls under the
+/// highlight, one item at a time, and `candidate_total` counts the whole list before anything is highlighted too. 2 for any other value.
+///
+/// # Safety
+/// `engine` is NULL or a live handle; `out` is NULL or valid for one pointer write.
+#[no_mangle]
+pub unsafe extern "C" fn shanjie_engine_set_mobile_scroll(
+    engine: *mut ShanjieEngine,
+    enabled: u32,
+    out: *mut *mut ShanjieOutput,
+) -> i32 {
+    let rc = guard(|| {
+        // SAFETY: forwarded caller contract.
+        if !unsafe { clear_out(out) } || engine.is_null() {
+            return SHANJIE_ERR_NULL;
+        }
+        if enabled > 1 {
+            return SHANJIE_ERR_INVALID;
+        }
+        // SAFETY: live handle, single-threaded use (docs/spec/c-abi.md §1).
+        let e = unsafe { &mut (*engine).0 };
+        match e.set_mobile_scroll(enabled == 1) {
+            // SAFETY: `out` checked non-NULL above.
+            Ok(o) => unsafe { emit(o, out) },
+            Err(_) => SHANJIE_ERR_INTERNAL,
+        }
+    });
+    if rc == SHANJIE_ERR_INTERNAL {
+        // SAFETY: forwarded caller contract.
+        unsafe { discard(engine) };
+    }
+    rc
+}
+
 /// docs/spec/keys-and-composition.md §4.1.4: what a plain Space does on a composition, in every key scheme (default 0): 0 the rules as they are, 1 at the end
 /// commit the composition and a space, 2 a space unit at the cursor. Nothing shown changes; the snapshot equals the output before the call. Any value
 /// above 2 changes nothing and returns 2.

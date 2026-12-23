@@ -406,6 +406,19 @@ final class CoreEngine {
         return Self.take(shanjie_engine_set_ctrl_punct(handle, on ? 1 : 0, &out), out)
     }
 
+    /// docs/spec/mobile-scheme.md §4: the row of key scheme 3 rolls under the highlight (the core's default is off).
+    /// Sent to every engine `Shell.build()` makes.
+    func setMobileScroll(_ on: Bool) -> CoreResult {
+        var out: UnsafeMutablePointer<ShanjieOutput>?
+        return Self.take(shanjie_engine_set_mobile_scroll(handle, on ? 1 : 0, &out), out)
+    }
+
+    /// The next (1) or the previous (-1) page of the list on screen, for the wheel.
+    func page(_ delta: Int32) -> CoreResult {
+        var out: UnsafeMutablePointer<ShanjieOutput>?
+        return Self.take(shanjie_engine_page(handle, delta, &out), out)
+    }
+
     /// docs/spec/keys-and-composition.md §4.1.4: what a plain Space does on a composition (the core's default is the rules as they are).
     /// Sent to every engine `Shell.build()` makes and on every change.
     func setSpaceBehavior(_ b: SpaceBehavior) -> CoreResult {

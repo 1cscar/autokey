@@ -2,7 +2,7 @@
 //! the shell opens it by sending a letter with `MOD_ENGLISH`, and from then on every key comes here until the word is sent.
 //!
 //! What was typed is always item 0 and preselected, so Space never changes a word the user did not choose to change.
-use super::mobile_scheme::{phone_page, phone_step, phone_window, MobileState};
+use super::mobile_scheme::{phone_page, phone_row, phone_step, phone_window, MobileState, EXTEND_MAX};
 use super::*;
 use crate::english_words::english_words;
 
@@ -41,6 +41,16 @@ impl EnglishTyping {
         (self.typed, self.sel, self.expanded) = (typed, None, false);
     }
 
+    /// S3 lists more words behind the ones that are there.
+    fn extend(&mut self) {
+        let mut have: std::collections::HashSet<String> = self.list.iter().cloned().collect();
+        for w in english_words().row(&self.typed, &self.prev, EXTEND_MAX - 1) {
+            if self.list.len() < EXTEND_MAX && have.insert(w.clone()) {
+                self.list.push(w);
+            }
+        }
+    }
+
     fn chosen(&self) -> &str {
         self.list.get(self.sel.unwrap_or(0)).map_or("", String::as_str)
     }
@@ -76,9 +86,9 @@ impl Engine {
         self.view(handled, text)
     }
 
-    /// The word as typed, for everything that ends a composition from outside (a reset, the switch to Chinese).
+    /// The word as shown, for everything that ends a composition from outside (a reset, the switch to Chinese).
     pub(super) fn english_settle(&mut self, keep: bool) -> Output {
-        let text = if keep { std::mem::take(&mut self.eng.typed) } else { String::new() };
+        let text = if keep { self.eng.chosen().to_string() } else { String::new() };
         self.english_end(true, text)
     }
 
@@ -95,32 +105,34 @@ impl Engine {
     }
 
     fn english_window(&self) -> (usize, usize, u32) {
-        phone_window(self.eng.list.len(), self.eng.sel, self.eng.expanded)
+        phone_window(self.eng.list.len(), self.eng.sel, self.eng.expanded, self.mob_scroll)
     }
 
     pub(super) fn english_page(&mut self, delta: i32) -> Output {
         let w = &mut self.eng;
-        let Some(sel) = w.sel else { return self.view(false, String::new()) };
-        w.sel = Some(phone_page(sel, w.list.len(), w.expanded, delta));
+        let Some(to) = phone_page(w.sel, w.list.len(), w.expanded, self.cand_vertical, delta, self.mob_scroll) else { return self.view(false, String::new()) };
+        w.sel = to;
         self.view(true, String::new())
     }
 
     pub(super) fn english_view(&self, handled: bool, commit: String) -> Output {
         let w = &self.eng;
-        let len = w.typed.encode_utf16().count() as u32;
+        // docs/spec/mobile-scheme.md §4: the highlighted word stands in the composition.
+        let shown_word = w.chosen().to_string();
+        let len = shown_word.encode_utf16().count() as u32;
         let (first, n, columns) = self.english_window();
         // The typed word alone is no choice.
         let shown = if w.list.len() > 1 { n } else { 0 };
         Output {
             handled,
             commit,
-            preedit: w.typed.clone(),
+            preedit: shown_word,
             cursor_utf16: len,
             candidates: w.list[first..first + shown].to_vec(),
             selected: w.sel.map(|s| s - first),
             columns,
             first: first as u32,
-            total: if w.sel.is_some() { w.list.len() } else { shown } as u32,
+            total: if w.sel.is_some() || (self.mob_scroll && shown > 0) { w.list.len() } else { shown } as u32,
             vertical: if self.cand_vertical && shown > 0 { 2 } else { 0 },
             english_run_utf16_start: 0,
             english_run_utf16_len: 0,
@@ -154,24 +166,28 @@ impl Engine {
         let len = self.eng.list.len();
         if let Some(sel) = self.eng.sel {
             if !shift && ('1'..='9').contains(&ch) {
-                return self.english_choose(sel / PAGE_SIZE * PAGE_SIZE + (ch as usize - '1' as usize)).unwrap_or_else(|| self.view(true, String::new()));
+                return self.english_choose(phone_row(len, sel, self.eng.expanded, self.mob_scroll) + (ch as usize - '1' as usize)).unwrap_or_else(|| self.view(true, String::new()));
             }
             if k.kind == KeyKind::Enter {
                 return self.english_choose(sel).unwrap_or_else(|| self.view(true, String::new()));
             }
             if let Some((to, expanded)) = phone_step(k, sel, len, self.eng.expanded, self.cand_vertical) {
+                if expanded && !self.eng.expanded {
+                    self.eng.extend();
+                }
                 (self.eng.sel, self.eng.expanded) = (to, expanded);
                 return self.view(true, String::new());
             }
         }
         if letter || (k.kind == KeyKind::Char && ch == '\'') {
-            if self.eng.typed.len() >= WORD_MAX {
-                let word = std::mem::take(&mut self.eng.typed);
+            // A letter goes on after the word shown, a highlighted one too.
+            let word = self.eng.chosen().to_string();
+            if word.len() >= WORD_MAX {
                 self.eng.prev.clear();
                 self.eng.set(ch.to_string());
                 return self.view(true, word);
             }
-            let typed = format!("{}{ch}", self.eng.typed);
+            let typed = format!("{word}{ch}");
             self.eng.set(typed);
             return self.view(true, String::new());
         }
@@ -179,12 +195,15 @@ impl Engine {
         match k.kind {
             KeyKind::Space => self.english_end(true, word + " "),
             KeyKind::Char | KeyKind::Keypad => self.english_end(true, format!("{word}{ch}")),
-            KeyKind::Tab if len > 1 && !shift => {
+            KeyKind::Tab | KeyKind::Right if len > 1 && !shift => {
                 self.eng.sel = Some(1);
                 self.view(true, String::new())
             }
             KeyKind::Down if len > 1 => {
                 (self.eng.sel, self.eng.expanded) = (Some(0), !self.cand_vertical);
+                if self.eng.expanded {
+                    self.eng.extend();
+                }
                 self.view(true, String::new())
             }
             KeyKind::Backspace => {

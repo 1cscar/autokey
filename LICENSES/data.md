@@ -32,6 +32,7 @@
 | `data/english-programming.txt` | 本專案的清單（每列一個字與來源類別）：GitHub Linguist 的程式語言名（MIT，`LICENSES/Linguist-MIT.txt`）、Homebrew 的公式名（BSD-2-Clause，`LICENSES/Homebrew-BSD-2-Clause.txt`）、自擬的識別字（CC0）；由 `tools/build_english.py lists` 產生。建置輸入，不隨安裝檔內附 | **CC0 1.0**（取自 MIT、BSD-2-Clause 的名稱保留其聲明） | GitHub, Inc.、Homebrew contributors |
 | `data/english-row.txt` | 英文候選字的單字與接續詞表：由 `tools/build_english_row.py` 從 SymSpell 的兩個英文頻率檔（MIT，`LICENSES/SymSpell-MIT.txt`；次數來自 Google Books Ngram，CC BY 3.0，單字範圍來自 SCOWL）產生，有修改：次數改存對數值、每個字最多留 32 個接續詞、`data/english-nopredict.txt` 的字不列為候選。檔頭記來源版本與 SHA-256。編進核心 | 單字範圍與整理 **MIT**／類 MIT；次數 **CC BY 3.0** | Wolf Garbe、Google Inc.、Kevin Atkinson |
 | `data/english-case.txt` | 固定大寫的英文字（本專案自寫）。編進核心 | **CC0 1.0** | 本專案 |
+| `data/emoji.tsv` | 詞與 Emoji 的對應（本專案自寫）。編進核心 | **CC0 1.0** | 本專案 |
 | `LICENSES/SymSpell-MIT.txt` | SymSpell 的授權聲明全文。隨安裝檔內附 | MIT | Wolf Garbe |
 | `LICENSES/ESDB-Copyright.txt` | ESDB（英文拼字資料庫，原 SCOWL）的聲明：發行版 rel-2026.02.25 的 Copyright 檔第一段原文（字表取大小等級 80 以下、美式拼法，只需要這一段）。隨 App 與 Windows 安裝檔內附 | 類 MIT 的許可聲明 | Kevin Atkinson |
 | `LICENSES/GoogleBooksNgram-CC-BY-3.0.txt` | Google Books Ngram 英文 1-gram（2012-07-01 版）的署名：只用來替 ESDB 的字排序，次數不在任何檔裡。隨 App 與 Windows 安裝檔內附 | **CC BY 3.0** | Google Inc.；Michel et al., Science 331(6014), 2011 |

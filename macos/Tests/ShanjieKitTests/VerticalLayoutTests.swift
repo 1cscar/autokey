@@ -310,10 +310,10 @@ final class VerticalLayoutTests: XCTestCase {
         // Clamped to the right edge by the panel's own width.
         XCTAssertEqual(at(NSRect(x: 1400, y: 600, width: 8, height: 18), size).x, 1440 - 226)
 
-        // No line at all: the bottom-left default for the panel's own size, tall first and short after, never remembered.
-        XCTAssertEqual(at(nil, size), NSPoint(x: 0, y: size.height))
+        // No line at all: the default in the middle of the bottom for the panel's own size, tall first and short after, never remembered.
+        XCTAssertEqual(at(nil, size), NSPoint(x: 720 - 113, y: size.height + PanelPlacement.gap))
         let shortSize = NSSize(width: 100, height: 28)
-        XCTAssertEqual(at(nil, shortSize), NSPoint(x: 0, y: 28), "the short bar does not inherit the tall panel's corner")
+        XCTAssertEqual(at(nil, shortSize), NSPoint(x: 720 - 50, y: 28 + PanelPlacement.gap), "the short bar does not inherit the tall panel's place")
         // A remembered line: each size works out its own side. The tall panel above, the short bar below.
         XCTAssertEqual(at(nil, last: low, size).y, low.maxY + PanelPlacement.gap + size.height, "above the remembered line")
         XCTAssertEqual(at(nil, last: low, shortSize), NSPoint(x: 290, y: low.minY - PanelPlacement.gap), "just below the remembered line")

@@ -190,6 +190,7 @@
 | `set_ctrl_punct` | 0（按鍵習慣 0 的 `Ctrl` 組合鍵照規則 1 直通，`Ctrl+\` 除外；1 是規則 `1m` 的 11 鍵打全形標點，`docs/spec/keys-and-composition.md` §4.1.1） |
 | `set_space_behavior` | 0（空白鍵照原有規則；1 句尾送出並加空格，2 插入空格，三種按鍵習慣都適用，`docs/spec/keys-and-composition.md` §4.1.4） |
 | `set_key_scheme` | 0（現行規則；1 是微軟注音的按鍵習慣，只有 Windows 版的文字服務呼叫；3 是手機式注音，`docs/spec/mobile-scheme.md`；4 起回 2） |
+| `set_mobile_scroll` | 0（`uint32_t` 0／1，其他值回 2；1 時按鍵習慣 3 的橫排一次捲一項，`docs/spec/mobile-scheme.md` §4，只有 macOS 殼開啟） |
 | `set_vertical_expand` | 0（關閉；1 允許 `key_scheme` 1 的直排候選窗在 `candidate_total > 9` 時以 `Tab` / `Shift+Tab` / `→` 展開為三欄 3×9，最多 27 項） |
 | `set_punct_layout` | 0（蘋果注音的標點鍵；1 是小麥注音、2 是新酷音、3 是拼音／雙拼，4 起回 2，`docs/spec/keys-and-composition.md` §8.1；macOS／Windows／Linux 殼依各自支援範圍呼叫） |
 | `set_half_punct` | `0`（`uint32_t` 27 位元遮罩；`SHANJIE_HALF_PUNCT_DEFAULT_MASK = 0x006099FFu`、`SHANJIE_HALF_PUNCT_ALL_MASK = 0x07FFFFFFu`；未定義位元回 2 且狀態不變；回傳快照 `handled = 1`、`commit = ""`；只有 macOS 的殼呼叫，`docs/spec/keys-and-composition.md` §8.1） |

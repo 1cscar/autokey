@@ -52,7 +52,7 @@ Swift 程式放在 `macos/`（`Package.swift`，swift-tools 6.0，平台 macOS 1
 | `LSUIElement`、`LSHasLocalizedDisplayName` | true |
 | `InputMethodConnectionName` | `${BUNDLE_ID}_Connection`（等於 mach-register 例外） |
 | `InputMethodServerControllerClass`、`InputMethodServerDelegateClass` | `ShanjieInputController` |
-| `TICapsLockLanguageSwitchCapable` | true |
+| `TICapsLockLanguageSwitchCapable` | false：Caps Lock 由本輸入法自己切換中英（`docs/spec/mobile-scheme.md` §11），系統不把它換成 ABC |
 | `TISInputSourceID`、`TISIntendedLanguage` | `$BUNDLE_ID`、`zh-Hant` |
 | `ComponentInputModeDict` | 恰好一個輸入模式 `$BUNDLE_ID.zhuyin`（`TISIntendedLanguage` zh-Hant、`tsInputModeScriptKey` smTradChinese、選單與面板圖示 `shanjie.tiff` 且 `TISIconIsTemplate`），`tsVisibleInputModeOrderedArrayKey` 只有它 |
 | `Sparkle` 與 `ShanjieUpdateBuild` 相關鍵 | 見 `docs/spec/install-and-update.md` |
@@ -307,7 +307,7 @@ IMK 對每個 client 各建一個 controller，但引擎只有一個。殼用 `w
 | 最後一個字串 → 膠囊右緣 `trailing` | 7 pt |
 | 字級 | 候選 16 pt、號碼 9 pt、名稱 12 pt，都是系統字型。漢字墨跡約 0.88 em，所以 16 pt 得到蘋果的 14 pt 墨跡；名稱 11 pt 時「全形逗號」只有 42 pt 墨跡（蘋果 46），12 pt 才對 |
 | 顏色 | 號碼與名稱 `secondaryLabelColor`，候選 `labelColor`；選取的格子是強調色膠囊、裡面的字全為白色 |
-| 展開記號 | 列尾一條 1 pt 寬、18 pt 高的 `separatorColor` 細線（距記號區左緣 2 pt）加 SF Symbol `chevron.down`（11 pt、medium、`tertiaryLabelColor`，距記號區左緣 3 pt）；記號區寬 `chevronArea` 28 pt。只是顯示，點它不會展開（展開靠 ↓）。英文段提示和網格沒有這個記號 |
+| 展開記號 | 列尾一條 1 pt 寬、18 pt 高的 `separatorColor` 細線（距記號區左緣 2 pt）加 SF Symbol `chevron.down`（11 pt、medium、`tertiaryLabelColor`，距記號區左緣 3 pt）；記號區寬 `chevronArea` 28 pt。只是顯示，點它不會展開（展開靠 ↓）；手機式可以點（`docs/spec/macos-autokey.md` §4）。英文段提示和網格沒有這個記號 |
 
 - 格子（`CandidateCell`，`ShanjieKit/CandidateCells.swift`）一格一個 view，號碼、候選、名稱用 `NSAttributedString` 量寬並在 `draw(_:)` 自己畫；沒有名稱的格子不留名稱的空間。量出的寬度向上進位到裝置像素，用**所有螢幕中最高的**縮放倍率（AppKit 的文字欄位也是這樣進位）。
 - 數字顯示：橫排的格子全部顯示號碼 1–9；網格只在選取所在那一排顯示（其他排保留號碼的空間但不畫，所以上下對齊）；預測列未進入時沒有選取，第一格的號碼位置畫 Tab 鍵符號 `⇥`（U+21E5），表示 Tab 進入預測列，進入後它變成「1」。橫排第一格的號碼至少留「1」與 `⇥` 兩者較寬的空間，所以進入與離開預測列時候選字不會移動。
@@ -321,7 +321,7 @@ IMK 對每個 client 各建一個 controller，但引擎只有一個。殼用 `w
 - 左上角放在行矩形下方 `gap` = 6 pt（和蘋果同比例對照：我們的列在同一個組字行下比蘋果高 2 pt，6 才對齊；上方放置用同一個值，蘋果在那裡的值沒量）；水平往左偏 `alignOffset`，讓第一個候選字和組字區的字左緣對齊（橫排 `alignOffset` = `barInset` + 第一格的 `candidateMinX`；直排 = `sideInset` + 第一格的 `candidateMinX`）。
 - 下方放不下（`top - sideHeight < visibleFrame.minY`）就改放到行的上方；右邊超出就往左移，左邊超出就貼齊左緣；上緣夾回 `visibleFrame`。
 - 用哪個螢幕：frame 包含行矩形原點的那個，找不到用主螢幕。上下的判斷用 `sideHeight`（沒給就是面板自己的高度）；高度隨輸出變的面板（直排預測列）傳它最高的高度，才會停在行的同一側，左上角仍依實際高度算。
-- 行矩形是 `nil`：用上一次收到的行矩形，依這一次的面板大小重算（記的是行位置、不是面板左上角，因為左上角隨面板大小而變）；記住的行矩形原點不在任何螢幕的 frame 裡（螢幕拔掉了）時這次不用它（記住的值保留）；兩者都沒有時放在主螢幕 `visibleFrame` 的左下角，不記住。
+- 行矩形是 `nil`：用上一次收到的行矩形，依這一次的面板大小重算（記的是行位置、不是面板左上角，因為左上角隨面板大小而變）；記住的行矩形原點不在任何螢幕的 frame 裡（螢幕拔掉了）時這次不用它（記住的值保留）；兩者都沒有時放在主螢幕 `visibleFrame` 的底部中央（離底 `gap`），不記住。
 - 第一個候選是多字詞（例如游標在句尾時的「你好」）時，對齊的是游標前一個字，所以詞的第一個字落在組字區最後一個字底下。
 
 驗證：`PanelPlacementTests`（`testBelowTheLineAlignedToTheText`、`testNoRoomBelowGoesAbove`、`testRightEdgeMovesLeft`、`testLeftEdgeSticks`、`testUsesTheScreenThatHoldsTheLine`、`testNoLineUsesTheLastLine`、`testLastLineOnNoScreenIsDropped`、`testNoLineAndNoLastGoesBottomLeftOfMain`）。
@@ -516,7 +516,7 @@ IMK 對每個 client 各建一個 controller，但引擎只有一個。殼用 `w
 - 安全輸入只在擁有者的 `deactivate` 檢查，其他送出路徑不檢查：`IsSecureEventInputEnabled()` 是全系統旗標，任何 App 開著時，點別處、切換排列或換擁有者都會悄悄丟掉打到一半的字。
 - 選取移動時，組字區不會像蘋果那樣即時換成選取的候選。
 - 橫排網格的第一個候選是多字詞時，候選窗對齊的是游標前一個字（§8.3）。
-- 從來沒給過行位置的 App（`lineRect` 一直回 `nil`），候選窗放在主螢幕可見範圍的左下角；有行位置的 App 不受影響。
+- 從來沒給過行位置的 App（`lineRect` 一直回 `nil`），候選窗放在主螢幕可見範圍的底部中央；有行位置的 App 不受影響。
 - 直排預測列的「換方向」只有 API 與測試走得到（§8.6.1）；`NSGlassEffectView.tintColor` 在 macOS 26 上的效果、動畫被取代時的行為（§8.4）都沒有用錄影驗證；macOS 26 以前的 `FallbackGlass` 只在 macOS 14.7.5 實機看過能用，沒有和 macOS 26 的玻璃並排比過。
 - 範例候選列與真的候選窗的玻璃深度（一個在設定視窗的背景上、一個在 App 上）是否一致沒有比較過。
 - 不做：直排的「常用」標籤與底下的分頁、字級設定、表情候選、展開網格底部的「詞頻／部首／表情／拆字」分頁。

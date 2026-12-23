@@ -1636,6 +1636,7 @@ impl Fixed {
 
 /// One item of the prediction row: the word, the compatible reading that scored it, and the syllable index where
 /// the word starts.
+#[derive(Clone)]
 struct Pred {
     word: String,
     reading: Vec<String>,
@@ -2116,6 +2117,14 @@ pub struct Engine {
     key_scheme: u8,
     /// Key scheme 3 (docs/spec/mobile-scheme.md): the row is expanded (S3).
     mob_expanded: bool,
+    /// docs/spec/mobile-scheme.md §4: the syllables in front that were chosen one part at a time; the list is about what is behind them.
+    mob_from: usize,
+    /// The keys of the unfinished symbols, for an English word typed on the Chinese keyboard. A tone key is a space. Input text: never logged.
+    mob_raw: String,
+    /// `set_mobile_scroll`.
+    mob_scroll: bool,
+    /// The last choices (docs/spec/mobile-scheme.md §6). Input text: never logged, never written to a file.
+    mob_recent: Vec<mobile_scheme::Recent>,
     /// docs/spec/mobile-scheme.md §11: the English word being typed, and the word the left text ends with.
     eng: english_typing::EnglishTyping,
     /// docs/spec/mobile-scheme.md §5: the small model reading the text in front (`mobile_warm`).
@@ -3564,6 +3573,10 @@ impl Engine {
             space_english: false,
             key_scheme: 0,
             mob_expanded: false,
+            mob_from: 0,
+            mob_raw: String::new(),
+            mob_scroll: false,
+            mob_recent: Vec::new(),
             eng: Default::default(),
             mob_warm: None,
             mob_scores: Default::default(),
@@ -4256,6 +4269,7 @@ impl Engine {
             self.must_rewrite = true;
         }
         self.learner.clear();
+        self.mob_recent.clear();
         self.fixed.iter_mut().for_each(|f| {
             f.pre = None;
             f.displaced_new.clear();
@@ -6709,6 +6723,17 @@ impl Engine {
         if self.layout == Layout::Pinyin {
             return self.pinyin_reset(mode);
         }
+        // docs/spec/mobile-scheme.md §4: the highlighted item is what the composition shows, so it is what goes.
+        if let Some(sel) = self.pred_sel.filter(|_| self.mobile_on() && mode != ResetMode::Discard) {
+            match self.mobile_choose(sel, false) {
+                Ok(o) if !o.commit.is_empty() => {
+                    let rest = self.reset(mode);
+                    return Output { commit: o.commit + &rest.commit, ..rest };
+                }
+                Ok(_) => {}
+                Err(_) => self.clear_all(),
+            }
+        }
         let mode = if mode == ResetMode::CommitFinished {
             self.clear_pend();
             ResetMode::Commit
@@ -6950,7 +6975,7 @@ impl Engine {
     fn pred_view(&self) -> (Vec<String>, Option<usize>, u32) {
         if self.mobile_on() {
             let (first, n, _) = self.mobile_window();
-            let total = if self.pred_sel.is_some() { self.pred.len() } else { n };
+            let total = if self.pred_sel.is_some() || self.mob_scroll { self.pred.len() } else { n };
             return (self.pred[first..first + n].iter().map(|p| p.word.clone()).collect(), self.pred_sel.map(|s| s - first), total as u32);
         }
         (self.pred.iter().map(|p| p.word.clone()).collect(), self.pred_sel, self.pred.len() as u32)
@@ -7525,6 +7550,8 @@ impl Engine {
     fn clear_all(&mut self) {
         self.invalidate();
         self.mob_expanded = false;
+        self.mob_from = 0;
+        self.mob_raw.clear();
         self.mob_scores = Default::default();
         self.eng = Default::default();
         self.clear_left();
@@ -7803,9 +7830,13 @@ impl Engine {
         if self.layout == Layout::Pinyin {
             return self.pinyin_view(handled, commit);
         }
-        let (preedit, cursor_utf16, (english_run_utf16_start, english_run_utf16_len)) = self.shown();
-        let (active_span_utf16_start, active_span_utf16_len) =
+        let (mut preedit, mut cursor_utf16, (english_run_utf16_start, english_run_utf16_len)) = self.shown();
+        let (mut active_span_utf16_start, mut active_span_utf16_len) =
             self.active_span(&preedit, cursor_utf16, (english_run_utf16_start, english_run_utf16_len));
+        if let Some((text, start, len)) = self.mobile_preview() {
+            cursor_utf16 = text.encode_utf16().count() as u32;
+            (preedit, active_span_utf16_start, active_span_utf16_len) = (text, start, len);
+        }
         let (candidates, selected, columns, first, total, vertical) = match &self.punct_popup {
             Some(PunctPopup::Leader { .. }) => (Vec::new(), None, 0, 0, 0, 0),
             Some(PunctPopup::Window { cands, .. }) => Self::cands_view(cands),
@@ -11879,7 +11910,7 @@ impl Engine {
             self.last_short = None;
             self.last_auto = None;
             self.pred_dirty = false;
-            let mut r = if self.mobile_on() { self.mobile_choose(self.mobile_window().0 + index, true) } else { self.choose_pred(index) }.and_then(|mut o| self.cap_after(&mut o).map(|()| o));
+            let mut r = if self.mobile_on() { self.mobile_choose(self.mobile_window().0 + index, self.mobile_sends()) } else { self.choose_pred(index) }.and_then(|mut o| self.cap_after(&mut o).map(|()| o));
             self.mixed_sweep();
             if r.is_err() {
                 self.clear_all();

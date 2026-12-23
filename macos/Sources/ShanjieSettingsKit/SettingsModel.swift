@@ -133,7 +133,7 @@ public final class SettingsModel: ObservableObject {
         case .compose: "確定後留在組字區"
         }
     }
-    public static let mobileSpaceNote = "「先標一聲」給習慣用空白鍵打一聲的人；「留在組字區」可以連續選幾個詞，再按一次空白整段送出。"
+    public static let mobileSpaceNote = "「先標一聲」給習慣用空白鍵打一聲的人：只打了一個還沒標聲調的字時，第一下標一聲，第二下才送出。大千的 ' 鍵（倚天是 5）只標一聲，不會送出。「留在組字區」可以連續選幾個詞，再按一次空白整段送出。"
     public static func spaceBehaviorLabel(_ b: SpaceBehavior) -> String {
         switch b {
         case .original: "選字（原有規則）"

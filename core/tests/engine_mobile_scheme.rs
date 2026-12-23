@@ -69,32 +69,36 @@ fn acceptance_a01_to_a05_and_the_key_table() {
     // S2: digits pick, Tab wraps, Shift+Tab and Esc go back, Backspace deletes nothing.
     ty(&mut e, "aw\t");
     assert_eq!(ty(&mut e, "3").commit, row[2]);
-    // Tab goes on past the ninth item, page by page, and from the last one back to item 0.
+    // Tab goes on past the ninth item, page by page, and from the last one back to S1, where item 0 is preselected.
     let total = ty(&mut e, "aw\t").total as usize;
     for i in 2..total {
         let o = key(&mut e, Tab);
         assert_eq!((o.first as usize, o.selected), (i / 9 * 9, Some(i % 9)));
     }
     let o = key(&mut e, Tab);
-    assert_eq!((o.first, o.selected), (0, Some(0)));
+    assert_eq!((o.first, o.selected, e.mobile_state()), (0, None, MobileState::Composing));
     assert_eq!(key(&mut e, Tab).selected, Some(1));
-    assert_eq!(shift(&mut e, Tab).selected, Some(0));
     assert_eq!(shift(&mut e, Tab).selected, None);
+    // Right goes in as Tab does, and Left from the second item goes back out.
+    assert_eq!((key(&mut e, Right).selected, key(&mut e, Right).selected), (Some(1), Some(2)));
+    assert_eq!((key(&mut e, Left).selected, key(&mut e, Left).selected), (Some(1), None));
     let shown = ty(&mut e, "\t").preedit;
+    assert_eq!(shown, row[1], "the highlighted item stands in the composition");
+    let shown = shift(&mut e, Tab).preedit;
+    key(&mut e, Tab);
     for back in [Esc, Backspace] {
         let o = key(&mut e, back);
         assert_eq!((o.selected, &o.preedit, e.mobile_state()), (None, &shown, MobileState::Composing));
         key(&mut e, Tab);
     }
-    // A symbol in S2 goes on typing.
+    // A symbol in S2 keeps what is highlighted and goes on after it.
     let o = ty(&mut e, "d");
-    assert_eq!((o.selected, o.preedit.chars().count()), (None, 3));
+    assert_eq!((o.selected, o.preedit), (None, format!("{}ㄎ", row[1])));
     clear(&mut e);
-    // S3: opens with unfinished syllables, Up in the first row closes it and keeps the selection, then Esc.
+    // S3: opens with unfinished syllables, Up in the first row closes it; the first item highlighted in a row is S1.
     ty(&mut e, "aw");
     assert_eq!((key(&mut e, Down).selected, e.mobile_state()), (Some(0), MobileState::Expanded));
-    assert_eq!((key(&mut e, Up).selected, e.mobile_state()), (Some(0), MobileState::Selecting));
-    key(&mut e, Esc);
+    assert_eq!((key(&mut e, Up).selected, e.mobile_state()), (None, MobileState::Composing));
     // Enter: in S1 it sends the symbols, in S2 it only puts the item in.
     assert_eq!(key(&mut e, Enter).commit, "ㄇㄊ");
     ty(&mut e, "aw\t");
@@ -226,13 +230,19 @@ fn the_vertical_list_moves_by_item_and_has_readings_and_the_wheel_turns_pages() 
     use KeyKind::*;
     let mut e = engine(Layout::Standard);
     ty(&mut e, "aw");
-    assert!(!e.page(1).unwrap().unwrap().handled && e.mobile_reading(0).is_none());
-    let total = key(&mut e, Tab).total as usize;
+    assert!(!e.page(-1).unwrap().unwrap().handled && e.mobile_reading(0).is_none());
+    // The wheel opens the second page from S1 too, and the first page is S1 again.
+    let o = e.page(1).unwrap().unwrap();
+    assert_eq!((o.handled, o.first, o.selected), (true, 9, Some(0)));
+    let total = o.total as usize;
+    assert_eq!(e.page(-1).unwrap().unwrap().selected, None);
+    key(&mut e, Tab);
     let o = e.page(1).unwrap().unwrap();
     assert_eq!((o.handled, o.first, o.selected), (true, 9, Some(0)));
     let o = e.page(-1).unwrap().unwrap();
+    assert_eq!((o.first, o.selected), (0, None));
+    key(&mut e, Tab);
     assert_eq!(e.page(-1).unwrap().unwrap().first as usize, (total - 1) / 9 * 9);
-    assert_eq!((o.first, o.selected), (0, Some(0)));
     clear(&mut e);
     e.set_candidate_vertical(true).unwrap();
     let o = ty(&mut e, "aw");
@@ -304,10 +314,10 @@ fn every_item_is_sent_as_it_is_shown() {
                 e.pending_units().len()
             };
             let mut o = key(&mut e, Tab);
-            while o.first as usize + o.selected.unwrap() != i.min(total - 1) {
+            while o.first as usize + o.selected.unwrap_or(0) != i.min(total - 1) {
                 o = key(&mut e, Tab);
             }
-            let shown = o.candidates[o.selected.unwrap()].clone();
+            let shown = o.candidates[o.selected.unwrap_or(0)].clone();
             let o = key(&mut e, Space);
             if o.commit.is_empty() {
                 assert!(o.preedit.starts_with(&shown) && shown.chars().count() < units, "{keys} item {i}: {shown} left {}", o.preedit);
@@ -338,7 +348,8 @@ fn pinyin_has_the_same_states_and_keys() {
     let row = ty(&mut e, "mt").candidates;
     assert!(row.iter().any(|w| w == "明天"), "{row:?}");
     assert_eq!(key(&mut e, Tab).selected, Some(1));
-    assert_eq!((shift(&mut e, Tab).selected, shift(&mut e, Tab).selected), (Some(0), None));
+    assert_eq!(shift(&mut e, Tab).selected, None);
+    assert_eq!((key(&mut e, Right).selected, key(&mut e, Left).selected), (Some(1), None));
     for back in [Backspace, Esc] {
         key(&mut e, Tab);
         let o = key(&mut e, back);
@@ -349,11 +360,16 @@ fn pinyin_has_the_same_states_and_keys() {
     let total = e.key(Key::ch('t', 0)).unwrap().total as usize;
     key(&mut e, Backspace);
     assert!(total > 0);
+    // A letter keeps what is highlighted and goes on after it.
+    let second = ty(&mut e, "\t").preedit;
+    assert!(ty(&mut e, "j").preedit == format!("{second}j") && row.contains(&second), "{second}");
+    clear(&mut e);
+    ty(&mut e, "mt");
 
     // ↓ opens the grid, ↑ on its first row closes it; a letter goes on typing.
     let o = key(&mut e, Down);
     assert_eq!((o.selected, o.columns, e.mobile_state()), (Some(0), 9, MobileState::Expanded));
-    assert_eq!((key(&mut e, Up).columns, e.mobile_state()), (0, MobileState::Selecting));
+    assert_eq!((key(&mut e, Up).columns, e.mobile_state()), (0, MobileState::Composing));
     let o = ty(&mut e, "j");
     assert_eq!((o.selected, o.preedit.as_str()), (None, "mtj"));
     assert!(key(&mut e, Esc).preedit.is_empty());
@@ -634,4 +650,276 @@ fn one_typed_character_lists_characters_before_longer_words() {
         e.reset(ResetMode::Discard);
     }
     assert!(one(&ty(&mut e, "vu0").candidates[0]));
+}
+
+/// docs/spec/mobile-scheme.md §4: a part of a finished sentence is chosen, the rest is asked again from its first item, and the parts go out together.
+#[test]
+fn a_part_of_the_sentence_is_kept_and_the_rest_is_asked_again() {
+    use KeyKind::*;
+    // Zhuyin with tones, Zhuyin in unfinished syllables, Pinyin.
+    for (layout, keys) in [(Layout::Standard, "rup'wu0'wu0'fu4"), (Layout::Standard, "rupwu0wu0fu4"), (Layout::Pinyin, "jintiantianqi")] {
+        let mut e = engine(layout);
+        for back in [false, true] {
+            let o = ty(&mut e, keys);
+            // The whole line, its first word and one character are all in the first five.
+            assert_eq!(o.candidates[0], "今天天氣", "{keys}");
+            for w in ["今天", "今"] {
+                assert!(o.candidates[..5].iter().any(|x| x == w), "{keys} {w}: {:?}", o.candidates);
+            }
+            let at = o.candidates.iter().position(|w| w == "今天").unwrap();
+            let mut o = o;
+            for _ in 0..at {
+                o = key(&mut e, Right);
+            }
+            assert!(o.preedit.starts_with("今天") && o.selected == Some(at), "{}", o.preedit);
+            let o = key(&mut e, Space);
+            assert!(o.commit.is_empty() && o.preedit.starts_with("今天") && o.selected.is_none() && o.first == 0, "{keys}: {}", o.preedit);
+            assert_eq!(o.candidates[0], "天氣", "{keys}: {:?}", o.candidates);
+            assert!(o.candidates.iter().all(|w| !w.starts_with("今天")));
+            if back {
+                // Backspace takes from the end as ever and nothing breaks behind it.
+                let o = key(&mut e, Backspace);
+                assert!(o.preedit.starts_with("今天"), "{}", o.preedit);
+                clear(&mut e);
+                continue;
+            }
+            let mut sent = key(&mut e, Space).commit;
+            if sent.is_empty() {
+                sent = key(&mut e, Space).commit;
+            }
+            assert_eq!(sent, "今天天氣", "{keys}");
+            assert_eq!(e.mobile_state(), MobileState::Idle);
+        }
+    }
+}
+
+/// A symbol after a choice over the front, and a mark, lose nothing.
+#[test]
+fn a_part_then_a_symbol_or_a_mark() {
+    let mut e = engine(Layout::Standard);
+    let o = ty(&mut e, "rup'wu0'wu0'fu4");
+    let at = o.candidates.iter().position(|w| w == "今天").unwrap();
+    (0..at).for_each(|_| drop(key(&mut e, KeyKind::Tab)));
+    let o = ty(&mut e, "s");
+    assert!(o.preedit.starts_with("今天天氣") && o.preedit.ends_with('ㄋ'), "{}", o.preedit);
+    clear(&mut e);
+    let o = ty(&mut e, "rupwu0wu0fu4");
+    let at = o.candidates.iter().position(|w| w == "今天").unwrap();
+    (0..at).for_each(|_| drop(key(&mut e, KeyKind::Tab)));
+    assert_eq!(e.key(Key::ch(',', 2)).unwrap().commit, "今天天氣，");
+    assert_eq!(e.mobile_state(), MobileState::Idle);
+}
+
+/// What the composition shows while an item is highlighted is what a click elsewhere sends (`reset`).
+#[test]
+fn the_highlighted_item_is_what_a_reset_sends() {
+    for (layout, seqs) in [(Layout::Standard, vec!["aw", "ji3ap7", "jaaw", "hello", "vuvu", "rup'wu0'wu0'fu4", "gpup"]), (Layout::Pinyin, vec!["mingtian", "jintiantianqi", "hello", "xiexie"])] {
+        let mut e = engine(layout);
+        for keys in seqs {
+            for n in 1..9 {
+                ty(&mut e, keys);
+                let o = (0..n).map(|_| key(&mut e, KeyKind::Tab)).last().unwrap();
+                if o.selected.is_none() {
+                    clear(&mut e);
+                    continue;
+                }
+                assert_eq!(e.reset(ResetMode::Commit).commit, o.preedit, "{keys} {n}");
+                assert_eq!(e.mobile_state(), MobileState::Idle);
+            }
+        }
+        for c in "tomor".chars() {
+            e.key(Key::ch(c, MOD_ENGLISH)).unwrap();
+        }
+        assert_eq!(key(&mut e, KeyKind::Right).preedit, "tomorrow");
+        assert_eq!(e.reset(ResetMode::Commit).commit, "tomorrow");
+    }
+}
+
+/// Digits and the mouse follow the Space setting: with 2 every choice stays in.
+#[test]
+fn digits_and_the_mouse_follow_the_space_setting() {
+    for (layout, keys) in [(Layout::Standard, "aw"), (Layout::Pinyin, "mingtian")] {
+        let mut e = engine(layout);
+        for (behavior, stays) in [(0, false), (1, false), (2, true)] {
+            e.set_space_behavior(behavior).unwrap().unwrap();
+            for mouse in [false, true] {
+                let word = ty(&mut e, keys).candidates[1].clone();
+                let o = if mouse {
+                    e.pick(1).unwrap().unwrap()
+                } else {
+                    key(&mut e, KeyKind::Tab);
+                    ty(&mut e, "2")
+                };
+                let (sent, open) = if stays { ("", word.as_str()) } else { (word.as_str(), "") };
+                assert_eq!((o.commit.as_str(), o.preedit.as_str()), (sent, open), "{behavior} {mouse}");
+                clear(&mut e);
+            }
+        }
+    }
+}
+
+/// With the rolling row the highlighted item always has two more in sight behind it, until the list ends; the wheel goes nine on.
+#[test]
+fn a_rolling_row_keeps_the_next_items_in_sight() {
+    use KeyKind::*;
+    for (layout, keys) in [(Layout::Standard, "vuvu"), (Layout::Pinyin, "mingtian"), (Layout::Standard, "")] {
+        let mut e = engine(layout);
+        e.set_mobile_scroll(true).unwrap();
+        let o = if keys.is_empty() { en(&mut e, "con") } else { ty(&mut e, keys) };
+        let total = o.total as usize;
+        assert!(total > 12 && o.candidates.len() == 9 && o.first == 0);
+        let mut before = 0;
+        for i in 1..total {
+            let o = key(&mut e, Right);
+            let (first, sel) = (o.first as usize, o.selected.unwrap());
+            assert_eq!((first + sel, o.candidates.len(), o.total as usize), (i, 9, total));
+            assert!(sel + 2 < 9 || first + 9 == total, "item {i} is {sel} of the row");
+            assert!(first - before <= 1, "one item at a time");
+            before = first;
+            // A digit takes the item that stands there.
+            assert_eq!(o.preedit.starts_with(&o.candidates[sel]), true);
+        }
+        clear(&mut e);
+        if keys.is_empty() { en(&mut e, "con") } else { ty(&mut e, keys) };
+        let o = e.page(1).unwrap().unwrap();
+        assert_eq!(o.first as usize + o.selected.unwrap(), 9);
+        assert_eq!(e.page(-1).unwrap().unwrap().selected, None);
+        assert!(!e.page(-1).unwrap().unwrap().handled);
+    }
+}
+
+/// docs/spec/mobile-scheme.md §3: an English word and an emoji on the list go in and out as they are.
+#[test]
+fn english_words_and_emoji_between_the_chinese_ones() {
+    use KeyKind::*;
+    for (layout, hello, thanks) in [(Layout::Standard, "hello", "vuvu"), (Layout::Pinyin, "hello", "xiexie")] {
+        let mut e = engine(layout);
+        for (keys, item) in [(hello, "hello"), (thanks, "🙏")] {
+            let row = ty(&mut e, keys).candidates;
+            let at = row.iter().position(|w| w == item).unwrap_or_else(|| panic!("{item}: {row:?}"));
+            assert!(at > 0, "never the first");
+            assert_eq!(e.pick(at).unwrap().unwrap().commit, item);
+            assert_eq!(e.mobile_state(), MobileState::Idle);
+            // Enter keeps it in, Chinese follows it, and it all goes out together.
+            ty(&mut e, keys);
+            (0..at).for_each(|_| drop(key(&mut e, Tab)));
+            let o = key(&mut e, Enter);
+            assert_eq!((o.commit.as_str(), o.preedit.as_str()), ("", item));
+            ty(&mut e, keys);
+            assert_eq!(key(&mut e, Space).commit, format!("{item}{}", row[0]));
+            clear(&mut e);
+        }
+    }
+}
+
+/// A slip gives the word that was meant: ㄣ for ㄥ, and two keys in the wrong order.
+#[test]
+fn slips_still_find_the_word() {
+    let mut e = engine(Layout::Standard);
+    for (keys, word) in [("fupwu0", "晴天"), ("rupuw0", "今天")] {
+        let row = ty(&mut e, keys).candidates;
+        let at = row.iter().position(|w| w == word).unwrap_or_else(|| panic!("{word}: {row:?}"));
+        assert!(at > 0);
+        assert_eq!(e.pick(at).unwrap().unwrap().commit, word);
+        assert_eq!(e.mobile_state(), MobileState::Idle);
+    }
+}
+
+/// S3 has every character of the first syllable.
+#[test]
+fn the_expanded_list_has_the_rare_characters() {
+    for (layout, keys) in [(Layout::Standard, "u4"), (Layout::Standard, "u"), (Layout::Pinyin, "yi")] {
+        let mut e = engine(layout);
+        ty(&mut e, keys);
+        let o = key(&mut e, KeyKind::Down);
+        assert!(o.total > 100, "{keys}: {}", o.total);
+        let mut seen = std::collections::HashSet::new();
+        let (mut o, total) = (o.clone(), o.total as usize);
+        for _ in 0..total.div_ceil(45) {
+            seen.extend(o.candidates.clone());
+            o = e.page(1).unwrap().unwrap();
+        }
+        assert!(seen.len() == total && seen.contains("懿") && seen.contains("羿"), "{keys}");
+    }
+}
+
+/// What was chosen once is the first or the second the next time the same keys are typed.
+#[test]
+fn a_choice_is_first_or_second_the_next_time() {
+    for (layout, seqs) in [
+        (Layout::Standard, vec!["wu0", "vuvu", "rwwf", "vu04", "5j/ji3", "rup'wu0'", "vu04cjo4", "fupwu0", "rup'wu0'wu0'fu4"]),
+        (Layout::Pinyin, vec!["yi", "shengyin", "mingtian", "xiexie", "jintiantianqi"]),
+    ] {
+        let mut e = engine(layout);
+        e.set_learning(true);
+        for keys in seqs {
+            for at in [5, 3, 7] {
+                e.reset(ResetMode::Discard);
+                let row = ty(&mut e, keys).candidates;
+                let Some(word) = row.get(at).cloned() else { continue };
+                if !word.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
+                    continue;
+                }
+                let o = e.pick(at).unwrap().unwrap();
+                if o.commit.is_empty() {
+                    let mut left = 9;
+                    while e.mobile_state() != MobileState::Idle {
+                        let o = key(&mut e, KeyKind::Space);
+                        left -= 1;
+                        assert!(left > 0, "{keys} {word}: Space goes round at {} {:?}", o.preedit, o.candidates);
+                    }
+                }
+                let again = ty(&mut e, keys).candidates;
+                let now = again.iter().position(|w| *w == word);
+                assert!(now.is_some_and(|i| i < 2), "{keys}: {word} is at {now:?} of {again:?}");
+            }
+        }
+    }
+}
+
+/// Tab with one item sends it and is the app's, as after an English word.
+#[test]
+fn tab_with_nothing_to_choose_goes_on_to_the_app() {
+    let mut e = engine(Layout::Standard);
+    e.set_prediction(false).unwrap();
+    let o = ty(&mut e, "au/6wu0'");
+    assert_eq!(o.candidates.len(), 1, "{:?}", o.candidates);
+    let o = key(&mut e, KeyKind::Tab);
+    assert_eq!((o.handled, o.commit.as_str(), e.mobile_state()), (false, "明天", MobileState::Idle));
+}
+
+/// Any keys with parts, marks, the rolling row, learning and every Space setting: no panic, and what is highlighted stands in the composition.
+#[test]
+fn random_choices_hold_the_invariants() {
+    let special = [KeyKind::Space, KeyKind::Tab, KeyKind::Down, KeyKind::Up, KeyKind::Left, KeyKind::Right, KeyKind::Enter, KeyKind::Backspace, KeyKind::Delete, KeyKind::Home, KeyKind::Esc];
+    std::thread::scope(|s| {
+        for (layout, behavior) in [(Layout::Standard, 0), (Layout::Standard, 2), (Layout::Pinyin, 0), (Layout::Pinyin, 2)] {
+            s.spawn(move || {
+                let mut e = engine(layout);
+                e.set_learning(true);
+                e.set_mobile_scroll(true).unwrap();
+                e.set_space_behavior(behavior).unwrap().unwrap();
+                let mut x = 0x1234_5678_9abc_def1u64 ^ u64::from(behavior);
+                for n in 0..4000 {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    let r = (x >> 8) as usize;
+                    let letters: &[u8] = if layout == Layout::Pinyin { b"aeiounghzsjxtm'" } else { b"rupw0f4cl3hello5j/7" };
+                    let o = match x % 20 {
+                        0..=11 => e.key(Key::ch(letters[r % letters.len()] as char, 0)).unwrap(),
+                        12 => e.pick(r % 9).unwrap().unwrap_or_else(|| e.key(Key::new(KeyKind::Tab)).unwrap()),
+                        13 => e.page(if r % 2 == 0 { 1 } else { -1 }).unwrap().unwrap(),
+                        14 => e.key(Key::ch(',', 2)).unwrap(),
+                        _ => key(&mut e, special[r % special.len()]),
+                    };
+                    if let Some(sel) = o.selected {
+                        assert!(o.preedit.contains(&o.candidates[sel]), "key {n}: {} without {}", o.preedit, o.candidates[sel]);
+                    }
+                    assert!(o.first as usize + o.candidates.len() <= (o.total as usize).max(o.candidates.len()), "key {n}");
+                    assert_eq!(o.preedit.is_empty(), e.mobile_state() == MobileState::Idle, "key {n}");
+                }
+            });
+        }
+    });
 }

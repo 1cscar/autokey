@@ -195,7 +195,7 @@ struct SettingsPageForm: View {
             return [("空白鍵", "一聲或選字"), ("↓", "開啟候選字"), ("Enter", "送出")]
         }
         let first = model.layout == .pinyin ? [] : [(model.layout == .eten ? "5" : "'", "一聲")]
-        return [("空白鍵", "送出第一個候選字"), ("Tab", "往右選下一個"), ("1–9", "選字中直接選該編號"), ("↓", "展開更多候選字")] + first
+        return [("空白鍵", "送出第一個候選字"), ("Tab 或 →", "往右選下一個"), ("1–9", "選字中直接選該編號"), ("↓", "展開更多候選字")] + first
             + (model.shiftToggle ? [("Shift", "單按切換中文與英文")] : [])
     }
 

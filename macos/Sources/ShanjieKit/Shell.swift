@@ -143,6 +143,9 @@ public protocol CandidatePanel: AnyObject {
     var preselects: Bool { get set }
     /// A mouse click on a cell, by position in what `show` last received.
     var onSelect: ((Int) -> Void)? { get set }
+    /// docs/spec/mobile-scheme.md §8: a click on the expand mark, and one step of the wheel (1 forward, -1 back). Key scheme 3 only.
+    var onExpand: (() -> Void)? { get set }
+    var onPage: ((Int) -> Void)? { get set }
 }
 
 /// The keyboard layout. Since docs/spec/macos-shell.md §7 it is chosen in the input
@@ -933,6 +936,12 @@ public final class Shell {
     public var onOpenCandidateSettings: (() -> Void)?
     /// Holds the chosen side too (`ShiftTap.side`): read from the store at start, kept when the toggle rebuilds it, changed by `setShiftSide`.
     var shiftTap = ShiftTap()
+
+    /// docs/spec/mobile-scheme.md §11: the Caps Lock light as the last event had it. While it is lit the phone's habit types English, as macOS does when Caps
+    /// Lock switches to ABC, but with this input method's own English words.
+    var capsLit = false
+    /// Caps Lock switches only where the lone Shift does too, and only with the phone's habit; else it is macOS's key as ever.
+    var capsEnglish: Bool { capsLit && mobileOn && shiftToggleOn }
     /// docs/spec/keys-and-composition.md §9.1: which Shift key's lone tap switches (default both).
     public var shiftSide: ShiftTap.Side { shiftTap.side }
     /// docs/spec/keys-and-composition.md §8.1: the punctuation layout (default Apple Zhuyin's); sent to every engine `build()` makes and on every change.
@@ -1539,6 +1548,8 @@ public final class Shell {
         mode = layoutStore.layout.flatMap(InputMode.init(rawValue:)) ?? .standard
         build()
         panel.onSelect = { [weak self] i in self?.owner?.candidateSelected(at: i) }
+        panel.onExpand = { [weak self] in self?.owner?.expandCandidates() }
+        panel.onPage = { [weak self] delta in self?.owner?.pageCandidates(delta) }
         diag.onClear = { [weak self] in self?.flagsIntervals = [] }
     }
 
@@ -2437,6 +2448,10 @@ public final class Shell {
         if case .failed(let c) = e.setSpaceBehavior(spaceBehavior) {
             Log.shell.error("shanjie_engine_set_space_behavior failed, code \(c)")
         }
+        // And the rolling row (docs/spec/mobile-scheme.md §4), every time: the core's default is off, and only this panel draws it.
+        if case .failed(let c) = e.setMobileScroll(true) {
+            Log.shell.error("shanjie_engine_set_mobile_scroll failed, code \(c)")
+        }
         // A rebuilt engine starts with the core's default (off since S7c-2c), and load_tinylm leaves the switch alone: the shell's
         // own value is sent every time, so the core's default never decides.
         rerankSent.append(rerankOn)
@@ -2825,6 +2840,8 @@ public final class Session {
         guard event == nil || event?.type == .keyDown else { return false }
         // docs/spec/english-mixed.md §10.3: the key is handled as usual first; the window (when armed) shows after it.
         defer { shell.showEnglishNoticeIfArmed(caret: currentLineRect()) }
+        let capsWas = shell.capsEnglish
+        if let event { shell.capsLit = event.modifierFlags.contains(.capsLock) }
         shell.shiftTap.keyDown(shiftHeld: event?.modifierFlags.contains(.shift) ?? false)  // docs/spec/keys-and-composition.md §9.1: a key between Shift's press and release spoils the tap
         if claim() {
             let bundle = client.bundleIdentifier  // a synchronous IPC: read once for both
@@ -2836,6 +2853,8 @@ public final class Session {
             // starts, the app being typed in gets its keys with no activateServer, so arming only on activate never showed it.
             shell.armEnglishNotice()
         }
+        // The light changed where no event of it came here (another input method, another app): the key finds the right state.
+        if shell.capsEnglish != capsWas { capsChanged() }
         // docs/spec/english-mixed.md §11: the first typing key after the input method was activated shows which mode is on, after the key
         // is handled (so a key that starts a composition anchors the hint to the marked text), only while the toggle is still on.
         // Due after an activation or owner change (nil) or a pause of at least `modeHintIdleSeconds` (docs/spec/keys-and-composition.md §9.4), and only when
@@ -2853,6 +2872,7 @@ public final class Session {
         // Rule 1o there (docs/spec/keys-and-composition.md §9.2): Option with a key of the main block types the character the key gives without Option, as Apple
         // Zhuyin's half-width mode does (measured 2026-11-20); the shell sends it itself and eats the key.
         if let event, let handled = mobileHandle(event) { return handled }
+        if let event, let handled = capsLetter(event) { return handled }
         if shell.engineAscii && !shell.composing {
             if let event, !event.modifierFlags.contains(.option) { return asciiSpacing(event) }
             guard let event, event.modifierFlags.contains(.option), let key = Self.asciiKey(event), let c = UnicodeScalar(key.ch) else {
@@ -2931,6 +2951,9 @@ public final class Session {
     private func handleFlags(_ event: NSEvent) -> Bool {
         guard shell.shiftToggleOn else { return false }
         let flags = event.modifierFlags
+        let capsWas = shell.capsEnglish
+        shell.capsLit = flags.contains(.capsLock)
+        if shell.capsEnglish != capsWas { capsChanged() }
         let others = !flags.isDisjoint(with: [.control, .option, .command, .function])
         // The state of this Shift key from the flags: the device bits (NX_DEVICELSHIFTKEYMASK 0x2, NX_DEVICERSHIFTKEYMASK 0x4), or the
         // generic bit for an event that carries none.
@@ -2969,6 +2992,31 @@ public final class Session {
         shell.diag.record(.toggle(bundle: DiagLog.clean(bundle), english: on, hintShown: shown))
     }
 
+    /// docs/spec/mobile-scheme.md §11: Caps Lock went on (English) or off (Chinese, also in an app a lone Shift had switched to English).
+    private func capsChanged() {
+        let bundle = client.bundleIdentifier  // a synchronous IPC: read once
+        if claim() {
+            shell.diag.record(.owner(bundle: DiagLog.clean(bundle)))
+            applyProfile(bundle: bundle)
+        }
+        let on = shell.capsEnglish
+        if on && shell.composing && !shell.asciiOn { finish(mode: 2) }
+        if !on { shell.asciiApps.remove(asciiApp(bundle)) }
+        syncAscii(bundle: bundle)
+        shell.lastTypingAt = shell.idleClock()  // this hint already shows the mode
+        showCaretHint(on ? "英" : "中")
+    }
+
+    /// A letter with Caps Lock lit that no word was opened for (a terminal, 英文候選字 off): the light means English here, not capitals, so the shell types it.
+    /// Never during secure input: a password gets what the keyboard gives.
+    private func capsLetter(_ event: NSEvent) -> Bool? {
+        guard shell.capsEnglish, shell.engineAscii, !shell.composing, !shell.isSecureInput(),
+              let letter = Self.englishLetter(event, caps: true), let c = UnicodeScalar(letter.ch) else { return nil }
+        let excluded = client.bundleIdentifier.map { $0.isEmpty || CJKSpacing.asciiExcluded($0) } ?? true
+        insertCommit(letter.capital ? String(c).uppercased() : String(c), addSpacing: shell.spacingOn && !excluded)
+        return true
+    }
+
     /// docs/spec/english-mixed.md §11: a key that types: what `asciiKey` takes without Option (no Control, Option, Command or Caps Lock, one character
     /// `!` to `~`; arrow and function keys carry private-use characters, so they do not count), or a plain space.
     static func isTypingKey(_ event: NSEvent) -> Bool {
@@ -2980,7 +3028,7 @@ public final class Session {
     func syncAscii(bundle: String?) {
         // The key first: `&&` would skip it while the toggle is off, and a session activated then would never learn its `knownBundle`.
         let app = asciiApp(bundle)
-        pushAscii(shell.shiftToggleOn && shell.asciiApps.contains(app))
+        pushAscii(shell.shiftToggleOn && (shell.capsEnglish || shell.asciiApps.contains(app)))
     }
 
     /// docs/spec/keys-and-composition.md §9.2: the `asciiApps` key for a bundle ID as the caller read it. A nil or empty read (a controller whose client
@@ -3083,6 +3131,26 @@ public final class Session {
         case .failed(let c): _ = fail(c)
         }
         return true
+    }
+
+    /// docs/spec/mobile-scheme.md §8: the expand mark is the ↓ key.
+    func expandCandidates() {
+        guard panelTakesMouse else { return }
+        _ = send(ShanjieKey(kind: KeyMap.down, ch: 0, modifiers: 0))
+    }
+
+    /// One step of the wheel over the list.
+    func pageCandidates(_ delta: Int) {
+        guard panelTakesMouse, let engine = shell.engine else { return }
+        applyLearningGate(engine)
+        switch engine.page(delta > 0 ? 1 : -1) {
+        case .ok(let o): if o.handled { apply(o) }
+        case .failed(let c): _ = fail(c)
+        }
+    }
+
+    private var panelTakesMouse: Bool {
+        shell.owner === self && shell.composing && shell.mobileOn && !shell.hintShown && !(shell.predWaiting && shell.rowShown)
     }
 
     /// The input method menu (docs/spec/macos-shell.md §7).
@@ -3502,7 +3570,8 @@ public final class Session {
             } else {
                 shell.hintAnchor = nil
                 let rect: NSRect?
-                if let c = shell.lineCache, c.preedit == o.preedit, c.cursor == cursor {
+                // docs/spec/mobile-scheme.md §8: while choosing, the text shows each highlighted item in turn; the panel stays where it opened.
+                if let c = shell.lineCache, (c.preedit == o.preedit && c.cursor == cursor) || (shell.mobileOn && o.selected >= 0 && c.rect != nil) {
                     rect = c.rect
                 } else {
                     rect = client.lineRect(cursor: cursor)
