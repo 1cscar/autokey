@@ -390,6 +390,23 @@ fn percentiles(name: &str, v: &[f64]) {
     }
 }
 
+/// Brings the window to the front, which Windows may refuse a program started from behind another window; the installed text service gets no key there.
+unsafe fn take_front(top: HWND) -> bool {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    for _ in 0..20 {
+        let front = GetForegroundWindow();
+        if front == top {
+            return true;
+        }
+        let (me, other) = (GetCurrentThreadId(), GetWindowThreadProcessId(front, None));
+        let _ = AttachThreadInput(me, other, true);
+        let _ = SetForegroundWindow(top);
+        let _ = AttachThreadInput(me, other, false);
+        pump(300);
+    }
+    GetForegroundWindow() == top
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let opt = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
@@ -414,6 +431,11 @@ fn main() -> Result<()> {
         let _ = ShowWindow(top, SW_SHOWNOACTIVATE);
         let sink = Rc::new(RefCell::new(None));
         let (module, tip) = if installed {
+            if !take_front(top) {
+                println!("STOPPED another window is in front");
+                println!("HARNESS-DONE checks=0 failed=1");
+                std::process::exit(1);
+            }
             let _ = SetFocus(Some(edits[0]));
             pump(50);
             let profiles: ITfInputProcessorProfileMgr = CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;

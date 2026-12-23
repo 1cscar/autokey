@@ -388,7 +388,7 @@ class Harness : Form {
     }
 
     async Task Run() {
-        var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Path.GetTempPath(), "autokey-webview-test"));
+        var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Path.GetTempPath(), across == null ? "autokey-webview-test" : "autokey-webview-test-open")); // its own browser process: a second program in the same one gets keys without the text service until its focus moves
         await web.EnsureCoreWebView2Async(env);
         var done = new TaskCompletionSource<bool>(); web.NavigationCompleted += (s, e) => done.TrySetResult(true);
         // `frame`: an editor that redraws its own contents on each input, as web editors do. `search`: Enter sends, as a chat box does.
