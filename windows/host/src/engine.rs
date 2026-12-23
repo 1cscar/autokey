@@ -1200,6 +1200,8 @@ unsafe fn apply_active_setters_raw(e: *mut ShanjieEngine, s: &Settings) -> bool 
             && snap(|o| core_ffi::shanjie_engine_set_rerank_level(e, level, o))
             && snap(|o| core_ffi::shanjie_engine_set_prediction(e, pred, o))
             && snap(|o| core_ffi::shanjie_engine_set_candidate_vertical(e, vertical, o))
+            // docs/spec/mobile-scheme.md §4: the row rolls; the vertical list turns by pages. Only key scheme 3 reads it.
+            && snap(|o| core_ffi::shanjie_engine_set_mobile_scroll(e, 1 - vertical, o))
             && snap(|o| core_ffi::shanjie_engine_set_fuzzy(e, fuzzy, o))
             && snap(|o| core_ffi::shanjie_engine_set_tone3(e, tone3, o))
             && snap(|o| core_ffi::shanjie_engine_set_abbreviation(e, abbr, o))
@@ -1351,6 +1353,7 @@ unsafe fn apply_changed_setters_raw(e: *mut ShanjieEngine, old: &Settings, new: 
         }
         if old.candidate_vertical != new.candidate_vertical {
             let _ = snap(|o| core_ffi::shanjie_engine_set_candidate_vertical(e, u32::from(new.candidate_vertical), o));
+            let _ = snap(|o| core_ffi::shanjie_engine_set_mobile_scroll(e, u32::from(!new.candidate_vertical), o));
         }
         let old_fuzzy = old.fuzzy_flags & settings::FUZZY_ALL_MASK;
         let new_fuzzy = new.fuzzy_flags & settings::FUZZY_ALL_MASK;

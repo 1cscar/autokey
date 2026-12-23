@@ -956,7 +956,7 @@ impl HostSession {
 ///   widened addition (and `unfinished_span_utf16_len == 0` requires `unfinished_span_utf16_start == 0`);
 /// - empty candidates: `candidate_selected == -1 && candidate_first == 0 && candidate_total == 0 && candidate_columns == 0`;
 /// - passive prediction row (`candidate_selected == -1 && !candidates.is_empty()`):
-///   `candidates.len() <= 9 && candidate_first == 0 && candidate_total == candidates.len() as u32 && candidate_columns == 0 && (candidate_vertical == 0 || candidate_vertical == 2) && !preedit.is_empty() && candidates.iter().all(|c| cand_ok(c))`;
+///   `candidates.len() <= 9 && candidate_first == 0 && candidate_total == candidates.len() as u32 (key scheme 3's row, `ui_state == 1`: at least that, the whole list) && candidate_columns == 0 && (candidate_vertical == 0 || candidate_vertical == 2) && !preedit.is_empty() && candidates.iter().all(|c| cand_ok(c))`;
 /// - open window / entered prediction row (`candidate_selected >= 0`):
 ///   `0 <= candidate_selected < candidates.len()`, `!preedit.is_empty()`, `u64(candidate_first) + candidates.len() <= u64(candidate_total)`, and `cand_ok` on every candidate;
 /// - any other negative `candidate_selected < -1` is rejected.
@@ -992,7 +992,7 @@ pub fn out_ok(o: &Out) -> bool {
     if o.candidate_selected == -1 {
         return n <= 9
             && o.candidate_first == 0
-            && o.candidate_total == n as u32
+            && (o.candidate_total == n as u32 || (o.ui_state == 1 && o.candidate_total > n as u32))
             && o.candidate_columns == 0
             && (o.candidate_vertical == 0 || o.candidate_vertical == 2)
             && !o.preedit.is_empty()
@@ -1001,6 +1001,14 @@ pub fn out_ok(o: &Out) -> bool {
     // Any negative number other than -1 fails conversion.
     let Ok(sel) = usize::try_from(o.candidate_selected) else { return false };
     sel < n && !o.preedit.is_empty() && u64::from(o.candidate_first) + n as u64 <= u64::from(o.candidate_total) && o.candidates.iter().all(|c| cand_ok(c))
+}
+
+/// What a text service of another build of the same `PROTO` is sent (docs/spec/windows-tip.md §6.16): up to 0.3.3, `out_ok` took a row nobody entered
+/// only with `candidate_total == candidates.len()`, so it gets that, and no expand button, as before.
+pub fn for_another_build(o: &mut Out) {
+    if o.candidate_selected == -1 {
+        o.candidate_total = o.candidates.len() as u32;
+    }
 }
 
 /// The client's checks of the `Out` inside a `Polled` snapshot, beyond `out_ok` (WIN-W1 §1.2):
@@ -1551,6 +1559,20 @@ mod tests {
         pred_col.candidate_vertical = 0;
         pred_col.candidate_columns = 3;
         assert!(!out_ok(&pred_col), "passive pred row columns != 0");
+        // Key scheme 3's row counts the whole list (docs/spec/mobile-scheme.md §4); a program of another build gets the count it knows.
+        let mut row = pred.clone();
+        (row.candidate_vertical, row.candidate_total) = (0, 30);
+        assert!(!out_ok(&row), "only key scheme 3 counts the whole list");
+        row.ui_state = 1;
+        assert!(out_ok(&row));
+        row.candidate_total = 1;
+        assert!(!out_ok(&row), "never less than it shows");
+        row.candidate_total = 30;
+        for_another_build(&mut row);
+        assert!(row.candidate_total == 2 && out_ok(&row));
+        (row.candidate_selected, row.candidate_total) = (0, 30);
+        for_another_build(&mut row);
+        assert_eq!(row.candidate_total, 30);
         // snapshot_ok allows passive prediction row.
         let mut snap_pred = snapshot();
         snap_pred.candidates = vec![w("明天")];

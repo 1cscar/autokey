@@ -1006,7 +1006,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         }
                         let (next_accum, page_delta) = candlayout::wheel_step(st.wheel_accum, delta_raw);
                         st.wheel_accum = next_accum;
-                        let d = page_delta?;
+                        // Nothing is before the first page of a row nobody entered.
+                        let d = page_delta.filter(|&d| d > 0 || !st.passive)?;
                         st.on_action.clone().map(|cb| (cb, CandAction::Page(d)))
                     })
                 });
@@ -1409,6 +1410,24 @@ unsafe fn draw_controls_and_scroll(
     }
 }
 
+/// docs/spec/mobile-scheme.md §8: the list goes on, so what is drawn in `r` goes over into the window's colour towards the right.
+///
+/// # Safety
+/// `rt` is inside an active `BeginDraw`..`EndDraw` block and `brush` belongs to `rt`.
+#[cfg(windows)]
+unsafe fn draw_fade(rt: &ID2D1DCRenderTarget, brush: &ID2D1SolidColorBrush, theme: &Theme, r: Rect) {
+    let w = (r.right - r.left).max(1);
+    for x in 0..w {
+        let veil = D2D1_COLOR_F { a: 0.8 * (x + 1) as f32 / w as f32, ..color(theme.window) };
+        let column = Rect { left: r.left + x, right: r.left + x + 1, ..r };
+        // SAFETY: caller contract.
+        unsafe {
+            brush.SetColor(&veil);
+            rt.FillRectangle(&rect_f(column), brush);
+        }
+    }
+}
+
 /// Renders one `CandLayout` (any of the 4 candidate window geometries) into a fresh `Frame`.
 #[cfg(windows)]
 fn draw_cand_layout(
@@ -1421,6 +1440,7 @@ fn draw_cand_layout(
     number_format: &IDWriteTextFormat,
     selected: Option<usize>,
     hover: Option<HitTarget>,
+    fade: Option<usize>,
     theme: &Theme,
     props: &D2D1_RENDER_TARGET_PROPERTIES,
     opts: D2D1_DRAW_TEXT_OPTIONS,
@@ -1467,6 +1487,9 @@ fn draw_cand_layout(
                 rt.DrawTextLayout(origin(cell.text_x as f32, cell.text_top as f32), l, &brush, opts);
             }
         }
+        if let Some(cell) = fade.and_then(|i| layout_data.cells.get(i)) {
+            draw_fade(&rt, &brush, theme, cell.block);
+        }
         draw_controls_and_scroll(&rt, &brush, theme, m, mode, &layout_data.controls, &layout_data.scroll, hover);
         rt.EndDraw(None, None).ok()?;
     }
@@ -1496,6 +1519,8 @@ fn draw_mode(
         (true, true) => &MOBILE_LIGHT,
         (true, false) => &MOBILE_DARK,
     });
+    // A contrast theme keeps every candidate as it is.
+    let fade = if contrast.is_none() { footer.fading_cell(items.len().min(MAX_VISIBLE_ROWS), selected) } else { None };
     let (text_format, number_format) = formats(dw, m)?;
     let props = D2D1_RENDER_TARGET_PROPERTIES {
         r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
@@ -1533,7 +1558,7 @@ fn draw_mode(
             for (i, cell) in cl.cells.iter().enumerate() {
                 layouts[i] = layout(dw, &slice[i], &text_format, cell.text_w, cell.text_h)?;
             }
-            let frame = draw_cand_layout(d2d, dw, m, mode, &cl, &layouts, &number_format, selected, hover, theme, &props, opts)?;
+            let frame = draw_cand_layout(d2d, dw, m, mode, &cl, &layouts, &number_format, selected, hover, None, theme, &props, opts)?;
             Some((frame, cl.regions))
         }
         Mode::VerticalCandExpand => {
@@ -1551,7 +1576,7 @@ fn draw_mode(
                 .enumerate()
                 .map(|(i, cell)| layout(dw, &slice[i], &text_format, cell.text_w, cell.text_h))
                 .collect::<Option<_>>()?;
-            let frame = draw_cand_layout(d2d, dw, m, mode, &cl, &layouts, &number_format, selected, hover, theme, &props, opts)?;
+            let frame = draw_cand_layout(d2d, dw, m, mode, &cl, &layouts, &number_format, selected, hover, None, theme, &props, opts)?;
             Some((frame, cl.regions))
         }
         Mode::HorizontalCand => {
@@ -1583,7 +1608,7 @@ fn draw_mode(
                     layouts[i] = layout(dw, &slice[i], &text_format, cell.text_w, cell.text_h)?;
                 }
             }
-            let frame = draw_cand_layout(d2d, dw, m, mode, &cl, &layouts, &number_format, selected, hover, theme, &props, opts)?;
+            let frame = draw_cand_layout(d2d, dw, m, mode, &cl, &layouts, &number_format, selected, hover, fade, theme, &props, opts)?;
             Some((frame, cl.regions))
         }
         Mode::HorizontalCandExpand => {
@@ -1601,7 +1626,7 @@ fn draw_mode(
                 .enumerate()
                 .map(|(i, cell)| layout(dw, &slice[i], &text_format, cell.text_w, cell.text_h))
                 .collect::<Option<_>>()?;
-            let frame = draw_cand_layout(d2d, dw, m, mode, &cl, &layouts, &number_format, selected, hover, theme, &props, opts)?;
+            let frame = draw_cand_layout(d2d, dw, m, mode, &cl, &layouts, &number_format, selected, hover, None, theme, &props, opts)?;
             Some((frame, cl.regions))
         }
         Mode::VerticalPred => {
@@ -1718,7 +1743,7 @@ fn draw_mode(
                 layouts.push(l);
             }
             let entered = selected.is_some();
-            let (width, height, hcells) = candlayout::layout_horizontal(m, &raw_widths, entered, work_w);
+            let (width, height, hcells, controls) = candlayout::layout_horizontal_row(m, &raw_widths, entered, footer, work_w);
             for (i, hc) in hcells.iter().enumerate() {
                 if raw_widths[i] > hc.text_w {
                     layouts[i] = layout(dw, &visible[i], &text_format, hc.text_w, m.block_h)?;
@@ -1766,9 +1791,14 @@ fn draw_mode(
                     brush.SetColor(&color(if on && !pre { theme.selected_text } else { theme.text }));
                     rt.DrawTextLayout(origin(hc.text_x as f32, top), &layouts[i], &brush, opts);
                 }
+                if let Some(cell) = fade.and_then(|i| hcells.get(i)) {
+                    draw_fade(&rt, &brush, theme, cell.block);
+                }
+                draw_controls_and_scroll(&rt, &brush, theme, m, mode, &controls, &ScrollDotsLayout::default(), hover);
                 rt.EndDraw(None, None).ok()?;
             }
-            let regions = hcells.into_iter().enumerate().map(|(i, c)| HitRegion { rect: c.block, target: HitTarget::Item(i) }).collect();
+            let mut regions: Vec<HitRegion> = hcells.into_iter().enumerate().map(|(i, c)| HitRegion { rect: c.block, target: HitTarget::Item(i) }).collect();
+            regions.extend(controls.expand.map(|rect| HitRegion { rect, target: HitTarget::Expand }));
             Some((frame, regions))
         }
     }
@@ -1979,7 +2009,7 @@ fn show_inner(v: &Show, on_action: Option<ActionCb>) -> bool {
         return false;
     };
     let (x, y) = if m.mobile {
-        let (at, a) = candlayout::place_anchored(anchor, size, &m, comp, frame.w, frame.h, work);
+        let (at, a) = candlayout::place_anchored(anchor, size, &m, comp, frame.w, frame.h, work, v.selected.is_some(), !v.needs_layout_retry);
         ANCHOR.with(|c| c.set((session, Some(a))));
         at
     } else {
@@ -1989,7 +2019,7 @@ fn show_inner(v: &Show, on_action: Option<ActionCb>) -> bool {
         return false;
     }
     let passive = matches!(v.mode, Mode::VerticalPred | Mode::HorizontalPred) && v.selected.is_none();
-    let multi_page = v.mode.is_candidate_window() && footer.multi_page;
+    let multi_page = footer.wheel_turns(v.mode, v.key_scheme, v.selected, v.items.len(), v.candidate_total);
     let hover_snap = HoverSnap {
         items: v.items.clone(),
         readings: v.readings.clone(),
@@ -2506,6 +2536,30 @@ mod tests {
         destroy();
     }
 
+    /// docs/spec/mobile-scheme.md §8: key scheme 3's row before anything is highlighted: the expand button is ↓, the wheel turns on and never back.
+    #[cfg(windows)]
+    #[test]
+    fn the_row_of_key_scheme_3_expands_and_turns_before_anything_is_highlighted() {
+        let actions: Rc<RefCell<Vec<CandAction>>> = Rc::default();
+        let log = actions.clone();
+        let cb: ActionCb = Rc::new(move |a| log.borrow_mut().push(a));
+        let mut v = sample_show(Mode::HorizontalPred, 9, 30);
+        (v.selected, v.key_scheme) = (None, 3);
+        assert!(show_with_action(&v, Some(cb)));
+        let (hwnd, _) = window_for_test().expect("the window");
+        let r = STATE.with(|s| s.borrow().as_ref().unwrap().regions.iter().find(|r| r.target == HitTarget::Expand).map(|r| r.rect)).expect("the expand button");
+        let at = make_lparam(((r.left + r.right) / 2) as i16, ((r.top + r.bottom) / 2) as i16);
+        // SAFETY: messages to this thread's own window.
+        unsafe {
+            let _ = SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(0)), Some(at));
+            let _ = SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(at));
+            let _ = SendMessageW(hwnd, WM_MOUSEWHEEL, Some(make_wheel_wparam(120)), Some(LPARAM(0)));
+            let _ = SendMessageW(hwnd, WM_MOUSEWHEEL, Some(make_wheel_wparam(-120)), Some(LPARAM(0)));
+        }
+        assert_eq!(*actions.borrow(), [CandAction::Expand { vertical: false }, CandAction::Page(1)]);
+        destroy();
+    }
+
     /// What drawing key scheme 3's windows costs, by hand.
     #[cfg(windows)]
     #[test]
@@ -2518,7 +2572,7 @@ mod tests {
             let mut t: Vec<f64> = (0..300)
                 .map(|_| {
                     let at = std::time::Instant::now();
-                    draw_mode(&d2d, &dw, &m, mode, &items[..n], &[], sel, None, FooterSpec::from_parts(mode, 0, n as u32, 3, true), true, 1920, 1040).expect("a frame");
+                    draw_mode(&d2d, &dw, &m, mode, &items[..n], &[], sel, None, FooterSpec::from_parts(mode, 0, 45, 3, true), true, 1920, 1040).expect("a frame");
                     at.elapsed().as_secs_f64() * 1e3
                 })
                 .collect();
@@ -2551,7 +2605,7 @@ mod tests {
                 for (mode, n, sel) in [(Mode::HorizontalPred, 9, None), (Mode::HorizontalCand, 9, Some(1)), (Mode::HorizontalCandExpand, 24, Some(10)), (Mode::VerticalPred, 9, None), (Mode::VerticalPred, 9, Some(1))] {
                     let items: Vec<Vec<u16>> = (0..n).map(item).collect();
                     let readings: Vec<Vec<u16>> = if mode == Mode::VerticalPred { (0..n).map(|_| "ㄇㄧㄥˊ ㄊㄧㄢ".encode_utf16().collect()).collect() } else { Vec::new() };
-                    let footer = FooterSpec::from_parts(mode, 0, if mode == Mode::HorizontalPred { 9 } else { 24 }, 3, true);
+                    let footer = FooterSpec::from_parts(mode, 0, if mode == Mode::VerticalPred { 9 } else { 24 }, 3, true);
                     let (f, _) = draw_mode(&d2d, &dw, &m, mode, &items, &readings, sel, None, footer, light, 1920, 1040).expect("a frame");
                     if x + f.w > w {
                         (x, y) = (10, y + tallest + 8);

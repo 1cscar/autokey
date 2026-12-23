@@ -3975,3 +3975,57 @@ fn a_mode_change_rebuilds_into_the_new_mode_and_keeps_it() {
     // SAFETY: as above.
     unsafe { shanjie_core::ffi::shanjie_engine_free(e) };
 }
+
+/// docs/spec/mobile-scheme.md §4 and §8: under key scheme 3 the row rolls with two items in sight after the highlighted one, says how long the list is
+/// before anything is highlighted, turns with the wheel from there, and follows `CandidateVertical`. Every answer passes the client's checks.
+#[test]
+fn the_row_of_key_scheme_3_rolls_and_counts_the_whole_list() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    installed();
+    quiet();
+    let page = |me: Owner, delta: i8| match engine::page_with_auth(me, delta, engine::LearnAuth { write: false, read: false }) {
+        Answer::Out(o) => {
+            check(o.ran && !o.core_error && proto::out_ok(&o), "a usable Out");
+            o
+        }
+        _ => fail("the page was not answered"),
+    };
+    let mut s = Settings { key_scheme: 3, abbreviation: true, prediction: true, candidate_vertical: false, ..Settings::default() };
+    engine::apply_settings_in_place(&s);
+    let me = owner(1);
+    let row = type_keys(me, "a");
+    check(row.ui_state == 1 && row.candidate_selected == -1 && row.candidates.len() == 9 && row.candidate_total > 9, "S1 counts the whole list");
+    check(!page(me, -1).handled, "nothing is before the first page");
+    // Item by item: the row starts to roll at the eighth place.
+    for i in 1..row.candidate_total as i32 {
+        let o = key(me, kind(13));
+        let (first, total) = (o.candidate_first as i32, o.candidate_total as i32);
+        check(first + o.candidate_selected == i, "Tab goes one on");
+        check(first == (i - 6).clamp(0, total - 9), "two more stay in sight until the list ends");
+        check(o.candidates.len() == 9 && o.candidate_columns == 0, "nine cells in one row");
+    }
+    // S1 again, and the wheel from there.
+    check(key(me, kind(6)).candidate_selected == -1, "Esc goes back to S1");
+    let on = page(me, 1);
+    check(on.handled && on.ui_state == 2 && on.candidate_first as i32 + on.candidate_selected == 9.min(on.candidate_total as i32 - 1), "the wheel turns S1");
+    check(key(me, kind(6)).candidate_selected == -1, "Esc goes back to S1");
+    // The expand button is the Down key.
+    let grid = key(me, kind(10));
+    check(grid.ui_state == 3 && grid.candidate_columns == 9 && grid.candidate_selected == 0, "Down opens the grid from S1");
+    engine::release(me);
+    // The vertical list turns by pages of nine, and changes over while the engine lives.
+    s.candidate_vertical = true;
+    engine::apply_settings_in_place(&s);
+    let me = owner(2);
+    let list = type_keys(me, "a");
+    check(list.candidate_vertical == 2 && list.candidate_total == list.candidates.len() as u32, "the vertical list counts what it shows");
+    let mut o = list;
+    for _ in 0..8 {
+        o = key(me, kind(13));
+    }
+    check(o.candidate_first == 0 && o.candidate_selected == 8, "the vertical list does not roll");
+    engine::release(me);
+    // Under the other key schemes nothing rolls.
+    restore_test_baseline();
+    idle();
+}

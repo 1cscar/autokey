@@ -347,7 +347,7 @@ DLL 在 App 自己的程序裡畫候選窗與即時預測列（Win32 layered pop
     3. `HorizontalCand`（`vertical == 0, columns == 0, selected >= 0`）：橫排 1×9 單列，含 1–9 編號、選取底色與右側控制列（多頁 ◀▶、展開 ▼、設定齒輪）。
     4. `HorizontalCandExpand`（`vertical == 0, columns == 9, selected >= 0`）：橫排 5×9 展開網格（最多 45 項，目前列顯示 1–9）與底部列（◀▶ 與設定齒輪）及右側捲動點。
     5. `VerticalPred`（`vertical == 2`）：直排預測列（被動首格 `⇥`、已進入 1–9）。
-    6. `HorizontalPred`（`vertical == 0, selected == -1`）：橫排被動預測列（首格 `⇥`）。
+    6. `HorizontalPred`（`vertical == 0, selected == -1`）：橫排被動預測列（首格 `⇥`）。習慣 3 有更多候選時列尾另有展開鈕（`docs/spec/mobile-scheme.md` §8）。
   - **英文段斷開提示（「空白：英文斷開」）**：`should_show_break_hint(&out, ascii_mode)`（即 `!ascii_mode && candidates.is_empty() && english_run_utf16_len > 0`；英數模式 `set_ascii(1)` 抑制不顯示）且通過統一 `privacy_gate` 的 `blocks_hint()` 閘門（排除 `PASSWORD_OR_PIN`、`ES_PASSWORD`、`FAIL_CLOSED`，同時對 `RichEditNonPassword` 放行初始 `GetValue` `E_FAIL`）時，以單行純文字提示浮窗顯示（經 `Presentation<PopupShow>` 呈現，不改變 `page_keys_open`／`sel_open`），並於顯示時立即取消延遲隱藏計時器、結束任何作用中 `UIElement`（`uielem::end_active()`）與歸零 D2D 互動快取，使滑鼠移動、點擊與滾輪事件在提示列上被忽略；組字結束、打開候選窗或出現預測列時自動隱藏或切換。
   - **中英／簡繁模式提示浮窗（`modehint.rs`）**：無焦點分層視窗（`WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT`），採善解朱紅印章風格（淺色 `#B83A2E`／深色 `#D4553F`：中文為實心朱紅印章配白字「中」，英文為 2-DIP 朱紅框線配淺暖白／深暖炭底與朱紅字「英」，與微軟注音黑白／藍字清楚區隔；另以封閉 API `show_simplified(target, simplified)` 與編譯期常數 `GLYPH_SIMPLIFIED = 0x7C21`「簡」／`GLYPH_TRADITIONAL = 0x7E41`「繁」重用實心朱紅印章樣式 `seal_style(false, light)` 供 `Ctrl+Alt+G` 顯示簡繁切換提示，絕不開放任意 `u16` 字元介面以符合 R2／S11），以 `WM_TIMER` 於 1.0 秒後自動隱藏；在 `ShiftToggle = true` 且非組字時另配合 `IdleModeHintTracker`（比照 Mac 版 `keys-and-composition.md` §9.4，於換視窗／切焦點後或同文件停打 ≥ 30,000 ms 後首鍵顯示一次，剛切換顯示過不重複）；以統一 `privacy_gate::sample_context(...).blocks_hint()` 與 `appinfo::process_info()` 抑制 `PASSWORD_OR_PIN`、`ES_PASSWORD`、`FAIL_CLOSED` 與 10 個密碼管理器（同時對 `RichEditNonPassword` 放行初始 `GetValue` `E_FAIL`）；`DllCanUnloadNow` 於 `modehint::attempted()` 為真時回傳 `S_FALSE`，`Deactivate` 時銷毀視窗。
 - **密碼／PIN 與私密欄位閘門**：
@@ -1136,6 +1136,7 @@ Windows 可能載著一個不在使用者清單上的輸入法。量到：系統
 升級後，原本就開著的 App 還載著舊的 DLL，連的是新的常駐程序。DLL 在 `Welcome.build_hash` 和自己的不同時會把介面降級（`client.rs` 的 `sanitize_mismatched_config`、`sanitize_mismatched_out`）：手機式的候選窗與單按 Shift 都關掉，直到 App 重開。量到：0.3.2 升級到 0.3.3 之後，先前開著的 App 打得出注音但沒有候選窗。
 
 - 常駐程序在 `Welcome` 把 `Hello` 的 `build_hash` 原樣送回，所以 `PROTO` 相同就當成同一版，已經裝在使用者電腦上的舊 DLL 也適用。
+- 例外由常駐程序換回舊的意思：習慣 3 在 S1 的 `candidate_total` 是整份清單的數量，舊 DLL 的 `out_ok` 只收等於顯示數量的，所以 `build_hash` 不同的連線送出前改回顯示的數量（`proto::for_another_build`）。
 - 因此**格式或欄位的意思一改，就必須提高 `PROTO`**；`PROTO` 不同的照舊收到 `Refuse { 1 }`，那個 App 要重開。
 
 ## 7. 設定程式（`windows/settings` + `windows/settings-ui`，`shanjie-settings.exe`）

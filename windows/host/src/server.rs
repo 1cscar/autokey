@@ -902,6 +902,13 @@ fn serve(p: &Pipe, conn: u64, sctx: &ServerCtx) {
     if !send(p, seq, &ServerMsg::Welcome { build_hash, config: client_config_for(&client) }) {
         return;
     }
+    let another_build = build_hash != proto::BUILD_HASH;
+    let out = |mut o: proto::Out| {
+        if another_build {
+            proto::for_another_build(&mut o);
+        }
+        ServerMsg::Out(o)
+    };
     // F2/F3/F6/F7: derive per-connection base learning read/write authority strictly from verified client token;
     // `ClientMsg::Key.allow_learning`, `Pick.allow_learning`, `SetAscii.allow_learning` (and `g.ctx_allow_learning` for `Pick`/`Page`)
     // may only narrow write authority, never widen it.
@@ -915,7 +922,7 @@ fn serve(p: &Pipe, conn: u64, sctx: &ServerCtx) {
                 let auth = LearnAuth { write: may_learn_write && allow_learning, read: may_learn_read };
                 let sanitized = proto::Key { modifiers: startup::sanitize_modifiers(key.modifiers), ..key };
                 let m = match engine::key_with_context_and_auth(Owner { conn, ctx }, sanitized, policy, &left_context, auth) {
-                    Answer::Out(o) => ServerMsg::Out(o),
+                    Answer::Out(o) => out(o),
                     Answer::Busy => ServerMsg::Busy,
                     Answer::NotReady => ServerMsg::NotReady,
                 };
@@ -928,7 +935,11 @@ fn serve(p: &Pipe, conn: u64, sctx: &ServerCtx) {
                 }
             }
             Accept::Msg(seq, ClientMsg::Poll { ctx, snap }) => {
-                if !send(p, seq, &ServerMsg::Polled(engine::poll(Owner { conn, ctx }, snap))) {
+                let mut polled = engine::poll(Owner { conn, ctx }, snap);
+                if let (true, proto::PollResult::Snapshot { out, .. }) = (another_build, &mut polled.what) {
+                    proto::for_another_build(out);
+                }
+                if !send(p, seq, &ServerMsg::Polled(polled)) {
                     return;
                 }
             }
@@ -941,7 +952,7 @@ fn serve(p: &Pipe, conn: u64, sctx: &ServerCtx) {
                 // PROTO 10: the client's flag only narrows the token's gate (the text service sends `true`).
                 let auth = LearnAuth { write: may_learn_write && allow_learning, read: may_learn_read };
                 let m = match engine::pick_with_auth(Owner { conn, ctx }, index, auth) {
-                    Answer::Out(o) => ServerMsg::Out(o),
+                    Answer::Out(o) => out(o),
                     Answer::Busy => ServerMsg::Busy,
                     Answer::NotReady => ServerMsg::NotReady,
                 };
@@ -953,7 +964,7 @@ fn serve(p: &Pipe, conn: u64, sctx: &ServerCtx) {
             Accept::Msg(seq, ClientMsg::Page { ctx, delta }) => {
                 let auth = LearnAuth { write: may_learn_write, read: may_learn_read };
                 let m = match engine::page_with_auth(Owner { conn, ctx }, delta, auth) {
-                    Answer::Out(o) => ServerMsg::Out(o),
+                    Answer::Out(o) => out(o),
                     Answer::Busy => ServerMsg::Busy,
                     Answer::NotReady => ServerMsg::NotReady,
                 };
@@ -969,7 +980,7 @@ fn serve(p: &Pipe, conn: u64, sctx: &ServerCtx) {
                         if !o.core_error && !o.took_over {
                             diag::record_ascii(if on { "ascii_on" } else { "ascii_off" });
                         }
-                        ServerMsg::Out(o)
+                        out(o)
                     }
                     Answer::Busy => ServerMsg::Busy,
                     Answer::NotReady => ServerMsg::NotReady,

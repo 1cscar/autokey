@@ -164,6 +164,8 @@ pub struct FooterSpec {
     pub show_settings: bool,
     pub page_index: usize,
     pub page_count: usize,
+    /// Key scheme 3's single row: the list goes on past the last cell, which fades out to the right (docs/spec/mobile-scheme.md §8).
+    pub more_right: bool,
 }
 
 impl FooterSpec {
@@ -180,10 +182,27 @@ impl FooterSpec {
         let can_expand = match mode {
             Mode::VerticalCand => key_scheme == 1 && total > 9,
             Mode::HorizontalCand => total > 9,
+            // Key scheme 3 before anything is highlighted: `candidate_total` is the whole list's then too (`set_mobile_scroll`).
+            Mode::HorizontalPred => key_scheme == 3 && total > 9,
             _ => false,
         };
         let arrows_vertical = matches!(mode, Mode::VerticalCand);
-        Self { multi_page, arrows_vertical, can_expand, show_settings, page_index, page_count }
+        let more_right = key_scheme == 3 && matches!(mode, Mode::HorizontalPred | Mode::HorizontalCand) && total > (candidate_first as usize).saturating_add(9);
+        Self { multi_page, arrows_vertical, can_expand, show_settings, page_index, page_count, more_right }
+    }
+
+    /// The cell that fades out, of `shown` cells; never the highlighted one.
+    pub fn fading_cell(&self, shown: usize, selected: Option<usize>) -> Option<usize> {
+        shown.checked_sub(1).filter(|&last| self.more_right && selected != Some(last))
+    }
+
+    /// Whether the wheel turns the list. Key scheme 3 turns every list that has more than it shows, before anything is highlighted too; its vertical
+    /// list does not say then how many there are, so nine rows are taken for more to come (the core answers when there are none).
+    pub fn wheel_turns(&self, mode: Mode, key_scheme: u8, selected: Option<usize>, shown: usize, total: u32) -> bool {
+        if key_scheme == 3 {
+            return total as usize > shown || (mode == Mode::VerticalPred && selected.is_none() && shown == 9);
+        }
+        mode.is_candidate_window() && self.multi_page
     }
 }
 
@@ -283,7 +302,9 @@ pub struct Anchor {
     pub size: SizeClass,
     left: i32,
     above: bool,
-    line_top: i32,
+    line: Rect,
+    /// `line` is what the app said, not a guess that is asked for again (`Show::needs_layout_retry`).
+    sure: bool,
     work: Rect,
 }
 
@@ -295,10 +316,15 @@ pub fn anchored_size(prev: Option<Anchor>, line: Rect, dpi: u32, setting: u8) ->
 /// Key scheme 3's place: the first candidate's text above or below where the symbols begin, 4 px off the line. The side is chosen for `tallest`, the
 /// grid's height, so opening the grid never moves the window across the line. Left edge and side hold until the composition goes to another
 /// line or monitor.
-pub fn place_anchored(prev: Option<Anchor>, size: SizeClass, m: &Metrics, line: Rect, w: i32, h: i32, work: Rect) -> ((i32, i32), Anchor) {
+///
+/// While `choosing` (an item is highlighted) the line is the one choosing began on: the composition shows the highlighted item then, so its length, its
+/// wrapping and the height of its font change with every step, and the window must not follow them. `sure`: `line` is what the app said, not a guess.
+#[allow(clippy::too_many_arguments)]
+pub fn place_anchored(prev: Option<Anchor>, size: SizeClass, m: &Metrics, line: Rect, w: i32, h: i32, work: Rect, choosing: bool, sure: bool) -> ((i32, i32), Anchor) {
+    let (line, sure) = prev.filter(|a| choosing && a.sure && a.work == work).map_or((line, sure), |a| (a.line, true));
     let gap = m.line_gap;
     let half = line.bottom.saturating_sub(line.top).max(2) / 2;
-    let held = prev.filter(|a| a.work == work && a.line_top.saturating_sub(line.top).abs() < half);
+    let held = prev.filter(|a| a.work == work && a.line.top.saturating_sub(line.top).abs() < half);
     let tallest = m.height_with_footer(5).max(h);
     let (left, above) = held.map_or_else(
         || {
@@ -311,7 +337,7 @@ pub fn place_anchored(prev: Option<Anchor>, size: SizeClass, m: &Metrics, line: 
     let y = if above { line.top.saturating_sub(gap).saturating_sub(h) } else { line.bottom.saturating_add(gap) };
     let y = y.min(work.bottom.saturating_sub(h)).max(work.top);
     let x = left.min(work.right.saturating_sub(w)).max(work.left);
-    ((x, y), Anchor { size, left, above, line_top: line.top, work })
+    ((x, y), Anchor { size, left, above, line, sure, work })
 }
 
 /// Clamps frame dimensions to `[1..=min(work, MAX_FRAME_DIM)]` (W8-07).
@@ -728,29 +754,67 @@ pub fn layout_vertical_expand(m: &Metrics, count: usize, selected: Option<usize>
     CandLayout { width, height, cells, controls, scroll, regions }
 }
 
+/// The buttons right of a single row: ◀▶ (when `multi_page`), expand (when `can_expand`), settings (when `show_settings`).
+/// Key scheme 3's row has the expand button alone (docs/spec/mobile-scheme.md §8): Tab and the wheel move on, and the grid has the rest.
+fn inline_footer(m: &Metrics, footer: FooterSpec) -> FooterSpec {
+    FooterSpec { multi_page: footer.multi_page && !m.mobile, show_settings: footer.show_settings && !m.mobile, ..footer }
+}
+
+/// The width of those buttons with the divider in front of them; 0 without buttons. `footer` is `inline_footer`'s, here and below.
+fn inline_controls_w(m: &Metrics, footer: FooterSpec) -> i32 {
+    let btn_count: i32 = (if footer.multi_page { 2 } else { 0 }) + i32::from(footer.can_expand) + i32::from(footer.show_settings);
+    if btn_count == 0 {
+        return 0;
+    }
+    m.horiz_cell_gap
+        .saturating_add(m.footer_divider_h)
+        .saturating_add(m.horiz_cell_gap)
+        .saturating_add(m.footer_btn_w.saturating_mul(btn_count))
+        .saturating_add(m.footer_btn_gap.saturating_mul(btn_count.saturating_sub(1)))
+}
+
+fn inline_controls(m: &Metrics, footer: FooterSpec, cells_right: i32, height: i32) -> ControlsLayout {
+    let mut controls = ControlsLayout { arrows_vertical: false, ..Default::default() };
+    if inline_controls_w(m, footer) == 0 {
+        return controls;
+    }
+    let inset = m.inset();
+    let div_x = cells_right.saturating_add(m.horiz_cell_gap);
+    controls.divider = Some(Rect {
+        left: div_x,
+        top: inset,
+        right: div_x.saturating_add(m.footer_divider_h),
+        bottom: height.saturating_sub(inset),
+    });
+    let btn_top = inset.saturating_add((m.block_h.saturating_sub(m.footer_btn_h)) / 2);
+    let btn_bottom = btn_top.saturating_add(m.footer_btn_h);
+    let mut bx = div_x.saturating_add(m.footer_divider_h).saturating_add(m.horiz_cell_gap);
+    let mut button = || {
+        let r = Rect { left: bx, top: btn_top, right: bx.saturating_add(m.footer_btn_w), bottom: btn_bottom };
+        bx = r.right.saturating_add(m.footer_btn_gap);
+        r
+    };
+    if footer.multi_page {
+        controls.prev = Some((button(), true));
+        controls.next = Some((button(), true));
+    }
+    if footer.can_expand {
+        controls.expand = Some(button());
+    }
+    if footer.show_settings {
+        controls.settings = Some(button());
+    }
+    controls
+}
+
 /// Horizontal 1×9 candidate window (1–9 cells in a row + right-side ◀▶, optional ▼ expand, optional settings gear).
 pub fn layout_horizontal_cand(m: &Metrics, text_widths: &[i32], footer: FooterSpec, work_w: i32, work_h: i32) -> CandLayout {
     let count = text_widths.len().min(9);
     let height = clamp_frame_dim(m.horiz_height(), work_h);
     let inset = m.inset();
-    let max_win_w = m.horiz_cap(work_w);
-
-    // Count right-side inline control buttons: prev + next (when multi_page), expand (when can_expand), settings (when show_settings).
-    // Key scheme 3's row has the expand button alone (docs/spec/mobile-scheme.md §8): Tab pages it, and the grid has the rest.
-    let show_nav = footer.multi_page && !m.mobile;
-    let footer = FooterSpec { show_settings: footer.show_settings && !m.mobile, ..footer };
-    let btn_count: i32 = (if show_nav { 2 } else { 0 }) + i32::from(footer.can_expand) + i32::from(footer.show_settings);
-    let controls_w = if btn_count > 0 {
-        m.horiz_cell_gap
-            .saturating_add(m.footer_divider_h)
-            .saturating_add(m.horiz_cell_gap)
-            .saturating_add(m.footer_btn_w.saturating_mul(btn_count))
-            .saturating_add(m.footer_btn_gap.saturating_mul(btn_count.saturating_sub(1)))
-    } else {
-        0
-    };
-
-    let cell_work_w = max_win_w.saturating_sub(controls_w).max(1);
+    let footer = inline_footer(m, footer);
+    let controls_w = inline_controls_w(m, footer);
+    let cell_work_w = m.horiz_cap(work_w).saturating_sub(controls_w).max(1);
     let (_, _, hcells) = layout_horizontal_bounded(m, &text_widths[..count], true, cell_work_w);
 
     let cells_right = hcells.last().map_or(inset, |c| c.block.right);
@@ -772,37 +836,7 @@ pub fn layout_horizontal_cand(m: &Metrics, text_widths: &[i32], footer: FooterSp
         })
         .collect();
 
-    let mut controls = ControlsLayout { arrows_vertical: false, ..Default::default() };
-    if btn_count > 0 {
-        let div_x = cells_right.saturating_add(m.horiz_cell_gap);
-        controls.divider = Some(Rect {
-            left: div_x,
-            top: inset,
-            right: div_x.saturating_add(m.footer_divider_h),
-            bottom: height.saturating_sub(inset),
-        });
-        let btn_top = inset.saturating_add((m.block_h.saturating_sub(m.footer_btn_h)) / 2);
-        let btn_bottom = btn_top.saturating_add(m.footer_btn_h);
-        let mut bx = div_x.saturating_add(m.footer_divider_h).saturating_add(m.horiz_cell_gap);
-        if show_nav {
-            let p = Rect { left: bx, top: btn_top, right: bx.saturating_add(m.footer_btn_w), bottom: btn_bottom };
-            bx = p.right.saturating_add(m.footer_btn_gap);
-            let n = Rect { left: bx, top: btn_top, right: bx.saturating_add(m.footer_btn_w), bottom: btn_bottom };
-            bx = n.right.saturating_add(m.footer_btn_gap);
-            controls.prev = Some((p, true));
-            controls.next = Some((n, true));
-        }
-        if footer.can_expand {
-            let e = Rect { left: bx, top: btn_top, right: bx.saturating_add(m.footer_btn_w), bottom: btn_bottom };
-            bx = e.right.saturating_add(m.footer_btn_gap);
-            controls.expand = Some(e);
-        }
-        if footer.show_settings {
-            let s = Rect { left: bx, top: btn_top, right: bx.saturating_add(m.footer_btn_w), bottom: btn_bottom };
-            controls.settings = Some(s);
-        }
-    }
-
+    let controls = inline_controls(m, footer, cells_right, height);
     let regions = build_regions(&cells, &controls);
     CandLayout { width, height, cells, controls, scroll: ScrollDotsLayout::default(), regions }
 }
@@ -870,6 +904,22 @@ pub fn layout_vertical(m: &Metrics, count: usize, widest_text_w: i32, work_w: i3
 pub fn layout_horizontal(m: &Metrics, text_widths: &[i32], entered: bool, work_w: i32) -> (i32, i32, Vec<HorizCell>) {
     let max_win_w = m.horiz_cap(work_w);
     layout_horizontal_bounded(m, text_widths, entered, max_win_w)
+}
+
+/// `layout_horizontal` with key scheme 3's expand button behind the cells when there is more to list (docs/spec/mobile-scheme.md §8); every other
+/// prediction bar has no buttons.
+pub fn layout_horizontal_row(m: &Metrics, text_widths: &[i32], entered: bool, footer: FooterSpec, work_w: i32) -> (i32, i32, Vec<HorizCell>, ControlsLayout) {
+    if !footer.can_expand {
+        let (width, height, cells) = layout_horizontal(m, text_widths, entered, work_w);
+        return (width, height, cells, ControlsLayout::default());
+    }
+    let footer = FooterSpec { multi_page: false, show_settings: false, ..footer };
+    let controls_w = inline_controls_w(m, footer);
+    let (_, height, cells) = layout_horizontal_bounded(m, text_widths, entered, m.horiz_cap(work_w).saturating_sub(controls_w).max(1));
+    let cells_right = cells.last().map_or(m.inset(), |c| c.block.right);
+    let width = clamp_frame_dim(cells_right.saturating_add(controls_w).saturating_add(m.inset()), work_w);
+    let controls = inline_controls(m, footer, cells_right, height);
+    (width, height, cells, controls)
 }
 
 fn layout_horizontal_bounded(m: &Metrics, text_widths: &[i32], entered: bool, max_win_w: i32) -> (i32, i32, Vec<HorizCell>) {
@@ -1731,19 +1781,87 @@ mod tests {
         let m = Metrics::for_mobile(96, SizeClass::Standard);
         let (w, row, grid) = (300, m.horiz_height(), m.height_with_footer(5));
         let line = r(400, 500, 460, 520);
-        let ((x, y), a) = place_anchored(None, SizeClass::Standard, &m, line, w, row, work);
+        let ((x, y), a) = place_anchored(None, SizeClass::Standard, &m, line, w, row, work, false, true);
         assert_eq!((x + m.first_text_x(), y), (400, 524));
         // The symbols went on and the app reports another start: the edge holds; the grid opens on the same side.
-        assert_eq!(place_anchored(Some(a), a.size, &m, r(430, 500, 520, 520), w, grid, work).0, (x, 524));
+        assert_eq!(place_anchored(Some(a), a.size, &m, r(430, 500, 520, 520), w, grid, work, false, true).0, (x, 524));
         assert_eq!(anchored_size(Some(a), r(0, 0, 10, 60), 96, 0), SizeClass::Standard);
         // Too near the bottom for the grid: the row is above already.
         let low = r(400, 900, 460, 920);
-        let ((_, y), b) = place_anchored(None, SizeClass::Standard, &m, low, w, row, work);
+        let ((_, y), b) = place_anchored(None, SizeClass::Standard, &m, low, w, row, work, false, true);
         assert_eq!(y + row, 896);
-        assert_eq!(place_anchored(Some(b), b.size, &m, low, w, grid, work).0 .1 + grid, 896);
+        assert_eq!(place_anchored(Some(b), b.size, &m, low, w, grid, work, false, true).0 .1 + grid, 896);
         // Another line starts over; the right edge of the screen pushes it in.
-        assert_eq!(place_anchored(Some(a), a.size, &m, r(40, 540, 80, 560), w, row, work).0 .1, 564);
-        assert_eq!(place_anchored(None, SizeClass::Standard, &m, r(1900, 500, 1910, 520), w, row, work).0 .0, 1620);
+        assert_eq!(place_anchored(Some(a), a.size, &m, r(40, 540, 80, 560), w, row, work, false, true).0 .1, 564);
+        assert_eq!(place_anchored(None, SizeClass::Standard, &m, r(1900, 500, 1910, 520), w, row, work, false, true).0 .0, 1620);
+    }
+
+    /// docs/spec/mobile-scheme.md §8: the composition shows the highlighted item, so it grows, shrinks and wraps with every step; the window stays.
+    #[test]
+    fn the_window_stays_while_choosing_whatever_the_composition_does() {
+        let work = r(0, 0, 1920, 1040);
+        let m = Metrics::for_mobile(96, SizeClass::Standard);
+        let (w, row, grid) = (300, m.horiz_height(), m.height_with_footer(5));
+        for top in [500, 900] {
+            let ((x, y), a) = place_anchored(None, SizeClass::Standard, &m, r(400, top, 460, top + 20), w, row, work, false, true);
+            let mut held = a;
+            // Longer, on the next line, back on the line before, in a taller font, and a guess of the app's.
+            for (line, sure) in [(r(700, top, 720, top + 20), true), (r(10, top + 24, 30, top + 44), true), (r(10, top - 24, 30, top - 4), true), (r(400, top - 3, 420, top + 25), true), (r(0, 0, 1, 9), false)] {
+                let (at, b) = place_anchored(Some(held), a.size, &m, line, w, row, work, true, sure);
+                assert_eq!(at, (x, y), "{line:?}");
+                held = b;
+            }
+            let ((gx, gy), _) = place_anchored(Some(held), a.size, &m, r(10, top + 24, 30, top + 44), w, grid, work, true, true);
+            assert_eq!((gx, if top == 900 { gy + grid } else { gy }), (x, if top == 900 { y + row } else { y }), "the grid opens from the same edge");
+            // Nothing is highlighted any more: the line counts again.
+            assert_ne!(place_anchored(Some(held), a.size, &m, r(10, top - 200, 30, top - 180), w, row, work, false, true).0, (x, y));
+        }
+        // A guessed line is not held on to, nor a line on another monitor.
+        let (guess, a) = place_anchored(None, SizeClass::Standard, &m, r(0, 0, 1, 9), w, row, work, false, false);
+        assert_ne!(place_anchored(Some(a), a.size, &m, r(400, 500, 460, 520), w, row, work, true, true).0, guess);
+        let ((x, _), a) = place_anchored(None, SizeClass::Standard, &m, r(400, 500, 460, 520), w, row, work, false, true);
+        assert!(place_anchored(Some(a), a.size, &m, r(2000, 500, 2060, 520), w, row, r(1920, 0, 3840, 1040), true, true).0 .0 > x);
+    }
+
+    /// docs/spec/mobile-scheme.md §8: before anything is highlighted the row has the expand button too, and only under key scheme 3.
+    #[test]
+    fn the_row_nobody_entered_expands_turns_and_fades() {
+        let m = Metrics::for_mobile(96, SizeClass::Standard);
+        let more = FooterSpec::from_parts(Mode::HorizontalPred, 0, 30, 3, true);
+        let (w, h, cells, controls) = layout_horizontal_row(&m, &[32; 9], false, more, 1920);
+        let e = controls.expand.expect("the expand button");
+        assert!(controls.prev.is_none() && controls.next.is_none() && controls.settings.is_none() && controls.divider.is_some());
+        assert!(e.left > cells[8].block.right && e.right <= w - m.inset() && e.top >= 0 && e.bottom <= h);
+        // The same place at the end of the row, the same height, as while choosing.
+        let choosing = layout_horizontal_cand(&m, &[32; 9], FooterSpec::from_parts(Mode::HorizontalCand, 0, 30, 3, true), 1920, 1080);
+        let c = choosing.controls.expand.expect("the expand button");
+        assert_eq!((w - e.left, e.top, e.bottom, h), (choosing.width - c.left, c.top, c.bottom, choosing.height));
+        // Long items leave room for it.
+        let (w, _, _, controls) = layout_horizontal_row(&m, &[500; 9], false, more, 400);
+        assert!(w <= 376 && controls.expand.is_some_and(|e| e.right <= w));
+
+        // Nine or fewer, and the other key schemes: as before.
+        for (total, scheme) in [(9, 3), (3, 3), (30, 0), (30, 1), (30, 2)] {
+            let f = FooterSpec::from_parts(Mode::HorizontalPred, 0, total, scheme, true);
+            let (w, h, cells, controls) = layout_horizontal_row(&m, &[32; 9], false, f, 1920);
+            assert_eq!(((w, h, cells), controls), (layout_horizontal(&m, &[32; 9], false, 1920), ControlsLayout::default()), "{total} {scheme}");
+            assert!(f.fading_cell(9, None).is_none() && !f.wheel_turns(Mode::HorizontalPred, scheme, None, 9.min(total as usize), total));
+        }
+
+        // The last cell fades while the list goes on, never the highlighted one, and never under another scheme.
+        assert_eq!(more.fading_cell(9, None), Some(8));
+        let at = |first, scheme| FooterSpec::from_parts(Mode::HorizontalCand, first, 30, scheme, true);
+        assert_eq!((at(20, 3).fading_cell(9, Some(6)), at(20, 3).fading_cell(9, Some(8))), (Some(8), None));
+        assert_eq!((at(21, 3).fading_cell(9, Some(8)), at(0, 1).fading_cell(9, Some(0))), (None, None));
+        assert_eq!(FooterSpec::from_parts(Mode::HorizontalCandExpand, 0, 90, 3, true).fading_cell(9, Some(0)), None);
+
+        // The wheel: every list of key scheme 3 with more than it shows; the others only in a candidate window.
+        assert!(more.wheel_turns(Mode::HorizontalPred, 3, None, 9, 30));
+        let list = FooterSpec::from_parts(Mode::VerticalPred, 0, 9, 3, true);
+        assert!(list.wheel_turns(Mode::VerticalPred, 3, None, 9, 9) && !list.wheel_turns(Mode::VerticalPred, 3, None, 8, 8));
+        assert!(list.wheel_turns(Mode::VerticalPred, 3, Some(1), 9, 30) && !list.wheel_turns(Mode::VerticalPred, 3, Some(1), 9, 9));
+        assert!(at(0, 1).wheel_turns(Mode::HorizontalCand, 1, Some(0), 9, 30));
+        assert!(!FooterSpec::from_parts(Mode::VerticalPred, 0, 30, 1, true).wheel_turns(Mode::VerticalPred, 1, Some(0), 9, 30));
     }
 
     /// Nine items are never cut on a 1920 px screen: two-character words at any size, whole sentences of four up to the large one.
@@ -1755,7 +1873,7 @@ mod tests {
                 let tw = [chars * m.font_px + 1; 45];
                 let work = scale(1920, dpi);
                 let footer = FooterSpec::from_parts(Mode::HorizontalCand, 0, 45, 3, true);
-                let row = layout_horizontal(&m, &tw[..9], false, work);
+                let row = layout_horizontal_row(&m, &tw[..9], false, FooterSpec::from_parts(Mode::HorizontalPred, 0, 45, 3, true), work);
                 let choose = layout_horizontal_cand(&m, &tw[..9], footer, work, work);
                 let grid = layout_horizontal_expand(&m, &tw, Some(0), FooterSpec::from_parts(Mode::HorizontalCandExpand, 0, 45, 3, true), work, work);
                 assert!(row.2.iter().all(|c| c.text_w >= tw[0]), "{size:?} {dpi}: row");
