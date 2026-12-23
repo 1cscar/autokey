@@ -133,7 +133,7 @@ $AppsExe = Join-Path $Apps 'apps-harness.exe'
 # A notification or another window in front stops a run before any key is sent; that is no result, so it is run again.
 function Type-Test([string]$Name, [string]$Exe, [string[]]$Arguments) {
     for ($i = 1; $i -le 6; $i++) { $r = @(& $Exe @Arguments 2>&1 | ForEach-Object { "$_" }); if (-not ($r -match '^STOPPED (another window|the computer)')) { break }; Start-Sleep 15 }
-    $r | Set-Content "$Logs\$($Name -replace '\W', '-').log" -Encoding utf8
+    $r | Set-Content "$Logs\$(Get-Date -Format 'MMdd-HHmmss')-$($Name -replace '\W', '-').log" -Encoding utf8  # one file a run: a failure is not written over
     $end = $r | Select-String 'checks=(\d+) failed=(\d+)' | Select-Object -Last 1
     $n = $end ? [int]$end.Matches[0].Groups[1].Value : 0
     Say ($n -gt 0 -and $end.Matches[0].Groups[2].Value -eq '0') "$Name ($n checks)"

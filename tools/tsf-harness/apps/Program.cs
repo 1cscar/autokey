@@ -140,8 +140,9 @@ class Harness : Form {
     /// `--quick`: right after an upgrade, does the first program that is opened take Zhuyin, and which text service did it load? No wait for idle.
     async Task Quick(Field f) {
         await f.Focus(); await Reset(f);
-        var t = Stopwatch.StartNew(); string s;
-        do { await Type("a"); s = await Until(f, x => x != ""); await Key(0x1B); await Reset(f); } while (s != "ㄇ" && t.ElapsedMilliseconds < 8000);
+        var t = Stopwatch.StartNew(); string s; int tries = 0;
+        // What is wrong is written down while it is: it may be gone a second later.
+        do { await Type("a"); s = await Until(f, x => x != ""); if (s != "ㄇ") await State(f, "at try " + ++tries + ", " + t.ElapsedMilliseconds + " ms, got " + Show(s)); await Key(0x1B); await Reset(f); } while (s != "ㄇ" && t.ElapsedMilliseconds < 8000);
         Check(f, "Zhuyin after " + t.ElapsedMilliseconds + " ms", s == "ㄇ", Show(s));
         await State(f, "at the end");
         if (s != "ㄇ") {
