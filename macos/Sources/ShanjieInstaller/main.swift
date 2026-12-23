@@ -431,8 +431,8 @@ enum Screens {
     static let notDetected = L("還沒偵測到，請照上面三步加入。", "Not detected yet. Please add it with the three steps above.")
 
     static func tryIt(note: String?) -> Screen {
-        let hint = L("之後從選單列的輸入法選單，或按 Caps Lock、⌃空白鍵切換到 autokey。",
-                     "Later, switch from the input menu in the menu bar, or with Caps Lock or ⌃Space.")
+        let hint = L("之後從選單列的輸入法選單，或按 ⌃空白鍵切換到 autokey。",
+                     "Later, switch from the input menu in the menu bar, or with ⌃Space.")
         return Screen(step: 3, title: L("✓ 已經裝好了", "✓ Installed"),
                       body: L("在下面試打看看。", "Try it below.") + "\n" + hint + (note.map { "\n" + $0 } ?? ""),
                       tryIt: true, primary: L("完成", "Done"))

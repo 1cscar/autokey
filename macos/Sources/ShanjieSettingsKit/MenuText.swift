@@ -32,7 +32,11 @@ public enum MenuText {
     public static let mobileNote = "每個字只打第一個注音就出候選；空白鍵送出第一個，Tab 或 → 換下一個；選了前面一段時只確定那一段，剩下的接著選。漢語拼音也適用，雙拼不適用。"
     public static let completeNote = "打完整的注音，自動選字；空白鍵是一聲，按 ↓ 選字。"
     public static let mobileShiftNote = "換 App 或停打一陣子後開始打字時，游標旁會短暫顯示「英」或「中」。每個 App 各自記住。"
-    public static let switchNote = "切換輸入法照系統的方式：選單列圖示、Control+空白鍵或地球鍵。手機式開著「單按 Shift 切換中英」時，大寫鎖定鍵切換 autokey 自己的英文，不會換到 ABC。"
+    public static let switchNote = "切換輸入法照系統的方式：選單列圖示、Control+空白鍵或地球鍵。"
+    /// docs/spec/macos-autokey.md §3: macOS switches before any key reaches an input method, and only the user can turn that off.
+    public static let capsLock = "用大寫鎖定鍵切換中英"
+    public static let capsLockNote = "燈亮是 autokey 的英文（有候選字，字母小寫），燈滅是中文。要先關掉系統的切換：「系統設定 → 鍵盤 → 輸入方式 → 編輯⋯ → 所有輸入方式」，關閉「使用大寫鎖定鍵來切換『ABC』及目前輸入方式」。它開著時，大寫鎖定鍵會換到系統的 ABC。這個開關對所有輸入法有效。"
+    public static let openKeyboardSettings = "開啟鍵盤設定…"
     public static let englishCandidates = "英文候選字"
     public static let englishCandidatesNote = "切到英文時打字母就列出單字；空白鍵送出打的字，Tab 選下一個。密碼欄與終端機不使用。"
     public static let userWords = "自訂詞"

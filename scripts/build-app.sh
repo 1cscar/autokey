@@ -334,7 +334,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>InputMethodConnectionName</key><string>${BUNDLE_ID}_Connection</string>
   <key>InputMethodServerControllerClass</key><string>ShanjieInputController</string>
   <key>InputMethodServerDelegateClass</key><string>ShanjieInputController</string>
-  <key>TICapsLockLanguageSwitchCapable</key><false/>
+  <key>TICapsLockLanguageSwitchCapable</key><true/>
   <key>TISInputSourceID</key><string>$BUNDLE_ID</string>
   <key>TISIntendedLanguage</key><string>zh-Hant</string>
   <key>ShanjieBuildID</key><string>$BUILD_ID</string>
