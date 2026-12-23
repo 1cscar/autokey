@@ -4,21 +4,24 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
   <channel>
     <title>autokey</title>
     <item>
-      <title>0.1.1</title>
-      <pubDate>Tue, 22 Dec 2026 06:04:18 GMT</pubDate>
-      <sparkle:version>0.1.1</sparkle:version>
-      <sparkle:shortVersionString>0.1.1</sparkle:shortVersionString>
+      <title>0.1.2</title>
+      <pubDate>Wed, 23 Dec 2026 15:31:12 GMT</pubDate>
+      <sparkle:version>0.1.2</sparkle:version>
+      <sparkle:shortVersionString>0.1.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-      <description sparkle:format="plain-text">autokey 0.1.1
+      <description sparkle:format="plain-text">autokey 0.1.2
 
-- 打一個字時，先列出單字，再列較長的詞。
-- 可以自動檢查更新，按下才會安裝。可在設定的「關於」頁關掉。
-- 修正重新安裝後，輸入法選單裡找不到 autokey 的問題。</description>
-      <enclosure url="https://github.com/1cscar/autokey/releases/download/mac-0.1.1/autokey-0.1.1-macos.zip" length="140624705" type="application/octet-stream" sparkle:edSignature="WSrpiBZqwN4wwSiQTFPHt26N8lOt0zCO1vLsXGDoitGubrDtLTcSR2/FrfhNDyAb15Lo10xGlyS5W1wRcKpNAQ=="></enclosure>
+- 按 → 就能直接開始選字，組字區會即時顯示反白的字。
+- 可以只選前面一段：選「今天」後，剩下的字留著繼續選。
+- 候選字前幾格長短混合，剛選過的字下次排在最前面兩個。
+- 加入打錯鍵容錯、英文字與 Emoji 候選，展開後找得到罕見字。
+- 大寫鎖定鍵可以切換 autokey 自己的英文。要先在系統設定關掉「使用大寫鎖定鍵來切換 ABC」，步驟寫在 autokey 設定的「一般」頁。
+- 候選窗會跟著選取捲動，▾ 可以點，也能用滾輪換頁。</description>
+      <enclosure url="https://github.com/1cscar/autokey/releases/download/mac-0.1.2/autokey-0.1.2-macos.zip" length="140686193" type="application/octet-stream" sparkle:edSignature="48iP83WxGimSypCxtcdb2Bj/UnyuFQPIuE6cEfp7YGFZ1KxzIWteU3vyb4kneE2EJQSzGtrO9nI6yMGAW9TrCg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: icMXf/w9tz/4PIptn+HUKo44logwzRBCSyulRupbPJ64a/3vbmwc0SRQqeO1JyMHdwN+yGgi3xG9vVQtpyjcCA==
-length: 1388
+edSignature: B4YoaRhi+HcnKE0BfPKUd6YIFi8mMXPIogNmzhyNxTqTPdLcCcE9AVwbeWE/wNz/WB2AfgFP+EDwJfnkVwspDQ==
+length: 1738
 -->
