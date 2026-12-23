@@ -13,7 +13,7 @@
 | 5. 簽更新清單 | 在存有金鑰的 Mac 上，見下 | 允許使用鑰匙圈 |
 
 - 先提交、再執行第 1 步；第 4 步前把提交推到 `autokey` 分支。修正都在本機測完再推一次，不要一個修正推一次。
-- 更新說明寫在 `docs/releases/win-X.Y.Z.md`。標籤是 `win-X.Y.Z`，不用 `v` 開頭。
+- 更新說明寫在 `docs/releases/win-X.Y.Z.md`。標籤是 `win-X.Y.Z`，不用 `v` 開頭，打在建置安裝檔的那個提交上。
 - 改動沒有碰到 `windows/tip`、`windows/host`、`windows/installer*`、`windows/setup*` 或 `data` 時，可以用 `-SkipRestart` 省掉第 3 步。
 - `publish` 不加 `-Confirmed` 只檢查、不公開。
 
@@ -28,6 +28,15 @@
 | 程式與提交裡的使用者名稱、本機路徑、金鑰 | 安裝檔夾帶本機路徑（0.3.1） |
 
 改了 `windows/proto` 的格式或欄位的意思，要提高 `PROTO`（`docs/spec/windows-tip.md` §6.16）。
+
+## 本機略過的一項測試
+
+`build` 在 CI 以外略過 `shanjie-host` 的 `layout_hot_swap_invariants_and_pending_setter_retention`。
+
+- 失敗的檢查：`pipe GetConfig matches atomic swapped ClientConfig`，只差 `app_chat_state` 一欄。
+- 原因：測試拿連線取得的設定和全域設定比。主程式只對一般權限（Medium、未提升）的用戶端查出它是哪個程式，查到就填「一般」（1）；全域設定永遠是「不顯示」（0）。所以在一般桌面上執行必定不同。
+- CI 會過：GitHub 的 Windows 執行環境以系統管理員執行且關閉 UAC，用戶端不符合條件，兩邊都是 0。
+- 是測試的問題，不是輸入法的：把同一個測試檔改成主程式排除的檔名（`APP_CHAT_BLOCKED_EXES`）在本機執行，就會通過。
 
 ## 簽更新清單
 

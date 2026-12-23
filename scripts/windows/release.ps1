@@ -232,7 +232,7 @@ function Step-Publish {
 
     $sums = Join-Path $Out 'SHA256SUMS.txt'
     [IO.File]::WriteAllText($sums, "$($s.setup)  $(Split-Path -Leaf $Setup)`n$($s.msi)  $(Split-Path -Leaf $Msi)`n")
-    & $gh release create $tag -R $GitHub --draft --target $main --title "autokey Windows $Version" --notes-file $notes $Setup $Msi $sums; if ($LASTEXITCODE) { throw 'gh release create failed' }
+    & $gh release create $tag -R $GitHub --draft --target $s.commit --title "autokey Windows $Version" --notes-file $notes $Setup $Msi $sums; if ($LASTEXITCODE) { throw 'gh release create failed' }
     $got = & $gh release view $tag -R $GitHub --json assets --jq '.assets[].digest'
     foreach ($h in $s.setup, $s.msi) { if ($got -notcontains "sha256:$h") { throw 'the draft does not hold the tested files; it was not published' } }
     & $gh release edit $tag -R $GitHub --draft=false --latest; if ($LASTEXITCODE) { throw 'gh release edit failed' }
