@@ -177,7 +177,7 @@ class Harness : Form {
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     /// To the front again long after this program was started, when Windows no longer lets it simply ask.
     async Task Return() {
-        for (int i = 0; i < 90 && Native.GetForegroundWindow() != Handle; i++) {
+        for (int i = 0; i < 60 && Native.GetForegroundWindow() != Handle; i++) {
             uint pid, me = GetCurrentThreadId(), other = Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out pid);
             AttachThreadInput(me, other, true); WindowState = FormWindowState.Normal; TopMost = true; Native.SetForegroundWindow(Handle); AttachThreadInput(me, other, false);
             await Task.Delay(1000);
@@ -231,17 +231,20 @@ class Harness : Form {
                 var byMouse = Window1(); Snap(f.Name + " after the expand button"); Check(f, "the expand button is the down arrow", byMouse != null && byMouse.Value.b - byMouse.Value.t > h * 2 && Same(byKey, byMouse), At(byMouse) + " by key " + At(byKey)); await Reset(f);
             }
             await Type("a"); await Candidates(true); var seen = new List<string>();
-            for (int i = 1; i <= 12; i++) { await Key(9); await Task.Delay(120); seen.Add(await f.Text()); Snap(f.Name + " Tab " + i); }
-            Check(f, "twelve Tabs go through twelve items", seen.Distinct().Count() >= 11 && seen.All(x => x.Length > 0), string.Join(" ", seen)); await Reset(f);
+            for (int i = 1; i <= 20; i++) { await Key(9); await Task.Delay(120); seen.Add(await f.Text()); Snap(f.Name + " Tab " + i); }
+            Check(f, "twenty Tabs go through the list", seen.Take(12).Distinct().Count() >= 11 && seen.All(x => x.Length > 0), string.Join(" ", seen)); await Reset(f);
         }
         if (!list) {
             // Near the end of a line, where a longer item wraps to the next one.
             await wide.Focus(); await Reset(wide); await Task.Delay(100);
-            for (int fill = 0; fill < 3; fill++) {
-                await Reset(wide); await Js("{let x=t; x.value='國'.repeat(" + (fill * 2 + 17) + "); x.setSelectionRange(x.value.length,x.value.length);}"); await Task.Delay(100);
-                await Type("aw"); await Candidates(true); await Task.Delay(200); var from = Window1(); await Key(9); await Task.Delay(200); var first = Window1(); var lefts = new List<string>(); bool still = first != null;
-                for (int i = 0; i < 12; i++) { await Key(9); await Task.Delay(130); var w = Window1(); lefts.Add(At(w)); still &= w != null && w.Value.l == first.Value.l && w.Value.t == first.Value.t; }
-                Check(wide, "the window stays while choosing after " + (fill * 2 + 17) + " characters", still, "S1 " + At(from) + "; " + string.Join("; ", lefts.Distinct())); await Reset(wide);
+            // How many characters fill a line, then one short of it: a single character fits, two do not.
+            var full = int.Parse(await Js("{const x=t; x.value='國'; const h=x.scrollHeight; let n=1; const one=x.rows; x.rows=1; while(n<200){x.value='國'.repeat(n+1); if(x.scrollHeight>x.clientHeight+4) break; n++;} x.rows=one; x.value=''; n}"));
+            foreach (var before in new[] { full - 2, full - 1, full }) {
+                await Reset(wide); await Js("{const x=t; x.value='國'.repeat(" + before + "); x.setSelectionRange(x.value.length,x.value.length);}"); await Task.Delay(100);
+                await Type("a"); await Candidates(true); await Task.Delay(200); var from = Window1(); await Key(9); await Task.Delay(200); var first = Window1(); var lefts = new List<string>(); var texts = new List<string>(); bool still = first != null;
+                // Back at the first item nothing is highlighted, and the line is looked at again (docs/spec/mobile-scheme.md §8).
+                for (int i = 0; i < 13; i++) { await Key(9); await Task.Delay(130); var w = Window1(); var now = (await wide.Text()).TrimStart('國'); if (now == "ㄇ") break; lefts.Add(At(w)); texts.Add(now); still &= w != null && w.Value.l == first.Value.l && w.Value.t == first.Value.t; }
+                Check(wide, "the window stays while choosing, " + before + " characters before in a line of " + full, still && texts.Any(x => x.Length == 1) && texts.Any(x => x.Length > 1), "S1 " + At(from) + ", then " + string.Join("; ", lefts.Distinct()) + "  " + string.Join(" ", texts)); await Reset(wide);
             }
         }
         int width = Math.Max(500, sheet.Max(x => x.Item2.Width) + 20), y = 8; using (var all = new Bitmap(width, sheet.Sum(x => x.Item2.Height + 26) + 16)) using (var g = Graphics.FromImage(all)) {
@@ -391,7 +394,7 @@ class Harness : Form {
         web.NavigateToString("<meta charset=utf-8><body style='font:18px sans-serif'><input id=i size=40><br><textarea id=t cols=40 rows=2></textarea><div id=c contenteditable style='border:1px solid;min-height:28px;width:420px'></div>" +
             "<input id=chat size=40 placeholder=chat><input id=p type=password><script>window.log=[];for(const n of ['keydown','compositionstart','input'])document.addEventListener(n,e=>log.push(n+':'+(e.key||e.data||'')+(e.keyCode?'/'+e.keyCode:'')),true);window.sent=0;chat.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229)window.sent++}</script>");
         await done.Task;
-        if (!quick && !leave && !other && across == null && phone == null) await Idle(); Activate(); Native.SetForegroundWindow(Handle); await Task.Delay(300); Front();
+        if (!quick && !leave && !other && across == null && phone == null) await Idle(); Activate(); Native.SetForegroundWindow(Handle); await Task.Delay(300); if (Native.GetForegroundWindow() != Handle) await Return(); Front();
         Console.WriteLine("browser engine " + env.BrowserVersionString);
         mgr = (IProfileMgr)Activator.CreateInstance(System.Type.GetTypeFromCLSID(new Guid("33C53A50-F456-4884-B049-85FD643ECFED")));
         var keyboard = new Guid("34745C63-B2F0-4784-8B67-5E12C8701A31"); Profile old; mgr.GetActiveProfile(ref keyboard, out old);

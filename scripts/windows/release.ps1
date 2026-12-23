@@ -188,7 +188,7 @@ function Step-Test {
     $p = Start-Process $Setup -PassThru; $null = $p.Handle; $since = Get-Date
     if (-not $p.WaitForExit(5400000)) { throw 'the setup program was not closed within 90 minutes' }
     $done = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'MsiInstaller'; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object Id -In 1033, 1035 | Select-Object -First 1
-    Say ($done -and $done.Message -match '(status|狀態)[^\d]*0\.?\s*$|status: 0') 'the installation succeeded'
+    Say ($done -and $done.Message -match '(status|狀態)\D*0\D*$') 'the installation succeeded'
     if (-not $done) { $open | Stop-Process -ErrorAction SilentlyContinue; Finish '' }
     Start-Sleep 5
     Type-Test 'first new browser' $AppsExe '--quick'
