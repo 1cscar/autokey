@@ -893,7 +893,7 @@ fn tab_with_nothing_to_choose_goes_on_to_the_app() {
 fn random_choices_hold_the_invariants() {
     let special = [KeyKind::Space, KeyKind::Tab, KeyKind::Down, KeyKind::Up, KeyKind::Left, KeyKind::Right, KeyKind::Enter, KeyKind::Backspace, KeyKind::Delete, KeyKind::Home, KeyKind::Esc];
     std::thread::scope(|s| {
-        for (layout, behavior) in [(Layout::Standard, 0), (Layout::Standard, 2), (Layout::Pinyin, 0), (Layout::Pinyin, 2)] {
+        for (layout, behavior) in [(Layout::Standard, 0), (Layout::Standard, 1), (Layout::Standard, 2), (Layout::Pinyin, 0), (Layout::Pinyin, 2)] {
             s.spawn(move || {
                 let mut e = engine(layout);
                 e.set_learning(true);
@@ -922,4 +922,163 @@ fn random_choices_hold_the_invariants() {
             });
         }
     });
+}
+
+/// §4, the Space setting 1 with several units: an earlier tone means tones are being typed; none at all is a phone's way, and Space sends.
+#[test]
+fn space_marks_the_last_unit_when_an_earlier_one_has_a_tone() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Standard);
+    e.set_space_behavior(1).unwrap().unwrap();
+    ty(&mut e, "a6wu0");
+    assert_eq!((e.mobile_ui_state(), e.mobile_preselected()), (5, None));
+    let o = key(&mut e, Space);
+    assert_eq!((o.commit.as_str(), o.preedit.as_str(), o.candidates[0].as_str()), ("", "ㄇˊㄊㄧㄢˉ", "明天"));
+    assert_eq!((e.mobile_ui_state(), e.mobile_preselected()), (1, Some(0)));
+    assert_eq!(key(&mut e, Space).commit, "明天");
+    // No tone at all, no character in the first tone, or an initial: sent at once.
+    for (keys, word) in [("sucl", "你好"), ("rup'w", "今天"), ("xu;", "兩")] {
+        let first = ty(&mut e, keys).candidates[0].clone();
+        assert_eq!((first.as_str(), e.mobile_ui_state()), (word, 1));
+        assert_eq!(key(&mut e, Space).commit, word);
+    }
+    // The other settings never mark with Space.
+    for behavior in [0, 2] {
+        e.set_space_behavior(behavior).unwrap().unwrap();
+        ty(&mut e, "rup");
+        assert_eq!((e.mobile_ui_state(), e.mobile_preselected()), (1, Some(0)));
+        clear(&mut e);
+    }
+}
+
+/// Right after a Space that marked the first tone, Backspace takes back the tone only and a tone key replaces it; after any other key they do as ever.
+#[test]
+fn the_tone_a_space_marked_can_be_taken_back_or_replaced() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Standard);
+    e.set_space_behavior(1).unwrap().unwrap();
+    for front in ["", "rup'"] {
+        clear(&mut e);
+        let before = ty(&mut e, &format!("{front}wu0"));
+        key(&mut e, Space);
+        let back = key(&mut e, Backspace);
+        assert_eq!((&back.preedit, &back.candidates), (&before.preedit, &before.candidates));
+        assert_eq!(e.mobile_ui_state(), 5, "Space marks it again");
+        key(&mut e, Space);
+        let replaced = ty(&mut e, "6");
+        clear(&mut e);
+        let direct = ty(&mut e, &format!("{front}wu06"));
+        assert_eq!((replaced.preedit, replaced.candidates), (direct.preedit, direct.candidates));
+    }
+    clear(&mut e);
+    ty(&mut e, "rup ");
+    key(&mut e, Tab);
+    key(&mut e, Esc);
+    assert_eq!(key(&mut e, Backspace).preedit, "", "not right after it: the syllable goes");
+    // Nor for the first-tone key, or after a choice by mouse.
+    assert_eq!((ty(&mut e, "rup'").commit, key(&mut e, Backspace).preedit), (String::new(), String::new()));
+    ty(&mut e, "rup ");
+    let sent = e.pick(1).unwrap().unwrap();
+    assert!(!sent.commit.is_empty() && !key(&mut e, Backspace).handled);
+    // A part chosen by mouse in between stays chosen.
+    let row = ty(&mut e, "rup wu0 ").candidates;
+    let at = row.iter().position(|w| w.chars().count() == 1 && *w != "今").unwrap();
+    let locked = e.pick(at).unwrap().unwrap();
+    assert!(locked.commit.is_empty() && locked.preedit.starts_with(&row[at]), "{}", locked.preedit);
+    assert_eq!(key(&mut e, Backspace).preedit, row[at], "the syllable goes, the choice in front of it stays");
+}
+
+/// Where Space would mark the tone, item 0 can still be chosen: the selection starts on it.
+#[test]
+fn tab_starts_at_the_first_item_when_space_marks_the_tone() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Standard);
+    e.set_space_behavior(1).unwrap().unwrap();
+    for k in [Tab, Right] {
+        let row = ty(&mut e, "cl").candidates;
+        assert_eq!(row[0], "好");
+        let o = key(&mut e, k);
+        assert_eq!((o.selected, o.preedit.as_str(), e.mobile_state()), (Some(0), "好", MobileState::Selecting));
+        assert_eq!(key(&mut e, k).selected, Some(1));
+        assert_eq!(shift(&mut e, Tab).selected, None);
+        key(&mut e, k);
+        assert_eq!(key(&mut e, Space).commit, "好");
+    }
+}
+
+/// What the Windows text service does before a character another program puts in: Space after Space sends everything, whatever each one does.
+#[test]
+fn spaces_send_every_composition_in_the_end() {
+    let mut e = engine(Layout::Standard);
+    for behavior in [0, 1, 2] {
+        e.set_space_behavior(behavior).unwrap().unwrap();
+        for keys in ["rup", "a6wu0", "aw", "rupwu0fu", "rup'wu0'\t\t\t", "awfu\t\t\t"] {
+            ty(&mut e, keys);
+            let n = (1..=17).find(|_| {
+                key(&mut e, KeyKind::Space);
+                e.mobile_state() == MobileState::Idle
+            });
+            assert!(n.is_some(), "{behavior} {keys:?}");
+        }
+    }
+}
+
+#[test]
+fn a_deleted_unit_leaves_no_tone_behind() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Standard);
+    e.set_space_behavior(1).unwrap().unwrap();
+    ty(&mut e, "wu0fu6");
+    for _ in 0..3 {
+        key(&mut e, Backspace);
+    }
+    let o = key(&mut e, Space);
+    assert_eq!((o.commit.as_str(), o.preedit.as_str()), ("", "天"));
+    clear(&mut e);
+    // A tone changed twice goes with one Backspace: the English word is still found.
+    ty(&mut e, "y63");
+    key(&mut e, Backspace);
+    assert!(ty(&mut e, "ou").candidates.iter().any(|w| w == "you"));
+}
+
+#[test]
+fn a_mark_follows_what_is_highlighted_also_on_the_first_tone_key() {
+    let mut e = engine(Layout::Standard);
+    let row = ty(&mut e, "au/6wu0'").candidates;
+    ty(&mut e, "\t");
+    let o = ty(&mut e, "'");
+    assert!(o.commit.starts_with(&row[1]) && o.commit.chars().count() == row[1].chars().count() + 1, "{}", o.commit);
+    assert_eq!(e.mobile_state(), MobileState::Idle);
+    // On something unfinished it is the first tone still.
+    ty(&mut e, "a8\t");
+    let o = ty(&mut e, "'");
+    assert!(o.commit.is_empty() && o.selected.is_none() && o.preedit == o.candidates[0]);
+}
+
+#[test]
+fn right_moves_the_cursor_inside_the_text_whatever_the_list_has() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Standard);
+    let o = ty(&mut e, "d9'vup'");
+    assert!(o.preedit == "開心" && o.candidates.len() > 2);
+    assert_eq!(key(&mut e, Left).cursor_utf16, 1);
+    let o = key(&mut e, Right);
+    assert_eq!((o.cursor_utf16, o.selected, o.preedit.as_str()), (2, None, "開心"));
+    assert_eq!(key(&mut e, Right).selected, Some(1));
+}
+
+/// A click that comes late, for a place the row no longer has, does nothing: no item, no error.
+#[test]
+fn a_pick_outside_the_shown_row_is_refused() {
+    let mut e = engine(Layout::Standard);
+    for scroll in [false, true] {
+        e.set_mobile_scroll(scroll).unwrap();
+        let mut o = ty(&mut e, "aw\t");
+        for at in 1..o.total {
+            let n = o.candidates.len();
+            assert!(e.pick(n).unwrap().is_none() && e.pick(usize::MAX).unwrap().is_none(), "{scroll} {at}");
+            o = key(&mut e, KeyKind::Right);
+        }
+        clear(&mut e);
+    }
 }

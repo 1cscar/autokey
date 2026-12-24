@@ -1127,8 +1127,8 @@ pub unsafe extern "C" fn shanjie_engine_set_user_words(engine: *mut ShanjieEngin
     })
 }
 
-/// docs/spec/mobile-scheme.md §2: key scheme 3's state (0 idle, 1 composing, 2 selecting, 3 expanded, 4 next words) after the last call; 0 under every
-/// other scheme and layout. Reads only.
+/// docs/spec/mobile-scheme.md §2: key scheme 3's state (0 idle, 1 composing, 2 selecting, 3 expanded, 4 next words, 5 composing
+/// where Space marks the first tone instead of confirming item 0) after the last call; 0 under every other scheme and layout. Reads only.
 ///
 /// # Safety
 /// `engine` is NULL or a live handle; `state` is NULL or writable.

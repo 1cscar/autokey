@@ -50,6 +50,16 @@ const RANK_MAX: usize = PAGE_SIZE;
 const RANK_CHARS: usize = 16;
 const FRONT_MAX: usize = 10;
 
+/// What a Space that marked the first tone changed: the symbols it ended, the syllable they became, and the choices as they were.
+pub(super) struct Marked {
+    pend: [Option<char>; 3],
+    syllable: String,
+    fixed: Vec<Fixed>,
+}
+
+/// `mobile_ui_state`: composing, and Space marks the first tone instead of confirming item 0.
+const UI_SPACE_MARKS: u32 = 5;
+
 /// docs/spec/mobile-scheme.md §2. `Assoc` (S4) is not entered yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -172,12 +182,37 @@ impl Engine {
 
     /// `mobile_state` for the C ABI; 0 under the other schemes.
     pub fn mobile_ui_state(&self) -> u32 {
-        if self.mobile_on() || self.pinyin_mobile() || !self.eng.is_empty() { self.mobile_state() as u32 } else { 0 }
+        if self.mobile_space_marks() {
+            UI_SPACE_MARKS
+        } else if self.mobile_on() || self.pinyin_mobile() || !self.eng.is_empty() {
+            self.mobile_state() as u32
+        } else {
+            0
+        }
+    }
+
+    /// docs/spec/mobile-scheme.md §4, the Space setting 1: Space is the first tone of the last unit. That unit has no tone and is a syllable some
+    /// character has in the first tone; and it is the only one, or an earlier one has a tone (units typed without any are a phone's way of typing).
+    fn mobile_space_marks(&self) -> bool {
+        self.space_behavior == 1
+            && self.mobile_on()
+            && self.mobile_state() == MobileState::Composing
+            && self.mob_tones.get(self.pend_prev.len()).copied().flatten().is_none()
+            && (self.pend_prev.is_empty() || self.mob_tones.iter().any(Option::is_some))
+            && self.pend.iter().any(Option::is_some)
+            && self.mobile_syllable(&self.pend.iter().flatten().collect())
+    }
+
+    /// The tones end with the last unit that has one: a unit without a tone is the same as one never closed.
+    fn mobile_trim_tones(&mut self) {
+        while self.mob_tones.last() == Some(&None) {
+            self.mob_tones.pop();
+        }
     }
 
     /// The item Space would send while nothing is highlighted.
     pub fn mobile_preselected(&self) -> Option<usize> {
-        (self.mobile_on() && self.mobile_state() == MobileState::Composing && !self.pred.is_empty()).then_some(0)
+        (self.mobile_on() && self.mobile_state() == MobileState::Composing && !self.pred.is_empty() && !self.mobile_space_marks()).then_some(0)
     }
 
     fn mobile_first_tone_key(&self) -> char {
@@ -228,7 +263,9 @@ impl Engine {
         }
         self.mobile_user_words(1);
         self.mobile_recent();
-        self.mobile_emoji(base);
+        if self.cursor == n {
+            self.mobile_emoji(base);
+        }
     }
 
     /// docs/spec/mobile-scheme.md §6: the same keys give the last choice for them as the second item at the latest, also one the learner does not keep (a
@@ -503,6 +540,7 @@ impl Engine {
     /// Puts item `i` into the composition; with `send`, the whole composition then goes to the app.
     pub(super) fn mobile_choose(&mut self, i: usize, send: bool) -> Result<Output, EngineError> {
         self.mob_expanded = false;
+        self.mob_marked = None;
         self.mob_raw.clear();
         let soft = send && self.pred_sel.is_none() && i == 0 && self.mobile_unfinished();
         let (start, typed) = self.mobile_typed();
@@ -555,6 +593,7 @@ impl Engine {
             self.pend_prev = before.to_vec();
             self.pend = *last;
             self.mob_tones = tones;
+            self.mobile_trim_tones();
             self.pred_dirty = true;
             return Ok(self.view(true, commit));
         }
@@ -660,10 +699,14 @@ impl Engine {
         if k.modifiers & !MOD_SHIFT != 0 && self.mobile_punct(k).is_none() {
             return self.passthrough(String::new());
         }
+        let marked = self.mob_marked.take();
         if self.composition_empty() {
             return self.mobile_idle(k);
         }
         self.catch_up_pred();
+        if let Some(o) = marked.map(|m| self.mobile_unmark(k, m)).transpose()?.flatten() {
+            return Ok(o);
+        }
         if let Some(sel) = self.pred_sel {
             if let Some(o) = self.mobile_selecting(k, sel)? {
                 return Ok(o);
@@ -680,6 +723,33 @@ impl Engine {
             self.mob_expanded = false;
         }
         self.mobile_composing(k)
+    }
+
+    /// §4, the key right after a Space that marked the first tone: Backspace takes only that tone back, and a tone key puts its own in the place of it.
+    /// `None`: any other key, or the syllable is no longer the one at the cursor.
+    fn mobile_unmark(&mut self, k: Key, m: Marked) -> Result<Option<Output>, EngineError> {
+        let tone = if k.kind == KeyKind::Char { self.layout.tone_of(k.ch) } else { None };
+        let at = self.cursor.wrapping_sub(1);
+        if k.modifiers != 0
+            || (tone.is_none() && k.kind != KeyKind::Backspace)
+            || self.pred_sel.is_some()
+            || self.mobile_unfinished()
+            || self.syls.get(at) != Some(&m.syllable)
+        {
+            return Ok(None);
+        }
+        self.cursor = at;
+        self.remove_syllable(at)?;
+        self.fixed = m.fixed;
+        self.refresh()?;
+        self.pend = m.pend;
+        self.mob_raw.pop();
+        self.pred_dirty = true;
+        match tone {
+            Some(t) => self.mobile_tone(t),
+            None => self.handled(),
+        }
+        .map(Some)
     }
 
     fn mobile_idle(&mut self, k: Key) -> Result<Output, EngineError> {
@@ -720,7 +790,7 @@ impl Engine {
             }
             KeyKind::Enter => return self.mobile_choose(sel, false).map(Some),
             KeyKind::Space => return self.mobile_composing(k).map(Some),
-            _ if self.mobile_punct(k).is_some() && !(k.modifiers == 0 && k.ch == self.mobile_first_tone_key()) => return self.mobile_composing(k).map(Some),
+            _ if self.mobile_punct(k).is_some() && !(k.modifiers == 0 && k.ch == self.mobile_first_tone_key() && self.mobile_unfinished()) => return self.mobile_composing(k).map(Some),
             _ => {}
         }
         let Some((to, expanded)) = phone_step(k, sel, len, self.mob_expanded, self.cand_vertical) else { return Ok(None) };
@@ -754,11 +824,13 @@ impl Engine {
         }
         if k.kind == KeyKind::Space && plain {
             // docs/spec/mobile-scheme.md §4, the Space setting (`set_space_behavior`): 1 the first Space is the first tone, 2 a choice stays in.
-            if self.space_behavior == 1 && self.pred_sel.is_none() && unfinished && self.pend_prev.is_empty() && self.mob_tones.is_empty() {
-                let syl: String = self.pend.iter().flatten().collect();
-                if self.mobile_syllable(&syl) {
-                    return self.mobile_tone(0);
+            if self.mobile_space_marks() {
+                let (pend, fixed) = (self.pend, self.fixed.clone());
+                let o = self.mobile_tone(0)?;
+                if !self.mobile_unfinished() {
+                    self.mob_marked = self.cursor.checked_sub(1).map(|i| Marked { pend, syllable: self.syls[i].clone(), fixed });
                 }
+                return Ok(o);
             }
             if self.space_behavior == 2 && (self.pred_sel.is_some() || unfinished) {
                 let i = self.pred_sel.unwrap_or(0);
@@ -790,9 +862,9 @@ impl Engine {
                 let commit = self.mobile_choose(0, true)?.commit;
                 Ok(self.view(false, commit))
             }
-            // The arrow has nothing else to do here: there is a list only with the cursor at the end.
-            KeyKind::Tab | KeyKind::Right if plain && self.pred.len() > 1 => {
-                self.pred_sel = Some(1);
+            // With the cursor inside the text the arrow moves it. Where Space marks the tone it does not take item 0, so the selection starts there.
+            KeyKind::Tab | KeyKind::Right if plain && self.pred.len() > 1 && (k.kind == KeyKind::Tab || unfinished || self.cursor == n) => {
+                self.pred_sel = Some(usize::from(!self.mobile_space_marks()));
                 self.handled()
             }
             KeyKind::Down if !self.pred.is_empty() => {
@@ -816,6 +888,7 @@ impl Engine {
             }
             KeyKind::Backspace if unfinished && self.mob_tones.get(self.pend_prev.len()).is_some_and(Option::is_some) => {
                 self.mob_tones.pop(); // the tone goes first
+                self.mobile_trim_tones();
                 self.mob_raw.pop();
                 self.pred_dirty = true;
                 self.handled()
@@ -828,6 +901,7 @@ impl Engine {
                 if self.pend.iter().all(Option::is_none) {
                     self.pend = self.pend_prev.pop().unwrap_or_default();
                     self.mob_tones.truncate(self.pend_prev.len() + 1);
+                    self.mobile_trim_tones();
                 }
                 self.pred_dirty = true;
                 self.handled()
@@ -884,8 +958,10 @@ impl Engine {
 
     /// A tone key on unfinished symbols: it ends the only unit when that is a syllable, else the last unit keeps the tone (`ㄇˊ`).
     fn mobile_tone(&mut self, t: usize) -> Result<Output, EngineError> {
-        self.mob_raw.push(' '); // no English word has one
         let at = self.pend_prev.len();
+        if self.mob_tones.get(at).copied().flatten().is_none() {
+            self.mob_raw.push(' '); // no English word has one, and Backspace takes one away with the tone
+        }
         if at == 0 && self.mob_tones.is_empty() {
             let syl = format!("{}{}", self.pend.iter().flatten().collect::<String>(), TONE_MARKS[t]);
             if self.mobile_syllable(&syl) {

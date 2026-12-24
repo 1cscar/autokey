@@ -318,7 +318,7 @@ int32_t shanjie_engine_set_space_behavior(ShanjieEngine *engine, uint32_t behavi
 //   and Down on a mark lists the row of libchewing's 55-row table that has it, the mark first, unless `set_punctuation` installed a table. The Flypy and Pinyin layouts keep scheme 0's rules apart from layout 2 and 3's keys (plus `CHEWING_DOWN_ROWS` in the `PunctPopup` backtick leader under layout 2 when no custom table is installed).
 int32_t shanjie_engine_set_key_scheme(ShanjieEngine *engine, uint32_t scheme, ShanjieOutput **out); 
 /* docs/spec/mobile-scheme.md section 2: key scheme 3's state after the last call (0 idle, 1 composing, 2 selecting,
- * 3 expanded, 4 next words); 0 under every other scheme. Returns 0, or 1 for a NULL pointer. */
+ * 3 expanded, 4 next words, 5 composing where Space marks the first tone and item 0 is not preselected); 0 under every other scheme. Returns 0, or 1 for a NULL pointer. */
 int32_t shanjie_engine_mobile_state(const ShanjieEngine *engine, uint32_t *state);
 /* docs/spec/mobile-scheme.md section 9: the user's own words, one "word<TAB>reading" per line; NULL clears them; between compositions. */
 int32_t shanjie_engine_set_user_words(ShanjieEngine *engine, const char *text, uint32_t *count);

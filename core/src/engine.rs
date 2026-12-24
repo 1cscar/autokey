@@ -1572,6 +1572,7 @@ struct CapSnap {
     frozen: Vec<(usize, usize)>,
 }
 
+#[derive(Clone)]
 struct Fixed {
     start: usize,
     end: usize,
@@ -2134,6 +2135,8 @@ pub struct Engine {
     word_left: String,
     /// Key scheme 3: the tone each unfinished unit (`pend_prev`, then `pend`) was closed with though it is no whole syllable.
     mob_tones: Vec<Option<char>>,
+    /// docs/spec/mobile-scheme.md §4: the syllable the last key, a Space, ended with the first tone, for a Backspace or another tone right after it.
+    mob_marked: Option<mobile_scheme::Marked>,
     mob_spans: crate::abbr_lattice::SpanCache,
     /// docs/spec/mobile-scheme.md §9: the user's own words with their readings.
     user_words: Vec<(String, Vec<String>)>,
@@ -3582,6 +3585,7 @@ impl Engine {
             mob_scores: Default::default(),
             word_left: String::new(),
             mob_tones: Vec::new(),
+            mob_marked: None,
             mob_spans: Default::default(),
             user_words: Vec::new(),
             vertical_expand: false,
@@ -7552,6 +7556,7 @@ impl Engine {
         self.mob_expanded = false;
         self.mob_from = 0;
         self.mob_raw.clear();
+        self.mob_marked = None;
         self.mob_scores = Default::default();
         self.eng = Default::default();
         self.clear_left();
@@ -11902,7 +11907,8 @@ impl Engine {
             let owed = self.pred_owed;
             self.catch_up_pred();
             // docs/spec/prediction.md §1.1: a click on the prediction row selects at once, entered or not.
-            if index >= self.pred.len() {
+            let (first, n) = if self.mobile_on() { let (first, n, _) = self.mobile_window(); (first, n) } else { (0, self.pred.len()) };
+            if index >= n {
                 // Nothing to pick; but when the catch-up just made the row, the output the click came from is out of date: send the new one (§12.4).
                 return if owed { self.handled().map(Some) } else { Ok(None) };
             }
@@ -11910,7 +11916,7 @@ impl Engine {
             self.last_short = None;
             self.last_auto = None;
             self.pred_dirty = false;
-            let mut r = if self.mobile_on() { self.mobile_choose(self.mobile_window().0 + index, self.mobile_sends()) } else { self.choose_pred(index) }.and_then(|mut o| self.cap_after(&mut o).map(|()| o));
+            let mut r = if self.mobile_on() { self.mobile_choose(first + index, self.mobile_sends()) } else { self.choose_pred(index) }.and_then(|mut o| self.cap_after(&mut o).map(|()| o));
             self.mixed_sweep();
             if r.is_err() {
                 self.clear_all();
