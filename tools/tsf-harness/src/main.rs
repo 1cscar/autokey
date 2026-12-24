@@ -6,7 +6,8 @@
 //! real one, started by the DLL from its folder. Fixed test keys only.
 //!
 //! With `--installed` the folder is the installed product's: Windows itself loads the registered text service into this process alone (the user's
-//! choice of input method stays) and gives it the keys. A 32-bit build of this program checks the 32-bit DLL.
+//! choice of input method stays) and gives it the keys. A 32-bit build of this program checks the 32-bit DLL. Another program's window in front
+//! ends such a run as INTERRUPTED, which is no result: exit code 3, where a failure is 1.
 //!
 //!   tsf-harness <folder with shanjie_tip.dll, shanjie-host.exe and data> [--installed] [--shot <file.bmp>] [--soak <keys>] [--pinyin | --idle]
 use std::{cell::RefCell, ffi::c_void, path::PathBuf, rc::Rc, time::{Duration, Instant}};
@@ -166,6 +167,7 @@ impl ITfKeystrokeMgr_Impl for Mgr_Impl {
 }
 
 struct App {
+    top: HWND,
     mgr: ITfThreadMgr,
     sink: Rc<RefCell<Option<ITfKeyEventSink>>>,
     /// The keys go through Windows' own keystroke manager (`--installed`).
@@ -214,6 +216,7 @@ impl App {
         self.down_with(vk, shift, false, repeat)
     }
     fn down_with(&self, vk: u32, shift: bool, ctrl: bool, repeat: bool) -> bool {
+        self.front();
         self.modifiers(shift, ctrl);
         let (w, l) = (WPARAM(vk as usize), Self::lparam(vk, repeat, false));
         let t = Instant::now();
@@ -304,7 +307,24 @@ impl App {
         }
         pump(30);
     }
+    /// The installed text service gets no key while another window is in front, so nothing that is seen then says anything about it. A window of
+    /// autokey's in front is no interruption: it must never be there, and the check that is running fails.
+    fn front(&self) {
+        if self.installed.is_none() {
+            return;
+        }
+        if let Some(who) = blocked(self.top) {
+            println!("INTERRUPTED {who} is in front");
+            let r = self.results.borrow();
+            let bad = r.iter().filter(|x| !x.1).count();
+            println!("HARNESS-DONE checks={} failed={bad} interrupted=1", r.len());
+            std::process::exit(if bad > 0 { 1 } else { 3 });
+        }
+    }
     fn check(&self, name: &str, ok: bool, got: impl std::fmt::Debug) {
+        if !ok {
+            self.front();
+        }
         println!("{} {name}  {got:?}", if ok { "ok  " } else { "FAIL" });
         self.results.borrow_mut().push((name.into(), ok, format!("{got:?}")));
     }
@@ -390,6 +410,39 @@ fn percentiles(name: &str, v: &[f64]) {
     }
 }
 
+/// The program and window class in front (never the title) when it is neither `top` nor a window of this program or of autokey.
+fn blocked(top: HWND) -> Option<String> {
+    unsafe {
+        let mut h = GetForegroundWindow();
+        if h.is_invalid() {
+            pump(50); // none for a moment while the front changes
+            h = GetForegroundWindow();
+        }
+        if h == top {
+            return None;
+        }
+        if h.is_invalid() {
+            return Some("no window (the screen is locked, or Windows asks for permission)".into());
+        }
+        let (mut pid, mut c) = (0, [0u16; 200]);
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let n = GetClassNameW(h, &mut c) as usize;
+        let class = String::from_utf16_lossy(&c[..n]);
+        if pid == GetCurrentProcessId() || class.starts_with("Shanjie") {
+            return None;
+        }
+        let mut name = String::from("?");
+        if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            let (mut b, mut n) = ([0u16; 1024], 1024u32);
+            if QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok() {
+                name = String::from_utf16_lossy(&b[..n as usize]).rsplit('\\').next().unwrap_or("?").into();
+            }
+            let _ = CloseHandle(p);
+        }
+        Some(format!("{name} ({class})"))
+    }
+}
+
 /// Brings the window to the front, which Windows may refuse a program started from behind another window; the installed text service gets no key there.
 unsafe fn take_front(top: HWND) -> bool {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -432,9 +485,9 @@ fn main() -> Result<()> {
         let sink = Rc::new(RefCell::new(None));
         let (module, tip) = if installed {
             if !take_front(top) {
-                println!("STOPPED another window is in front");
-                println!("HARNESS-DONE checks=0 failed=1");
-                std::process::exit(1);
+                println!("INTERRUPTED {} is in front and does not give way", blocked(top).unwrap_or_else(|| "a window of autokey".into()));
+                println!("HARNESS-DONE checks=0 failed=0 interrupted=1");
+                std::process::exit(3);
             }
             let _ = SetFocus(Some(edits[0]));
             pump(50);
@@ -461,7 +514,7 @@ fn main() -> Result<()> {
             tip.ActivateEx(&ours, tid, 0).inspect_err(|e| eprintln!("text service: {e}"))?;
             (module, Some(tip))
         };
-        let mut app = App { mgr: mgr.clone(), sink, installed: if installed { Some(mgr.cast()?) } else { None }, edits, at: 0, module, folder, times: RefCell::default(), results: RefCell::default() };
+        let mut app = App { top, mgr: mgr.clone(), sink, installed: if installed { Some(mgr.cast()?) } else { None }, edits, at: 0, module, folder, times: RefCell::default(), results: RefCell::default() };
         app.focus(0);
         println!("focus document: {}", mgr.GetFocus().is_ok());
         let ready = app.wait_ready(if args.iter().any(|a| a == "--pinyin") { "a" } else { "ㄇ" }, 60);
@@ -487,7 +540,7 @@ fn main() -> Result<()> {
         }
         let r = app.results.borrow();
         let bad = r.iter().filter(|x| !x.1).count();
-        println!("HARNESS-DONE checks={} failed={bad}", r.len());
+        println!("HARNESS-DONE checks={} failed={bad} interrupted=0", r.len());
         std::process::exit(i32::from(bad > 0));
     }
 }

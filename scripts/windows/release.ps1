@@ -5,11 +5,15 @@ A release of the Windows version, start to end (docs/windows/release.md). The sa
   release.ps1 build   -Version X.Y.Z   Builds everything, runs every test, checks both packages, and looks for private paths and keys.
   release.ps1 test    -Version X.Y.Z   On a computer with the version before: opens a program, starts the setup program that will be published, waits
                                        for the person to install, then types into that same program and into new ones and compares the user's data.
+                                       With -Resume: only the typing, after an installation that passed and a run that was interrupted.
   release.ps1 restart -Version X.Y.Z   The same on new programs, after a restart.
   release.ps1 publish -Version X.Y.Z   Publishes exactly the files that were tested, and checks the public download. Only with -Confirmed.
 
 Everything is below -Out (default build\release, not tracked). state-X.Y.Z.json there records what passed for which files; each step refuses to run
-when the one before it has not passed for the same files.
+when the one before it has not passed for the same files. results.tsv there keeps every result of every run.
+
+Exit code 0: passed. 1: something failed. 3: interrupted, so there is no result: another window came to the front, somebody used the keyboard, or the
+computer was not fit for the test. An interrupted step has not passed; nothing is tried again by itself.
 #>
 [CmdletBinding()]
 param(
@@ -18,6 +22,7 @@ param(
     [string]$Out,
     [switch]$NoPgo,
     [switch]$SkipRestart,
+    [switch]$Resume,
     [switch]$Confirmed
 )
 Set-StrictMode -Version Latest
@@ -34,13 +39,23 @@ $GitHub = '1cscar/autokey'
 New-Item -ItemType Directory -Force $Out, $Logs | Out-Null
 Set-Location $Repo
 $script:Bad = 0
+$script:Open = $null # the test program that is open across an installation; it ends with the step
 
-function Say([bool]$Ok, [string]$Text) { if (-not $Ok) { $script:Bad++ }; Write-Host ('{0}  {1}' -f ($Ok ? 'ok  ' : 'FAIL'), $Text) -ForegroundColor ($Ok ? 'Green' : 'Red') }
+function Record([string]$Result, [string]$Text) { "$((Get-Date).ToString('s'))`t$Version`t$Step`t$Result`t$($Text -replace '[\t\r\n]+', ' ')" | Add-Content (Join-Path $Out 'results.tsv') -Encoding utf8 }
+function Say([bool]$Ok, [string]$Text) { if (-not $Ok) { $script:Bad++ }; Record ($Ok ? 'ok' : 'FAIL') $Text; Write-Host ('{0}  {1}' -f ($Ok ? 'ok  ' : 'FAIL'), $Text) -ForegroundColor ($Ok ? 'Green' : 'Red') }
 function Sha([string]$Path) { (Get-FileHash -LiteralPath $Path).Hash.ToLowerInvariant() }
+# Ends the step without a result. What failed before it stays failed.
+function Interrupt([string]$Why, [string]$Do) {
+    Record 'INTERRUPTED' $Why
+    Write-Host "INTERRUPTED  $Why" -ForegroundColor Yellow
+    if ($script:Bad) { Finish '' }
+    $script:Open | Stop-Process -ErrorAction SilentlyContinue
+    Write-Host "`n$Step ${Version}: interrupted, no result. $Do" -ForegroundColor Yellow; exit 3
+}
 function State { if (Test-Path $StateFile) { Get-Content $StateFile -Raw | ConvertFrom-Json -AsHashtable } else { @{} } }
 function Save([hashtable]$S) { $S | ConvertTo-Json | Set-Content $StateFile -Encoding utf8 }
 function Finish([string]$Passed) {
-    if ($script:Bad) { Write-Host "`n$Step ${Version}: $($script:Bad) failed. Logs: $Logs" -ForegroundColor Red; exit 1 }
+    if ($script:Bad) { $script:Open | Stop-Process -ErrorAction SilentlyContinue; Write-Host "`n$Step ${Version}: $($script:Bad) failed. Logs: $Logs" -ForegroundColor Red; exit 1 }
     Write-Host "`n$Step ${Version}: passed. $Passed" -ForegroundColor Green
 }
 # The files must be the ones the earlier step passed for.
@@ -128,14 +143,23 @@ function Step-Build {
 $Apps = Join-Path $Out 'apps'
 $AppsExe = Join-Path $Apps 'apps-harness.exe'
 
-# A notification or another window in front stops a run before any key is sent; that is no result, so it is run again.
+$script:Again = 'Do what it says and run the same command again.'
+# What would spoil a run is looked for before it: the lock screen, another test program, somebody at the keyboard, a busy processor.
+function Ready([int]$Except = 0) {
+    $r = @(& $AppsExe '--environment' "--except=$Except" 2>&1 | ForEach-Object { "$_" })
+    $no = @($r -match '^NOT READY' -replace '^NOT READY\s+')
+    if ($no) { Interrupt ($no -join '; ') $script:Again }
+    if (-not ($r -match '^ENVIRONMENT ready')) { Say $false "the environment check ran ($($r -join ' '))"; Finish '' }
+}
+# Once. A failure stays one; an interrupted run is neither passed nor failed and ends the step.
 function Type-Test([string]$Name, [string]$Exe, [string[]]$Arguments) {
-    for ($i = 1; $i -le 6; $i++) { $r = @(& $Exe @Arguments 2>&1 | ForEach-Object { "$_" }); if (-not ($r -match '^STOPPED (another window|the computer)')) { break }; Start-Sleep 15 }
+    $r = @(& $Exe @Arguments 2>&1 | ForEach-Object { "$_" })
     $r | Set-Content "$Logs\$(Get-Date -Format 'MMdd-HHmmss')-$($Name -replace '\W', '-').log" -Encoding utf8  # one file a run: a failure is not written over
-    $end = $r | Select-String 'checks=(\d+) failed=(\d+)' | Select-Object -Last 1
-    $n = $end ? [int]$end.Matches[0].Groups[1].Value : 0
-    Say ($n -gt 0 -and $end.Matches[0].Groups[2].Value -eq '0') "$Name ($n checks)"
-    $r | Select-String '^FAIL|^STOPPED' | ForEach-Object { Write-Host "      $_" }
+    $end = $r | Select-String 'checks=(\d+) failed=(\d+) interrupted=(\d)' | Select-Object -Last 1
+    $n, $failed, $cut = $end ? @($end.Matches[0].Groups[1..3] | ForEach-Object { [int]$_.Value }) : @(0, 0, 0)
+    if (-not $cut -or $failed) { Say ($n -gt 0 -and $failed -eq 0) "$Name ($n checks)" }
+    $r | Select-String '^FAIL' | ForEach-Object { Write-Host "      $_"; Record 'detail' "$_" }
+    if ($cut) { Interrupt "${Name}: $(@($r -match '^INTERRUPTED' -replace '^INTERRUPTED\s+')[0]) (after $n checks)" $script:Again }
 }
 
 # A record of the learning file is its text fields; its counts change with use and its lines are merged now and then.
@@ -168,7 +192,9 @@ function Type-Everything {
 }
 
 function Step-Test {
+    if ($Resume) { $s = Need 'installed'; Ready; Check-Installed; Type-Everything; Passed-Test $s; return }
     $s = Need 'build'
+    foreach ($k in 'installed', 'test', 'restart') { $s.Remove($k) }; Save $s # a new installation: what passed for the one before says nothing about it
     $before = (Get-Item "$Installed\shanjie-host.exe" -ErrorAction SilentlyContinue)?.VersionInfo.ProductVersion
     Write-Host "installed now: $($before ?? 'nothing')"
     if ($before -eq $Version) { Write-Host 'note: the same version is installed, so this is a repair, not an upgrade' -ForegroundColor Yellow }
@@ -177,27 +203,38 @@ function Step-Test {
     Settings-Text "$Backup\settings.reg" | Set-Content "$Backup\settings.txt"
     & "$Repo\tools\tsf-harness\apps\run.ps1" -Out $Apps -BuildOnly
 
+    Ready
     $signal = "$Out\upgraded"; $openLog = "$Logs\open-program.log"; Remove-Item $signal, $openLog -ErrorAction SilentlyContinue
-    $open = Start-Process $AppsExe -ArgumentList "--across-upgrade=`"$signal`"" -PassThru -NoNewWindow -RedirectStandardOutput $openLog
+    $open = Start-Process $AppsExe -ArgumentList "--across-upgrade=`"$signal`"" -PassThru -NoNewWindow -RedirectStandardOutput $openLog; $null = $open.Handle; $script:Open = $open
     for ($i = 0; $i -lt 120 -and -not $open.HasExited -and -not (Select-String -Path $openLog -Pattern '^WAITING' -Quiet); $i++) { Start-Sleep -Milliseconds 500 }
+    if ($open.HasExited -and $open.ExitCode -eq 3) { Interrupt "a program is open before the upgrade: $(@(Get-Content $openLog) -match '^INTERRUPTED' -replace '^INTERRUPTED\s+')" $script:Again }
     Say (-not $open.HasExited) 'a program is open before the upgrade'
+    if ($script:Bad) { Finish '' } # before anything is installed
 
     Write-Host "`nInstall in the window that opens, allow the permission prompt, close it when it is done, then leave keyboard and mouse alone." -ForegroundColor Cyan
     $p = Start-Process $Setup -PassThru; $null = $p.Handle; $since = Get-Date
     if (-not $p.WaitForExit(5400000)) { throw 'the setup program was not closed within 90 minutes' }
     $done = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'MsiInstaller'; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object Id -In 1033, 1035 | Select-Object -First 1
     Say ($done -and $done.Message -match '(status|狀態)\D*0\D*$') 'the installation succeeded'
-    if (-not $done) { $open | Stop-Process -ErrorAction SilentlyContinue; Finish '' }
-    Start-Sleep 5
+    if (-not $done) { Finish '' }
+    # The host is started by the installation; the first program may be opened as soon as it runs.
+    for ($i = 0; $i -lt 150 -and -not (Get-Process shanjie-host -ErrorAction SilentlyContinue | Where-Object Path -EQ "$Installed\shanjie-host.exe"); $i++) { Start-Sleep -Milliseconds 200 }
+    $script:Again = 'This part belongs to the installation: do what it says and run the whole step again.'
+    Ready $open.Id
     Type-Test 'first new browser' $AppsExe '--quick'
     New-Item $signal -ItemType File | Out-Null
     if (-not $open.WaitForExit(180000)) { $open | Stop-Process }
-    $r = @(Get-Content $openLog -Encoding utf8); $after = @($r | Where-Object { $_ -match 'never restarted' })
+    $r = @(Get-Content $openLog -Encoding utf8); $cut = @($r -match '^INTERRUPTED' -replace '^INTERRUPTED\s+'); if ($cut -and -not ($r -match '^FAIL')) { Interrupt "the program that was open all along: $cut" $script:Again }
+    $after = @($r | Where-Object { $_ -match 'never restarted' })
     Say ($after.Count -ge 6 -and -not ($r -match '^FAIL')) "the program that was open all along still types ($($after.Count) checks)"
-    $r | Where-Object { $_ -match '^FAIL|^STOPPED' } | ForEach-Object { Write-Host "      $_" }
+    $r | Where-Object { $_ -match '^FAIL' } | ForEach-Object { Write-Host "      $_"; Record 'detail' "$_" }
     Check-Installed
+    if (-not $script:Bad) { $s.installed = $true; $s.from = $before; Save $s; $script:Again = 'The installation passed and need not be done again: do what it says and run the same command with -Resume.' }
     Type-Everything
-    if (-not $script:Bad) { $s.test = $true; $s.from = $before; $s.testedAt = (Get-Date).ToString('o'); Save $s }
+    Passed-Test $s
+}
+function Passed-Test([hashtable]$s) {
+    if (-not $script:Bad) { $s.test = $true; $s.testedAt = (Get-Date).ToString('o'); Save $s }
     Finish 'Now restart the computer and run: release.ps1 restart'
 }
 
@@ -205,6 +242,7 @@ function Step-Restart {
     $s = Need 'test'
     $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
     if ($boot -lt [datetime]$s.testedAt) { throw "the computer was last started at $boot, before the test" }
+    Ready
     Type-Test 'first new browser' $AppsExe '--quick'
     Check-Installed
     Type-Everything
@@ -221,8 +259,8 @@ function Step-Publish {
     $url = "https://github.com/$GitHub.git"
     $main = (git ls-remote $url refs/heads/autokey) -split '\s' | Select-Object -First 1
     git merge-base --is-ancestor $s.commit $main; if ($LASTEXITCODE) { throw "the public branch does not hold the built commit $($s.commit); push it first" }
-    # Nothing that goes into the packages may have changed since.
-    $changed = @(git diff --name-only $s.commit $main -- core data windows Cargo.toml Cargo.lock .cargo LICENSE NOTICE LICENSES scripts/windows/build-msi.ps1)
+    # Nothing that goes into the packages may have changed since. The update list of the version before goes into none.
+    $changed = @(git diff --name-only $s.commit $main -- core data windows Cargo.toml Cargo.lock .cargo LICENSE NOTICE LICENSES scripts/windows/build-msi.ps1 ':!windows/updates.txt')
     if ($changed) { throw "changed since the build: $($changed -join ', ')" }
     if (git ls-remote $url "refs/tags/$tag") { throw "$tag exists already" }
     Write-Host "publishes ${tag}: $(Split-Path -Leaf $Setup) $($s.setup)"

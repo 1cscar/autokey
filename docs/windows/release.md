@@ -29,6 +29,20 @@
 
 改了 `windows/proto` 的格式或欄位的意思，要提高 `PROTO`（`docs/spec/windows-tip.md` §6.16）。
 
+## 結果有三種
+
+| 結果 | 意思 | 接下來 |
+|---|---|---|
+| 通過（結束代碼 0） | 每一項都做完，而且都對 | 下一步 |
+| 失敗（1） | 輸入法或測試本身有錯 | 查原因；重跑通過不算解決 |
+| 中斷（3，`INTERRUPTED`） | 電腦不適合測試，所以沒有結果：別的程式到了前景、有人用了鍵盤、螢幕鎖定、處理器太忙 | 照畫面說的處理，再執行同一個指令 |
+
+- 中斷不算通過，也不會自動重跑。`test` 在安裝已經通過之後才中斷時，加 `-Resume` 只做剩下的打字測試，不必重新安裝。
+- 每次的每一項結果都留在 `build/release/results.tsv`，要統計哪一項常失敗就看它。
+- 找不到候選窗時，紀錄會分開「候選窗在，是測試沒看到」「候選窗存在但沒有顯示」「沒有建立候選窗」，並記下前景程式、主程式與佈景主題的狀態，不記輸入內容。
+- 對比佈景主題另外用 `tools/tsf-harness/apps/contrast.ps1` 重複測，每次都算數。
+- 已知的產品問題：字還沒打完時，焦點離開輸入框又馬上回來，候選窗會隱藏，要到下一個按鍵才再出現；字不會掉。剛切換對比佈景主題時，瀏覽器偶爾會這樣移動焦點，所以上面的測試大約每十次失敗一次。`apps-harness.exe --focus-blink` 每次都能重現，修好之前它會失敗。
+
 ## 簽更新清單
 
 公開之後才簽。金鑰只在 Mac 的鑰匙圈，不匯出、不複製。
@@ -43,4 +57,4 @@ scripts/windows/make-update-feed.sh autokey-X.Y.Z-x64-setup.exe windows/updates.
 
 ## CI
 
-`.github/workflows/windows.yml` 在乾淨的電腦上跑同一個 `build`，只在動到 Windows 版用到的檔案時執行。它不擋發佈，失敗再處理。上游的完整 CI（Linux、macOS、ARM64）是 `ci.yml` 與 `linux-packages.yml`，只能手動執行；要發佈那些版本前先跑一次。
+`.github/workflows/windows.yml` 在乾淨的電腦上跑同一個 `build`，只在動到 Windows 版用到的檔案時執行。只改 `windows/updates.txt` 不會執行，它不進任何程式或測試。它不擋發佈，失敗再處理。上游的完整 CI（Linux、macOS、ARM64）是 `ci.yml` 與 `linux-packages.yml`，只能手動執行；要發佈那些版本前先跑一次。

@@ -1,6 +1,7 @@
 // Types with real key events (SendInput) into text fields this program owns: Chromium (WebView2: the engine of Edge and Chrome), WPF and WinForms.
 // Windows picks the text service and hands it the keys, as in any app. Every key is sent only while this program's window is in front; otherwise the
-// run stops. Fixed test text only. The user's input method is put back at the end. Build and run: apps/run.ps1.
+// run is INTERRUPTED: neither passed nor failed, exit code 3. The same when somebody uses the keyboard meanwhile. What autokey itself does wrong is a
+// FAIL, exit code 1. Fixed test text only. The user's input method is put back at the end. Build and run: apps/run.ps1.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -45,7 +46,10 @@ static class Native {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 }
 
+/// The test cannot go on because of what is tested, or of the test itself: a failure.
 class Stop : Exception { public Stop(string m) : base(m) { } }
+/// The computer stood in the way: no result (docs/windows/release.md).
+class Interrupted : Exception { public Interrupted(string m) : base(m) { } }
 
 class Field {
     public string Name; public bool Password, /* the open word is drawn, not part of the text */ Hidden;
@@ -59,16 +63,43 @@ class Harness : Form {
     readonly RichTextBox rich = new RichTextBox { Bounds = new Rectangle(10, 390, 420, 50) };
     readonly System.Windows.Controls.TextBox wpf = new System.Windows.Controls.TextBox();
     readonly ElementHost host = new ElementHost { Bounds = new Rectangle(450, 350, 420, 40) };
-    IProfileMgr mgr; readonly string shots; int bad, count; static bool trace, modes, quick, leave, other; static string only, across, phone; static bool list;
+    IProfileMgr mgr; readonly string shots; int bad, count; bool cut, listening, touched; static bool blink, firstRow, trace, modes, quick, leave, other; static string only, across, phone; static bool list;
 
     Harness(string shots) {
         this.shots = shots;
         Text = "autokey 瀏覽器測試（會自動關閉）"; Size = new Size(900, 560); StartPosition = FormStartPosition.Manual; Location = new Point(120, 120); TopMost = true;
         host.Child = wpf; Controls.Add(web); Controls.Add(box); Controls.Add(rich); Controls.Add(host);
-        Load += async (s, e) => { try { await Run(); } catch (Exception x) { Console.WriteLine("STOPPED " + x.Message); bad++; } Close(); };
+        Load += async (s, e) => { try { await Run(); } catch (Interrupted x) { cut = true; Console.WriteLine("INTERRUPTED " + x.Message); } catch (Exception x) { count++; bad++; Console.WriteLine("FAIL  the test stopped: " + x.GetType().Name + ": " + x.Message); } await CloseBrowser(); Close(); };
     }
 
-    void Front() { if (Native.GetForegroundWindow() != Handle) throw new Stop("another window is in front; no key was sent to it"); }
+    static string ClassOf(IntPtr h) { var n = new StringBuilder(200); Native.GetClassName(h, n, 200); return n.ToString(); }
+    static string ProcessOf(IntPtr h) { uint pid; Native.GetWindowThreadProcessId(h, out pid); try { return Process.GetProcessById((int)pid).ProcessName; } catch (Exception) { return "?"; } }
+    /// Why no key may be sent now, or null; `ours`: a window of autokey or of this program took the front, which is a failure. Never a window's title.
+    string Blocked(out bool ours) {
+        ours = false; if (touched) return "somebody used the keyboard or the mouse";
+        var h = Native.GetForegroundWindow(); if (h == IntPtr.Zero) { System.Threading.Thread.Sleep(50); h = Native.GetForegroundWindow(); } // none for a moment while the front changes
+        if (h == Handle) return null; if (h == IntPtr.Zero) return "no window is in front: the screen is locked, or Windows asks for permission";
+        uint pid; Native.GetWindowThreadProcessId(h, out pid); ours = pid == Process.GetCurrentProcess().Id || ClassOf(h).StartsWith("Shanjie");
+        return ProcessOf(h) + " (" + ClassOf(h) + ") is in front";
+    }
+    void Front() { bool ours; var why = Blocked(out ours); if (why == null) return; if (ours) throw new Stop(why + ", and must not take it"); throw new Interrupted(why + "; no key was sent to it"); }
+
+    [StructLayout(LayoutKind.Sequential)] struct RawDevice { public ushort page, usage; public uint flags; public IntPtr target; }
+    [DllImport("user32.dll")] static extern bool RegisterRawInputDevices(RawDevice[] d, uint n, int size);
+    [DllImport("user32.dll")] static extern uint GetRawInputData(IntPtr input, uint what, byte[] b, ref uint size, uint header);
+    /// From now on a key from a real keyboard interrupts the run (and with `mouse` a real mouse). Only the header is read, which says that there was a
+    /// key and not which one; keys that programs put in have no device.
+    void Listen(bool mouse) {
+        var d = new List<RawDevice> { new RawDevice { page = 1, usage = 6, flags = 0x100, target = Handle } }; if (mouse) d.Add(new RawDevice { page = 1, usage = 2, flags = 0x100, target = Handle });
+        listening = RegisterRawInputDevices(d.ToArray(), (uint)d.Count, Marshal.SizeOf(typeof(RawDevice))); touched = false;
+    }
+    protected override void WndProc(ref Message m) {
+        if (m.Msg == 0xFF && listening) { uint size = 24; var b = new byte[24]; if (GetRawInputData(m.LParam, 0x10000005, b, ref size, 24) == 24 && BitConverter.ToInt64(b, 8) != 0) touched = true; }
+        string n = m.Msg == 6 ? "activate " + ((long)m.WParam & 0xFFFF) : m.Msg == 7 ? "set focus" : m.Msg == 8 ? "kill focus" : m.Msg == 0x15 ? "system colours" : m.Msg == 0x1A ? "setting change" : m.Msg == 0x31A ? "theme" : m.Msg == 0x31E ? "composition" : m.Msg == 0x2E0 ? "dpi" : m.Msg == 0x86 ? "ncactivate " + (long)m.WParam : m.Msg == 0x1C ? "activate app " + (long)m.WParam : m.Msg == 0x7E ? "display" : null;
+        if (m.Msg == 7) n += " from " + ProcessOf(m.WParam) + ", " + (InSendMessageEx(IntPtr.Zero) != 0 ? "sent by another thread" : "by this thread") + ": " + string.Join(" < ", new StackTrace(1).GetFrames().Select(x => x.GetMethod()).Select(x => (x.DeclaringType == null ? "" : x.DeclaringType.Name + ".") + x.Name).Take(14).ToArray());
+        if (n != null) Trail("this window: " + n);
+        base.WndProc(ref m);
+    }
     async Task Key(ushort vk, bool shift = false) {
         Front();
         if (shift) await Event(0x10, 0);
@@ -80,7 +111,7 @@ class Harness : Form {
     async Task Event(ushort vk, uint flags) {
         Front();
         var i = new Native.Input { type = 1, vk = vk, scan = (ushort)Native.MapVirtualKey(vk, 0), flags = flags };
-        if (Native.SendInput(1, new[] { i }, Marshal.SizeOf(typeof(Native.Input))) != 1) throw new Stop("Windows refused the key");
+        if (Native.SendInput(1, new[] { i }, Marshal.SizeOf(typeof(Native.Input))) != 1) throw new Interrupted("Windows refused the key");
         await Task.Delay(8);
     }
     [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint size, time; }
@@ -90,7 +121,7 @@ class Harness : Form {
         for (int n = 0; ; n++) {
             var i = new LastInput { size = 8 }; GetLastInputInfo(ref i);
             if (unchecked((uint)Environment.TickCount - i.time) > 20000) return;
-            if (n == 600) throw new Stop("the computer is in use");
+            if (n == 600) throw new Interrupted("the computer is in use");
             await Task.Delay(1000);
         }
     }
@@ -111,7 +142,8 @@ class Harness : Form {
     static bool Han(string s) { return s.Length > 0 && s.All(c => c >= 0x4E00 && c <= 0x9FFF); }
     static string Show(string s) { return "\"" + s.Replace("\r", "\\r").Replace("\n", "\\n") + "\""; }
 
-    void Check(Field f, string name, bool ok, string got) { count++; if (!ok) bad++; Console.WriteLine((ok ? "ok    " : "FAIL  ") + f.Name + ": " + name + "  " + got); }
+    /// A check that is wrong while another window has the keyboard is no result.
+    void Check(Field f, string name, bool ok, string got) { if (!ok) { bool ours; var why = Blocked(out ours); if (why != null && !ours) throw new Interrupted(why + " during \"" + name + "\""); } count++; if (!ok) bad++; Console.WriteLine((ok ? "ok    " : "FAIL  ") + f.Name + ": " + name + "  " + got); }
 
     /// The candidate window: a visible window that came up since `before`, in this program's or the browser's process.
     static Dictionary<IntPtr, Native.Rect> Windows() {
@@ -127,6 +159,71 @@ class Harness : Form {
         var t = Stopwatch.StartNew();
         while (t.ElapsedMilliseconds < ms) { var w = Windows(); if (w.Count > 0 == want) return want ? w.Values.First() : (Native.Rect?)null; await Task.Delay(15); }
         var last = Windows(); return last.Count > 0 ? last.Values.First() : (Native.Rect?)null;
+    }
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out int value, int size);
+    [StructLayout(LayoutKind.Sequential)] struct Contrast { public int size, flags; public IntPtr scheme; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfo(uint what, int n, ref Contrast c, uint flags);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegQueryInfoKey(Microsoft.Win32.SafeHandles.SafeRegistryHandle k, IntPtr a, IntPtr b, IntPtr c, IntPtr d, IntPtr e, IntPtr f, IntPtr g, IntPtr h, IntPtr i, IntPtr j, out long written);
+    static string Theme() {
+        var c = new Contrast { size = Marshal.SizeOf(typeof(Contrast)) }; SystemParametersInfo(0x42, c.size, ref c, 0); long t = 0;
+        using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes")) if (k != null) RegQueryInfoKey(k.Handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out t);
+        return "contrast theme " + ((c.flags & 1) != 0 ? "on" : "off") + ", theme changed " + (t == 0 ? "?" : ((int)(DateTime.UtcNow - DateTime.FromFileTimeUtc(t)).TotalSeconds).ToString()) + " s ago";
+    }
+    delegate void WinEvent(IntPtr hook, uint what, IntPtr h, int obj, int child, uint thread, uint time);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint from, uint to, IntPtr module, WinEvent f, uint pid, uint thread, uint flags);
+    static readonly List<string> trail = new List<string>(); static readonly Stopwatch clock = Stopwatch.StartNew(); static WinEvent keep;
+    static void Trail(string what) { lock (trail) { trail.Add((clock.ElapsedMilliseconds + " " + what)); if (trail.Count > 40) trail.RemoveAt(0); } }
+    /// Writes down when candidate windows are shown and hidden and where the focus and the front go: the order tells what hid one.
+    static void Watch() {
+        keep = (hook, what, h, obj, child, thread, time) => {
+            var n = ClassOf(h); bool ours = n.StartsWith("Shanjie"); long late = unchecked((uint)Environment.TickCount - time); var ago = late > 30 ? " (" + late + " ms ago)" : "";
+            if (what == 3) Trail("front " + ProcessOf(h) + " " + n + ago); else if (what == 0x8005) Trail("focus " + ProcessOf(h) + " " + n + ago);
+            else if (n.EndsWith("Candidate") && ours && obj == 0 || ours && what >= 0x8027) Trail((what == 0x8002 ? "shown" : what == 0x8003 ? "hidden" : what == 0x8027 ? "said shown" : what == 0x8028 ? "said hidden" : "said changed") + " " + ProcessOf(h) + ago);
+        };
+        SetWinEventHook(3, 3, IntPtr.Zero, keep, 0, 0, 0); SetWinEventHook(0x8002, 0x8005, IntPtr.Zero, keep, 0, 0, 0); SetWinEventHook(0x8027, 0x8029, IntPtr.Zero, keep, 0, 0, 0);
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += (s, e) => Trail("setting changed: " + e.Category);
+    }
+    /// `--first-row`: only the first candidate window of a new browser; a failure of --phone that comes now and then is found with many of these.
+    async Task FirstRow(Field f) {
+        await f.Focus(); await Reset(f); Trail("key a"); await Type("a"); var s = await Until(f, x => x != ""); Trail("the page has " + (s == "ㄇ" ? "the symbol" : "something else"));
+        if (s != "ㄇ") { Check(f, "Zhuyin on the first key", false, Show(s) + " " + Look()); return; }
+        var w = await Row(f, "the first one"); if (w != null) { await Task.Delay(400); var still = Window1(); Check(f, "the first candidate window comes and stays", still != null, still == null ? Look() : At(w)); lock (trail) Console.WriteLine("note  before: " + string.Join(" | ", trail.ToArray())); }
+        await Reset(f);
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h); [DllImport("user32.dll")] static extern uint InSendMessageEx(IntPtr r);
+    /// `--focus-blink`: the focus leaves the field for a moment and comes back while a word is open, as a change of the theme does now and then. Says
+    /// what is so afterwards: is the word still open, does the candidate window come back by itself, does it with the next key.
+    async Task Blink(Field f) {
+        await f.Focus(); await Reset(f); await Type("a"); await Until(f, x => x == "ㄇ"); if (await Row(f, "before the focus moves") == null) return;
+        Trail("focus away"); SetFocus(Handle); await Task.Delay(15); web.Focus(); Trail("focus back");
+        var t = Stopwatch.StartNew(); await Task.Delay(100); while (t.ElapsedMilliseconds < 2000 && Window1() == null) await Task.Delay(15);
+        bool back = Window1() != null; var ms = t.ElapsedMilliseconds; await Type("w"); bool next = await Candidates(true) != null; var both = await f.Text(); await Type(" "); var sent = await Until(f, x => Han(x));
+        Console.WriteLine("note  " + f.Name + ": by itself " + (back ? "after " + ms + " ms" : "not in 2 s") + ", with the next key " + next + ", then " + Show(both) + ", Space sends " + Show(sent));
+        Check(f, "the candidate window is back after the focus was away for a moment", back, Look()); await Reset(f);
+    }
+
+    /// Is there no candidate window, or did this program not see it? Everything that could tell why, without any text.
+    static string Look() {
+        var all = new List<string>(); bool shown = false, made = false;
+        Native.EnumWindows((h, l) => {
+            var n = ClassOf(h); if (!n.StartsWith("Shanjie")) return true; Native.Rect r; Native.GetWindowRect(h, out r); int cloaked; DwmGetWindowAttribute(h, 14, out cloaked, 4); bool v = Native.IsWindowVisible(h);
+            if (n.EndsWith("Candidate")) { made = true; shown |= v; } all.Add(n + " of " + ProcessOf(h) + (v ? " visible" : " hidden") + (cloaked != 0 ? " cloaked" : "") + " " + At(r)); return true;
+        }, IntPtr.Zero);
+        var front = Native.GetForegroundWindow(); var hosts = Process.GetProcessesByName("shanjie-host").Select(p => { try { return (int)(DateTime.Now - p.StartTime).TotalSeconds + " s old"; } catch (Exception) { return "?"; } });
+        return (shown ? "THE TEST MISSED IT: a candidate window is visible" : made ? "the candidate window exists and is hidden" : "no candidate window was made") + "; windows [" + string.Join("; ", all) + "], in front " + ProcessOf(front) + " (" + ClassOf(front) + "), host [" + string.Join(", ", hosts) + "], " + Theme() + ", now " + clock.ElapsedMilliseconds + ", before: " + string.Join(" | ", trail.ToArray());
+    }
+    /// The candidate window once it is shown, stands still and is as `want` says; null, and a failure with everything that could tell why, when it is
+    /// not so in time. Whether it comes later is written down and stays a failure.
+    async Task<Native.Rect?> Row(Field f, string step, Func<Native.Rect, bool> want = null) {
+        var t = Stopwatch.StartNew(); Native.Rect? last = null; long since = 0;
+        while (t.ElapsedMilliseconds < 1650) {
+            var w = Window1(); if (w != null && want != null && !want(w.Value)) w = null;
+            if (!Same(w, last)) { last = w; since = t.ElapsedMilliseconds; } else if (w != null && t.ElapsedMilliseconds - since >= 100) return w;
+            await Task.Delay(15);
+        }
+        var why = Look(); bool open = await f.Text() != "", later = false; while (t.ElapsedMilliseconds < 5000 && !later) { var w = Window1(); later = w != null && (want == null || want(w.Value)); await Task.Delay(15); }
+        Check(f, "the candidate window, " + step, false, why + ", a word is " + (open ? "" : "not ") + "open, " + (later ? "it came after " + t.ElapsedMilliseconds + " ms" : "it did not come in 5 s")); return null;
     }
     void Shot(string name) {
         if (shots == null) return;
@@ -183,7 +280,7 @@ class Harness : Form {
             AttachThreadInput(me, other, true); WindowState = FormWindowState.Normal; TopMost = true; Native.SetForegroundWindow(Handle); AttachThreadInput(me, other, false);
             await Task.Delay(1000);
         }
-        Front();
+        touched = false; Front(); // keys pressed while another program was in front were not meant for this one
     }
     /// `--across-upgrade=<file>`: a program that is open while autokey is upgraded. Types, waits until <file> exists, then types again in the same
     /// fields with the text service it already has: candidates, the word they send, and Shift must work without a restart.
@@ -214,25 +311,30 @@ class Harness : Form {
         var w = Window1(); if (w == null) { sheet.Add(Tuple.Create(what + ": no window", new Bitmap(10, 10))); return; }
         var b = new Bitmap(w.Value.r - w.Value.l, w.Value.b - w.Value.t); using (var g = Graphics.FromImage(b)) g.CopyFromScreen(w.Value.l, w.Value.t, 0, 0, b.Size); sheet.Add(Tuple.Create(what, b));
     }
-    async Task Wheel(int notches) { var w = Window1().Value; SetCursorPos((w.l + w.r) / 2 - 20, w.t + (w.b - w.t) / 2); await Task.Delay(120); mouse_event(0x800, 0, 0, notches * 120, UIntPtr.Zero); await Task.Delay(350); }
+    async Task<bool> Wheel(Field f, int notches) { var w = await Row(f, "before the wheel"); if (w == null) return false; SetCursorPos((w.Value.l + w.Value.r) / 2 - 20, w.Value.t + (w.Value.b - w.Value.t) / 2); await Task.Delay(120); mouse_event(0x800, 0, 0, notches * 120, UIntPtr.Zero); return true; }
     static string At(Native.Rect? w) { return w == null ? "none" : w.Value.l + "," + w.Value.t + " " + (w.Value.r - w.Value.l) + "x" + (w.Value.b - w.Value.t); }
     static bool Same(Native.Rect? a, Native.Rect? b) { return a != null && b != null && At(a) == At(b); }
     /// `--phone=<picture.png>`: the row of the phone-style scheme with the mouse and Tab (docs/spec/mobile-scheme.md §8); `list`: the vertical list is set.
     async Task Phone(Field[] fields, Field wide, string picture, bool list) {
         foreach (var f in fields) {
-            await f.Focus(); await Reset(f); var t0 = Stopwatch.StartNew(); do { await Type("a"); if (await Until(f, x => x == "ㄇ") == "ㄇ") break; await Key(0x1B); await Reset(f); } while (t0.ElapsedMilliseconds < 20000);
-            await Candidates(true); await Task.Delay(150); var row = Window1(); Snap(f.Name + " S1");
-            await Wheel(1); var up = await f.Text(); Check(f, "S1, wheel up does nothing", up == "ㄇ" && Same(row, Window1()), Show(up) + " " + At(Window1()));
-            await Wheel(-1); var down = await f.Text(); Snap(f.Name + " wheel down once"); Check(f, "S1, wheel down turns the page and starts choosing", Han(down), Show(down));
-            await Wheel(-1); var down2 = await f.Text(); Snap(f.Name + " wheel down twice"); Check(f, "the wheel turns on", Han(down2) && down2 != down, Show(down2)); await Reset(f);
-            if (!list) {
-                await Type("a"); await Candidates(true); await Task.Delay(150); await Key(0x28); await Task.Delay(250); var byKey = Window1(); Snap(f.Name + " after the down arrow"); await Reset(f);
-                await Type("a"); await Candidates(true); await Task.Delay(150); var w = Window1().Value; int h = w.b - w.t;
-                SetCursorPos(w.r - h * 4 / 10, w.t + h / 2); await Task.Delay(150); mouse_event(2, 0, 0, 0, UIntPtr.Zero); await Task.Delay(40); mouse_event(4, 0, 0, 0, UIntPtr.Zero); await Task.Delay(300);
-                var byMouse = Window1(); Snap(f.Name + " after the expand button"); Check(f, "the expand button is the down arrow", byMouse != null && byMouse.Value.b - byMouse.Value.t > h * 2 && Same(byKey, byMouse), At(byMouse) + " by key " + At(byKey)); await Reset(f);
+            await f.Focus(); await Reset(f); var t0 = Stopwatch.StartNew(); var first1 = ""; do { await Type("a"); first1 = await Until(f, x => x == "ㄇ"); if (first1 == "ㄇ") break; await Key(0x1B); await Reset(f); } while (t0.ElapsedMilliseconds < 20000);
+            if (first1 != "ㄇ") { Check(f, "Zhuyin", false, Show(first1) + " " + Look()); continue; }
+            var row = await Row(f, "S1"); Snap(f.Name + " S1"); if (row == null) { await Reset(f); continue; }
+            if (await Wheel(f, 1)) { await Task.Delay(350); var up = await f.Text(); Check(f, "S1, wheel up does nothing", up == "ㄇ" && Same(row, Window1()), Show(up) + " " + At(Window1())); }
+            if (await Wheel(f, -1)) {
+                var down = await Until(f, Han); await Row(f, "after the wheel"); Snap(f.Name + " wheel down once"); Check(f, "S1, wheel down turns the page and starts choosing", Han(down), Show(down));
+                if (await Wheel(f, -1)) { var down2 = await Until(f, x => Han(x) && x != down); await Row(f, "after the wheel again"); Snap(f.Name + " wheel down twice"); Check(f, "the wheel turns on", Han(down2) && down2 != down, Show(down2)); }
             }
-            await Type("a"); await Candidates(true); var seen = new List<string>();
-            for (int i = 1; i <= 20; i++) { await Key(9); await Task.Delay(120); seen.Add(await f.Text()); Snap(f.Name + " Tab " + i); }
+            await Reset(f);
+            if (!list) {
+                Func<Native.Rect, int> high = x => x.b - x.t; await Type("a"); var small = await Row(f, "S1 before the down arrow"); if (small == null) { await Reset(f); continue; }
+                int h = high(small.Value); await Key(0x28); var byKey = await Row(f, "the grid after the down arrow", x => high(x) > h * 2); Snap(f.Name + " after the down arrow"); await Reset(f);
+                await Type("a"); small = await Row(f, "S1 before the expand button"); if (small == null) { await Reset(f); continue; }
+                var w = small.Value; SetCursorPos(w.r - h * 4 / 10, w.t + h / 2); await Task.Delay(150); mouse_event(2, 0, 0, 0, UIntPtr.Zero); await Task.Delay(40); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+                var byMouse = await Row(f, "the grid after the expand button", x => high(x) > h * 2); Snap(f.Name + " after the expand button"); Check(f, "the expand button is the down arrow", Same(byKey, byMouse), At(byMouse) + " by key " + At(byKey)); await Reset(f);
+            }
+            await Type("a"); await Row(f, "S1 before Tab"); var seen = new List<string>(); var now1 = await f.Text();
+            for (int i = 1; i <= 20; i++) { var was = now1; await Key(9); now1 = await Until(f, x => x != was); seen.Add(now1); await Row(f, "Tab " + i); Snap(f.Name + " Tab " + i); }
             Check(f, "twenty Tabs go through the list", seen.Take(12).Distinct().Count() >= 11 && seen.All(x => x.Length > 0), string.Join(" ", seen)); await Reset(f);
         }
         if (!list) {
@@ -242,7 +344,7 @@ class Harness : Form {
             var full = int.Parse(await Js("{const x=t; x.value='國'; const h=x.scrollHeight; let n=1; const one=x.rows; x.rows=1; while(n<200){x.value='國'.repeat(n+1); if(x.scrollHeight>x.clientHeight+4) break; n++;} x.rows=one; x.value=''; n}"));
             foreach (var before in new[] { full - 2, full - 1, full }) {
                 await Reset(wide); await Js("{const x=t; x.value='國'.repeat(" + before + "); x.setSelectionRange(x.value.length,x.value.length);}"); await Task.Delay(100);
-                await Type("a"); await Candidates(true); await Task.Delay(200); var from = Window1(); await Key(9); await Task.Delay(200); var first = Window1(); var lefts = new List<string>(); var texts = new List<string>(); bool still = first != null;
+                await Type("a"); var from = await Row(wide, "near the end of a line"); await Key(9); await Until(wide, x => Han(x)); var first = await Row(wide, "choosing near the end of a line"); var lefts = new List<string>(); var texts = new List<string>(); bool still = first != null;
                 // Back at the first item nothing is highlighted, and the line is looked at again (docs/spec/mobile-scheme.md §8).
                 for (int i = 0; i < 13; i++) { await Key(9); await Task.Delay(130); var w = Window1(); var now = (await wide.Text()).TrimStart('國'); if (now == "ㄇ") break; lefts.Add(At(w)); texts.Add(now); still &= w != null && w.Value.l == first.Value.l && w.Value.t == first.Value.t; }
                 Check(wide, "the window stays while choosing, " + before + " characters before in a line of " + full, still && texts.Any(x => x.Length == 1) && texts.Any(x => x.Length > 1), "S1 " + At(from) + ", then " + string.Join("; ", lefts.Distinct()) + "  " + string.Join(" ", texts)); await Reset(wide);
@@ -387,15 +489,49 @@ class Harness : Form {
         return new Field { Name = name, Hidden = hidden, Focus = async () => { focus(); await Task.Delay(150); }, Clear = async () => { set(""); await Task.Delay(40); }, Text = () => Task.FromResult(get()) };
     }
 
+    static readonly string profile = Path.Combine(Path.GetTempPath(), "autokey-webview-" + Process.GetCurrentProcess().Id);
+    readonly TaskCompletionSource<bool> gone = new TaskCompletionSource<bool>();
+    /// Ends this program's browser and deletes its folder, and those of earlier runs that were killed.
+    async Task CloseBrowser() {
+        web.Dispose(); await Task.WhenAny(gone.Task, Task.Delay(5000));
+        foreach (var d in Directory.GetDirectories(Path.GetTempPath(), "autokey-webview-*")) {
+            int id; if (!int.TryParse(Path.GetFileName(d).Substring(16), out id)) continue;
+            bool lives = false; if (d != profile) try { lives = Process.GetProcessById(id).ProcessName == Process.GetCurrentProcess().ProcessName; } catch (ArgumentException) { }
+            if (!lives) try { Directory.Delete(d, true); } catch (Exception) { }
+        }
+    }
+
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr h);
+    [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+    /// `--environment`: is the computer fit for a run? Sends no key and opens no window. Waits a minute at most for what passes by itself; each line
+    /// that is not ok says what to do. `--except=<pid>`: a test program that is open on purpose.
+    static int Environment1(string except) {
+        int no = 0; Action<bool, string, string> say = (ok, what, act) => { if (!ok) no++; Console.WriteLine(ok ? "ok    " + what : "NOT READY  " + act); };
+        var desk = OpenInputDesktop(0, false, 1); if (desk != IntPtr.Zero) CloseDesktop(desk); // not the lock screen or a permission prompt
+        say(desk != IntPtr.Zero, "the desktop is open", "the screen is locked or a permission prompt is open: unlock it or answer it");
+        var others = Process.GetProcesses().Where(p => (p.ProcessName == "apps-harness" || p.ProcessName == "tsf-harness") && p.Id != Process.GetCurrentProcess().Id && p.Id.ToString() != except).Select(p => p.ProcessName + " " + p.Id).ToArray();
+        say(others.Length == 0, "no other test program runs", "another test program runs: close " + string.Join(", ", others));
+        var t = Stopwatch.StartNew(); uint quiet; do { var i = new LastInput { size = 8 }; GetLastInputInfo(ref i); quiet = unchecked((uint)Environment.TickCount - i.time); if (quiet < 3000) System.Threading.Thread.Sleep(200); } while (quiet < 3000 && t.ElapsedMilliseconds < 60000);
+        say(quiet >= 3000, "nobody uses the keyboard or the mouse", "the keyboard or the mouse is in use: leave them alone during the test");
+        t.Restart(); int busy; do {
+            long i0, k0, u0, i1, k1, u1; GetSystemTimes(out i0, out k0, out u0); System.Threading.Thread.Sleep(1000); GetSystemTimes(out i1, out k1, out u1);
+            busy = (int)(100 - 100 * (i1 - i0) / Math.Max(1, k1 - k0 + u1 - u0)); // the kernel's time holds the idle time
+        } while (busy > 80 && t.ElapsedMilliseconds < 60000);
+        say(busy <= 80, "the processor is " + busy + "% busy", "the processor is " + busy + "% busy: wait for builds and other tests to end");
+        Console.WriteLine("ENVIRONMENT " + (no == 0 ? "ready" : "not ready")); return no == 0 ? 0 : 3;
+    }
+
     async Task Run() {
-        var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Path.GetTempPath(), across == null ? "autokey-webview-test" : "autokey-webview-test-open")); // its own browser process: a second program in the same one gets keys without the text service until its focus moves
+        var env = await CoreWebView2Environment.CreateAsync(null, profile); // its own browser process: a second program in the same one gets keys without the text service until its focus moves
+        env.BrowserProcessExited += (s, e) => gone.TrySetResult(true);
         await web.EnsureCoreWebView2Async(env);
         var done = new TaskCompletionSource<bool>(); web.NavigationCompleted += (s, e) => done.TrySetResult(true);
         // `frame`: an editor that redraws its own contents on each input, as web editors do. `search`: Enter sends, as a chat box does.
         web.NavigateToString("<meta charset=utf-8><body style='font:18px sans-serif'><input id=i size=40><br><textarea id=t cols=40 rows=2></textarea><div id=c contenteditable style='border:1px solid;min-height:28px;width:420px'></div>" +
             "<input id=chat size=40 placeholder=chat><input id=p type=password><script>window.log=[];for(const n of ['keydown','compositionstart','input'])document.addEventListener(n,e=>log.push(n+':'+(e.key||e.data||'')+(e.keyCode?'/'+e.keyCode:'')),true);window.sent=0;chat.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229)window.sent++}</script>");
         await done.Task;
-        if (!quick && !leave && !other && across == null && phone == null) await Idle(); Activate(); Native.SetForegroundWindow(Handle); await Task.Delay(300); if (Native.GetForegroundWindow() != Handle) await Return(); Front();
+        if (!quick && !firstRow && !blink && !leave && !other && across == null && phone == null) await Idle(); Activate(); Native.SetForegroundWindow(Handle); await Task.Delay(300); if (Native.GetForegroundWindow() != Handle) await Return(); Front(); Listen(phone != null); Watch();
         Console.WriteLine("browser engine " + env.BrowserVersionString);
         mgr = (IProfileMgr)Activator.CreateInstance(System.Type.GetTypeFromCLSID(new Guid("33C53A50-F456-4884-B049-85FD643ECFED")));
         var keyboard = new Guid("34745C63-B2F0-4784-8B67-5E12C8701A31"); Profile old; mgr.GetActiveProfile(ref keyboard, out old);
@@ -406,6 +542,8 @@ class Harness : Form {
             var fields = new[] { Web("i", "Chromium input"), Web("t", "Chromium textarea"), Web("c", "Chromium contenteditable"), chat,
                 Local("WinForms TextBox", () => box.Focus(), s => box.Text = s, () => box.Text, true), Local("RichEdit", () => rich.Focus(), s => rich.Text = s, () => WindowText(rich.Handle)),
                 Local("WPF TextBox", () => { host.Focus(); wpf.Focus(); }, s => wpf.Text = s, () => wpf.Text), Web("p", "Chromium password", true) };
+            if (blink) { await Blink(fields[0]); return; }
+            if (firstRow) { await FirstRow(fields[0]); return; }
             if (trace) { await Trace(fields[0]); return; }
             if (phone != null) { await Phone(new[] { fields[0], fields.First(x => x.Name == "RichEdit") }, fields[1], phone, list); return; }
             if (across != null) { await Across(new[] { fields[0], fields.First(x => x.Name == "RichEdit") }, across); return; }
@@ -428,8 +566,9 @@ class Harness : Form {
 
     [STAThread]
     static int Main(string[] a) {
+        if (a.Contains("--environment")) return Environment1(a.Where(x => x.StartsWith("--except=")).Select(x => x.Substring(9)).FirstOrDefault());
         Native.SetProcessDpiAwarenessContext((IntPtr)(-4)); Console.OutputEncoding = Encoding.UTF8; Application.EnableVisualStyles();
-        trace = a.Contains("--trace"); modes = a.Contains("--modes"); quick = a.Contains("--quick"); leave = a.Contains("--leave-english"); other = a.Contains("--other-language"); list = a.Contains("--list"); phone = a.Where(x => x.StartsWith("--phone=")).Select(x => x.Substring(8)).FirstOrDefault(); across = a.Where(x => x.StartsWith("--across-upgrade=")).Select(x => x.Substring(17)).FirstOrDefault(); only = a.Where(x => x.StartsWith("--only=")).Select(x => x.Substring(7)).FirstOrDefault(); var h = new Harness(a.FirstOrDefault(x => !x.StartsWith("--"))); Application.Run(h);
-        Console.WriteLine("HARNESS-DONE checks=" + h.count + " failed=" + h.bad); return h.bad > 0 ? 1 : 0;
+        blink = a.Contains("--focus-blink"); firstRow = a.Contains("--first-row"); trace = a.Contains("--trace"); modes = a.Contains("--modes"); quick = a.Contains("--quick"); leave = a.Contains("--leave-english"); other = a.Contains("--other-language"); list = a.Contains("--list"); phone = a.Where(x => x.StartsWith("--phone=")).Select(x => x.Substring(8)).FirstOrDefault(); across = a.Where(x => x.StartsWith("--across-upgrade=")).Select(x => x.Substring(17)).FirstOrDefault(); only = a.Where(x => x.StartsWith("--only=")).Select(x => x.Substring(7)).FirstOrDefault(); var h = new Harness(a.FirstOrDefault(x => !x.StartsWith("--"))); Application.Run(h);
+        Console.WriteLine("HARNESS-DONE checks=" + h.count + " failed=" + h.bad + " interrupted=" + (h.cut ? 1 : 0)); return h.bad > 0 ? 1 : h.cut ? 3 : 0;
     }
 }
