@@ -7,7 +7,7 @@
 | | 下載 | 需要 |
 |---|---|---|
 | **Windows** | [⬇ 最新版](https://github.com/1cscar/autokey/releases/latest)，選 `autokey-<版本>-x64-setup.exe` | Windows 10 22H2 或 11（x64） |
-| **Mac** | [⬇ 0.1.2](https://github.com/1cscar/autokey/releases/tag/mac-0.1.2)，選 `autokey-mac-0.1.2-installer.zip` | macOS 14 以上，Apple 晶片 |
+| **Mac** | [⬇ 0.1.3](https://github.com/1cscar/autokey/releases/tag/mac-0.1.3)，選 `autokey-mac-0.1.3-installer.zip` | macOS 14 以上，Apple 晶片 |
 
 「Code → Download ZIP」是原始碼，不是安裝檔。兩版各自更新，版本號不同。
 
@@ -85,7 +85,7 @@ msiexec /i autokey.msi /qn /norestart
 
 ```bash
 scripts/fetch-models.sh
-SHANJIE_VERSION=0.1.2 make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey
+SHANJIE_VERSION=0.1.3 make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey
 make installer
 ```
 

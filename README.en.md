@@ -7,7 +7,7 @@ A phone-style Zhuyin (Bopomofo) input method for Windows and Mac. Type only the 
 | | Download | Needs |
 |---|---|---|
 | **Windows** | [⬇ Latest](https://github.com/1cscar/autokey/releases/latest): `autokey-<version>-x64-setup.exe` | Windows 10 22H2 or 11 (x64) |
-| **Mac** | [⬇ 0.1.2](https://github.com/1cscar/autokey/releases/tag/mac-0.1.2): `autokey-mac-0.1.2-installer.zip` | macOS 14 or later, Apple silicon |
+| **Mac** | [⬇ 0.1.3](https://github.com/1cscar/autokey/releases/tag/mac-0.1.3): `autokey-mac-0.1.3-installer.zip` | macOS 14 or later, Apple silicon |
 
 "Code → Download ZIP" is the source, not the installer. The two versions are numbered and updated separately.
 
@@ -28,7 +28,7 @@ Free software under the [GNU AGPL 3.0](LICENSE): anyone may use, change, share, 
 
 ```bash
 scripts/fetch-models.sh
-SHANJIE_VERSION=0.1.2 make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey
+SHANJIE_VERSION=0.1.3 make bundle BUNDLE_ID=io.github.1cscar.inputmethod.autokey
 make installer
 ```
 
