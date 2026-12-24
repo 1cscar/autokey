@@ -171,7 +171,7 @@ impl Engine {
             if k.kind == KeyKind::Enter {
                 return self.english_choose(sel).unwrap_or_else(|| self.view(true, String::new()));
             }
-            if let Some((to, expanded)) = phone_step(k, sel, len, self.eng.expanded, self.cand_vertical) {
+            if let Some((to, expanded)) = phone_step(k, sel, len, self.eng.expanded, self.cand_vertical, false) {
                 if expanded && !self.eng.expanded {
                     self.eng.extend();
                 }

@@ -73,11 +73,12 @@ pub enum MobileState {
 
 /// The keys that move a selection (S2, S3), the same for Zhuyin, Pinyin and English: the new selection (`None`: back to S1) and whether the list is
 /// expanded. `None` for every other key. `len` is not 0. In a row that is not expanded the first item highlighted is S1, where it is the preselected
-/// one: the digits and Backspace then mean what they mean there. The vertical list keeps its highlight on the first item.
-pub(super) fn phone_step(k: Key, sel: usize, len: usize, expanded: bool, vertical: bool) -> Option<(Option<usize>, bool)> {
+/// one: the digits and Backspace then mean what they mean there. The vertical list keeps its highlight on the first item, and so does every list with
+/// `apart`: S1 does not stand for the first item there, because Space marks the first tone.
+pub(super) fn phone_step(k: Key, sel: usize, len: usize, expanded: bool, vertical: bool, apart: bool) -> Option<(Option<usize>, bool)> {
     let shift = k.modifiers & MOD_SHIFT != 0;
     let to = match k.kind {
-        KeyKind::Tab if shift && (sel == 0 || (sel == 1 && !expanded)) => return Some((None, false)),
+        KeyKind::Tab if shift && (sel == 0 || (sel == 1 && !expanded && !apart)) => return Some((None, false)),
         KeyKind::Tab if shift => sel - 1,
         KeyKind::Tab => (sel + 1) % len,
         KeyKind::Right => (sel + 1).min(len - 1),
@@ -87,21 +88,21 @@ pub(super) fn phone_step(k: Key, sel: usize, len: usize, expanded: bool, vertica
         KeyKind::Up if vertical => sel.saturating_sub(1),
         KeyKind::Down if !expanded => return Some((Some(sel), true)),
         KeyKind::Down if sel / PAGE_SIZE * PAGE_SIZE + PAGE_SIZE < len => (sel + PAGE_SIZE).min(len - 1),
-        KeyKind::Up if expanded && sel < PAGE_SIZE => return Some(phone_at(sel, false, vertical)),
+        KeyKind::Up if expanded && sel < PAGE_SIZE => return Some(phone_at(sel, false, vertical || apart)),
         KeyKind::Up if expanded => sel - PAGE_SIZE,
         KeyKind::PageDown if expanded => (sel + LIST_MAX).min(len - 1),
         KeyKind::PageUp if expanded => sel.saturating_sub(LIST_MAX),
         KeyKind::Down | KeyKind::Up | KeyKind::PageDown | KeyKind::PageUp => sel,
-        KeyKind::Esc if expanded => return Some(phone_at(sel, false, vertical)),
+        KeyKind::Esc if expanded => return Some(phone_at(sel, false, vertical || apart)),
         KeyKind::Esc | KeyKind::Backspace => return Some((None, false)),
         _ => return None,
     };
-    Some(phone_at(to, expanded, vertical))
+    Some(phone_at(to, expanded, vertical || apart))
 }
 
 /// The highlight on item `to`, or S1 (see `phone_step`).
-fn phone_at(to: usize, expanded: bool, vertical: bool) -> (Option<usize>, bool) {
-    ((to > 0 || expanded || vertical).then_some(to), expanded)
+fn phone_at(to: usize, expanded: bool, stays: bool) -> (Option<usize>, bool) {
+    ((to > 0 || expanded || stays).then_some(to), expanded)
 }
 
 /// The first item of a rolling row: the highlighted one always has `LOOKAHEAD` more to its right, until the list ends.
@@ -124,7 +125,7 @@ pub(super) fn phone_row(len: usize, sel: usize, expanded: bool, scroll: bool) ->
 
 /// The wheel and the page buttons, also before anything is highlighted: the first item of the page on or back, the last page followed by the first.
 /// A rolling row goes nine items on or back and stops at both ends. `None`: nothing to turn to; else as `phone_step`.
-pub(super) fn phone_page(sel: Option<usize>, len: usize, expanded: bool, vertical: bool, delta: i32, scroll: bool) -> Option<Option<usize>> {
+pub(super) fn phone_page(sel: Option<usize>, len: usize, expanded: bool, stays: bool, delta: i32, scroll: bool) -> Option<Option<usize>> {
     let size = if expanded { LIST_MAX } else { PAGE_SIZE };
     let at = sel.unwrap_or(0);
     if len == 0 || (sel.is_none() && (delta < 0 || len <= size)) {
@@ -136,7 +137,7 @@ pub(super) fn phone_page(sel: Option<usize>, len: usize, expanded: bool, vertica
         let pages = len.div_ceil(size);
         (at / size + if delta > 0 { 1 } else { pages - 1 }) % pages * size
     };
-    Some(phone_at(to, expanded, vertical).0)
+    Some(phone_at(to, expanded, stays).0)
 }
 
 /// A choice that was not the first item, by what was typed for it. Holds input text: no `Debug`.
@@ -194,9 +195,13 @@ impl Engine {
     /// docs/spec/mobile-scheme.md §4, the Space setting 1: Space is the first tone of the last unit. That unit has no tone and is a syllable some
     /// character has in the first tone; and it is the only one, or an earlier one has a tone (units typed without any are a phone's way of typing).
     fn mobile_space_marks(&self) -> bool {
+        self.mobile_state() == MobileState::Composing && self.mobile_tone_open()
+    }
+
+    /// The same whatever is highlighted: S1 is then not the first item.
+    fn mobile_tone_open(&self) -> bool {
         self.space_behavior == 1
             && self.mobile_on()
-            && self.mobile_state() == MobileState::Composing
             && self.mob_tones.get(self.pend_prev.len()).copied().flatten().is_none()
             && (self.pend_prev.is_empty() || self.mob_tones.iter().any(Option::is_some))
             && self.pend.iter().any(Option::is_some)
@@ -793,7 +798,7 @@ impl Engine {
             _ if self.mobile_punct(k).is_some() && !(k.modifiers == 0 && k.ch == self.mobile_first_tone_key() && self.mobile_unfinished()) => return self.mobile_composing(k).map(Some),
             _ => {}
         }
-        let Some((to, expanded)) = phone_step(k, sel, len, self.mob_expanded, self.cand_vertical) else { return Ok(None) };
+        let Some((to, expanded)) = phone_step(k, sel, len, self.mob_expanded, self.cand_vertical, self.mobile_tone_open()) else { return Ok(None) };
         if expanded && !self.mob_expanded {
             self.mobile_extend();
         }
@@ -1205,7 +1210,7 @@ impl Engine {
 
     /// The wheel and the page buttons (`phone_page`).
     pub(super) fn mobile_page(&mut self, delta: i32) -> Output {
-        let Some(to) = phone_page(self.pred_sel, self.pred.len(), self.mob_expanded, self.cand_vertical, delta, self.mob_scroll) else {
+        let Some(to) = phone_page(self.pred_sel, self.pred.len(), self.mob_expanded, self.cand_vertical || self.mobile_tone_open(), delta, self.mob_scroll) else {
             return self.view(false, String::new());
         };
         self.pred_sel = to;

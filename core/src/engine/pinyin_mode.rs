@@ -1297,7 +1297,7 @@ impl Engine {
                 }
                 _ => {}
             }
-            if let Some((to, expanded)) = phone_step(k, st.sel, len, st.expanded, st.cand_vertical) {
+            if let Some((to, expanded)) = phone_step(k, st.sel, len, st.expanded, st.cand_vertical, false) {
                 if expanded && !st.expanded {
                     self.pinyin_extend(st);
                 }

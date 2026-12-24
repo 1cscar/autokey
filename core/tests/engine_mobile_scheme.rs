@@ -1000,9 +1000,61 @@ fn tab_starts_at_the_first_item_when_space_marks_the_tone() {
         let o = key(&mut e, k);
         assert_eq!((o.selected, o.preedit.as_str(), e.mobile_state()), (Some(0), "好", MobileState::Selecting));
         assert_eq!(key(&mut e, k).selected, Some(1));
-        assert_eq!(shift(&mut e, Tab).selected, None);
-        key(&mut e, k);
+        assert_eq!(shift(&mut e, Tab).selected, Some(0));
         assert_eq!(key(&mut e, Space).commit, "好");
+    }
+}
+
+/// Where Space would mark the tone, S1 does not stand for item 0: every way back to the first item stops on it, and only one more step leaves.
+#[test]
+fn the_selection_can_go_back_to_the_first_item_when_space_marks_the_tone() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Standard);
+    e.set_mobile_scroll(true).unwrap();
+    for behavior in [1, 0] {
+        e.set_space_behavior(behavior).unwrap().unwrap();
+        // The state S1 has, and what a step back to the first item gives.
+        let (s1, first) = if behavior == 1 { (5, Some(0)) } else { (1, None) };
+        for back in ["left", "shift+tab", "wrap", "wheel", "collapse"] {
+            clear(&mut e);
+            let row = ty(&mut e, "rup");
+            assert_eq!(e.mobile_ui_state(), s1);
+            let o = match back {
+                "left" | "shift+tab" => {
+                    assert!((0..2).any(|_| key(&mut e, Tab).selected == Some(1)));
+                    if back == "left" { key(&mut e, Left) } else { shift(&mut e, Tab) }
+                }
+                "wrap" => {
+                    // Past the last item: the first Tab after which the highlight is not one further.
+                    let mut o = key(&mut e, Tab);
+                    for _ in 0..200 {
+                        let next = key(&mut e, Tab);
+                        let on = next.selected.map(|i| i + next.first as usize) > o.selected.map(|i| i + o.first as usize);
+                        o = next;
+                        if !on {
+                            break;
+                        }
+                    }
+                    o
+                }
+                "wheel" => {
+                    assert!((0..2).any(|_| key(&mut e, Tab).selected == Some(1)));
+                    e.page(-1).unwrap().unwrap()
+                }
+                _ => {
+                    assert_eq!(key(&mut e, Down).selected, Some(0));
+                    key(&mut e, Up)
+                }
+            };
+            assert_eq!(o.selected, first, "{back}, setting {behavior}");
+            assert_eq!(e.mobile_ui_state(), if first.is_some() { 2 } else { s1 }, "{back}, setting {behavior}");
+            if first.is_some() {
+                assert_eq!(key(&mut e, Left).selected, first, "Left stops at the first item");
+                assert_eq!((shift(&mut e, Tab).selected, e.mobile_ui_state()), (None, s1));
+                assert_eq!(key(&mut e, Tab).selected, first);
+                assert_eq!(key(&mut e, Space).commit, row.candidates[0], "highlighted, it is sent at once");
+            }
+        }
     }
 }
 
