@@ -1538,6 +1538,19 @@ fn cold_start_layout_1_and_warm_with() {
     check(rc == 0, "set_abbreviation succeeds cleanly when prediction=0");
 }
 
+/// The `app_chat_state` a connection of this test program must get: from its own token and file name, as the host reads them (WIN-W12 S3).
+/// `APP_CHAT_HIDDEN` where the tests run elevated (GitHub's runners), the program's profile on a desktop computer.
+fn own_app_chat_state() -> u8 {
+    use std::os::windows::ffi::OsStrExt;
+    let me = token::process_facts().need("own token");
+    let exe: Vec<u16> = std::env::current_exe().need("own path").as_os_str().encode_wide().collect();
+    let who = crate::startup::extract_exe_basename(&exe)
+        .filter(|_| crate::startup::may_toggle_app_chat(me.app_container.is_some(), me.restricted, me.elevated, me.integrity))
+        .filter(|exe| !crate::startup::is_app_chat_blocked(exe))
+        .map(|exe| crate::profile::AppIdentity::from_name(&exe));
+    engine::app_chat_state_for(who)
+}
+
 /// WIN-W7 §1.1 (b), (c) & §3.1:
 /// - `ClientConfig.layout` stays at the live `g.eng`'s layout while `pending_eng` is queued and on rebuild failure;
 /// - Non-rebuild setters arriving while `pending_eng` is queued survive the swap into `g.eng`;
@@ -1611,7 +1624,8 @@ fn layout_hot_swap_invariants_and_pending_setter_retention() {
     let live_cc = engine::client_config();
     check(live_cc.layout == 1 && live_cc.key_scheme == 1 && live_cc.punct_layout == 1 && live_cc.half_punct_mask == HALF_PUNCT_DEFAULT_MASK && live_cc.abbreviation, "ClientConfig updated atomically on swap");
     match c.call(&ClientMsg::GetConfig) {
-        ServerMsg::Config(wire_cfg) => check(wire_cfg == live_cc, "pipe GetConfig matches atomic swapped ClientConfig"),
+        // Every field; the one that belongs to the connection is what this connection must get.
+        ServerMsg::Config(wire_cfg) => check(wire_cfg == proto::ClientConfig { app_chat_state: own_app_chat_state(), ..live_cc }, "pipe GetConfig matches atomic swapped ClientConfig"),
         _ => fail("GetConfig did not return Config"),
     }
 

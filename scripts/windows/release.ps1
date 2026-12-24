@@ -75,8 +75,6 @@ function Step-Build {
     $crates = '-p shanjie-win-proto -p shanjie-tip -p shanjie-settings -p shanjie-host'
     $ids = '--features shanjie-win-proto/release-ids,shanjie-tip/release-ids,shanjie-settings/release-ids,shanjie-host/release-ids'
     $rel = Join-Path $Repo 'target\rel-ids'; $small = Join-Path $Repo 'target\ca'
-    # Compares two builds of one environment that differ on a desktop computer (docs/spec/windows-tip.md §5.11); it runs on GitHub.
-    $skip = $env:CI ? '' : '-- --skip layout_hot_swap_invariants_and_pending_setter_retention'
     $harness = 'build --release --locked --manifest-path tools\tsf-harness\Cargo.toml'
     $pwsh = (Get-Process -Id $PID).Path
     Write-Host '== build'
@@ -99,8 +97,8 @@ function Step-Build {
         'check-msi'   = $pwsh, "-NoProfile -File scripts\windows\check-msi.ps1 -Msi `"$Msi`" -Work `"$Out\check-msi`""
         'check-setup' = $pwsh, "-NoProfile -File scripts\windows\check-setup.ps1 -Setup `"$Setup`" -Msi `"$Msi`" -ExpectedVersion $Version -Work `"$Out\check-setup`""
     }
-    $checks['tests'] = 'cargo', "test --release --locked --no-fail-fast $crates $skip"
-    $checks['tests-release'] = 'cargo', "test --release --locked --no-fail-fast --target-dir `"$rel`" $ids $crates $skip"
+    $checks['tests'] = 'cargo', "test --release --locked --no-fail-fast $crates"
+    $checks['tests-release'] = 'cargo', "test --release --locked --no-fail-fast --target-dir `"$rel`" $ids $crates"
     $checks['tests-installer'] = 'cargo', "test --release --locked --target-dir `"$small`" -p shanjie-installer-ca -p shanjie-setup-ui"
     Together $checks
 

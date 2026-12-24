@@ -29,15 +29,6 @@
 
 改了 `windows/proto` 的格式或欄位的意思，要提高 `PROTO`（`docs/spec/windows-tip.md` §6.16）。
 
-## 本機略過的一項測試
-
-`build` 在 CI 以外略過 `shanjie-host` 的 `layout_hot_swap_invariants_and_pending_setter_retention`。
-
-- 失敗的檢查：`pipe GetConfig matches atomic swapped ClientConfig`，只差 `app_chat_state` 一欄。
-- 原因：測試拿連線取得的設定和全域設定比。主程式只對一般權限（Medium、未提升）的用戶端查出它是哪個程式，查到就填「一般」（1）；全域設定永遠是「不顯示」（0）。所以在一般桌面上執行必定不同。
-- CI 會過：GitHub 的 Windows 執行環境以系統管理員執行且關閉 UAC，用戶端不符合條件，兩邊都是 0。
-- 是測試的問題，不是輸入法的：把同一個測試檔改成主程式排除的檔名（`APP_CHAT_BLOCKED_EXES`）在本機執行，就會通過。
-
 ## 簽更新清單
 
 公開之後才簽。金鑰只在 Mac 的鑰匙圈，不匯出、不複製。
