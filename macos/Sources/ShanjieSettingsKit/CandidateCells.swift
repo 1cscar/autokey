@@ -277,8 +277,9 @@ public final class CandidateCells {
     /// `numbered` false (the English-run hint, docs/spec/english-mixed.md §4.6): the cells have no number at all, so no room is kept
     /// for one either (an empty number text, and no fixed slot).
     /// `preselect` (docs/spec/mobile-scheme.md §8): with nothing selected the first item is the one Space takes, and the Tab glyph is on the second.
+    /// `tabFirst`: Space marks the first tone and takes none, so no item is preselected and the glyph is on the first.
     public func update(candidates: [String], notes: [String?], selected: Int, first newFirst: Int, columns newColumns: Int,
-                       renumber: Bool = false, numbered: Bool = true, preselect: Bool = false) -> Update {
+                       renumber: Bool = false, numbered: Bool = true, preselect: Bool = false, tabFirst: Bool = false) -> Update {
         let grid = newColumns > 0
         let selectedRow = grid ? selected / newColumns : 0
         // Candidate at global index g sat at old position g - first.
@@ -292,7 +293,7 @@ public final class CandidateCells {
         for (i, text) in candidates.enumerated() {
             // docs/spec/prediction.md §8: the not-entered prediction row (no selection, never a grid) shows the Tab glyph where the
             // first cell's number goes.
-            let ready = preselect && selected < 0 && !grid
+            let ready = preselect && !tabFirst && selected < 0 && !grid
             let tab = numbered && selected < 0 && i == (ready ? 1 : 0)
             let numberText = numbered ? (tab ? CellMetrics.tabGlyph : String(grid ? i % newColumns + 1 : i + 1)) : ""
             let shows = tab || (selected >= 0 && (!grid || i / newColumns == selectedRow))

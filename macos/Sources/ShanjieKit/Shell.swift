@@ -141,6 +141,8 @@ public protocol CandidatePanel: AnyObject {
     /// docs/spec/mobile-scheme.md §8: whether the next `show` without a selection preselects its first item (key scheme 3), so that Space takes it
     /// and Tab goes to the second.
     var preselects: Bool { get set }
+    /// The same, for a row whose first item Space does not take yet (it marks the first tone): nothing is preselected, and Tab goes to the first item.
+    var tabFirst: Bool { get set }
     /// A mouse click on a cell, by position in what `show` last received.
     var onSelect: ((Int) -> Void)? { get set }
     /// docs/spec/mobile-scheme.md §8: a click on the expand mark, and one step of the wheel (1 forward, -1 back). Key scheme 3 only.
@@ -2737,7 +2739,9 @@ public final class Shell {
         // Only an exact punctuation mark has a name: a word candidate is never a key of the table.
         // Key scheme 3's vertical list gives each item its reading instead (docs/spec/mobile-scheme.md §4).
         let notes = list.enumerated().map { i, text in names[text] ?? (vertical != 0 && mobileKeys ? engine?.mobileReading(i) : nil) }
-        panel.preselects = mobileOn
+        // Double Pinyin keeps habit 0 (docs/spec/mobile-scheme.md §1), except for its English words.
+        panel.preselects = mobileKeys || (mobileOn && engineAscii)
+        panel.tabFirst = mobileKeys && engine?.mobileState == CoreEngine.spaceMarksTone
         shownVertical = vertical
         candidateSelected = selected
         candidateFirst = first
@@ -2763,6 +2767,7 @@ public final class Shell {
         rowShown = false
         endPredWait()
         panel.preselects = false
+        panel.tabFirst = false
         panel.showHint(Self.englishRunHint, vertical: shownVertical, lineRect: lineRect, appearance: appearance, glassTint: glassTint,
                         level: level)
     }

@@ -342,6 +342,7 @@ final class FakePanel: CandidatePanel {
     private(set) var retints: [Double] = []
 
     var preselects = false
+    var tabFirst = false
     func setGlassTint(_ glassTint: Double) { retints.append(glassTint) }
 
     func show(_ candidates: [String], notes: [String?], selected: Int, columns: Int, first: Int, total: Int, vertical: Int,

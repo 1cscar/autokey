@@ -425,7 +425,7 @@ final class CandidatePanelAdapter: CandidatePanel {
     private func showVertical(_ candidates: [String], notes: [String?], selected: Int, first: Int, total: Int,
                               kind: Int, lineRect: NSRect?, numbered: Bool = true) {
         let update = cellSet.update(candidates: candidates, notes: notes, selected: selected, first: first, columns: 0, renumber: true,
-                                    numbered: numbered, preselect: preselects)
+                                    numbered: numbered, preselect: preselects, tabFirst: tabFirst)
         let cells = update.cells
         // The size comes from the cells that exist now (reused ones keep their measured width), so nothing is measured twice.
         let plan = VerticalLayout.plan(previous: shownPlan, kind: kind, count: candidates.count, total: total,
@@ -581,7 +581,7 @@ final class CandidatePanelAdapter: CandidatePanel {
         let targets: [NSPoint]
         let oldCells = cellSet.cells
         let update = cellSet.update(candidates: candidates, notes: notes, selected: selected, first: first, columns: columns,
-                                    numbered: !hint, preselect: preselects)
+                                    numbered: !hint, preselect: preselects, tabFirst: tabFirst)
         let newCells = update.cells
         for (i, cell) in newCells.enumerated() {
             cell.fade = !preselects || grid || hint ? .none
@@ -731,6 +731,7 @@ final class CandidatePanelAdapter: CandidatePanel {
 
     func setGlassTint(_ glassTint: Double) { applyTint(glassTint) }
     var preselects = false
+    var tabFirst = false
 
 
     /// a-3's expand mark at the bar's right end: a separator line and a chevron, both secondary.

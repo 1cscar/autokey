@@ -228,7 +228,10 @@ final class CoreEngine {
         return Self.take(shanjie_engine_set_key_scheme(handle, scheme, &out), out)
     }
 
-    /// 0 idle, 1 composing (item 0 preselected), 2 selecting, 3 expanded; 0 under every other scheme.
+    /// `mobileState`: composing, and Space marks the first tone instead of taking item 0.
+    static let spaceMarksTone: UInt32 = 5
+
+    /// 0 idle, 1 composing (item 0 preselected), 2 selecting, 3 expanded, `spaceMarksTone`; 0 under every other scheme.
     var mobileState: UInt32 {
         var state: UInt32 = 0
         return shanjie_engine_mobile_state(handle, &state) == 0 ? state : 0

@@ -141,6 +141,44 @@ final class MobileShellTests: XCTestCase {
         XCTAssertFalse(press(c, Keys.space, " ", held: true), "and so are its repeats")
     }
 
+    /// docs/spec/mobile-scheme.md §4 and §8, 空白鍵 set to the first tone: the first Space marks it and the panel does not say it sends; held down it does no more.
+    func testSpaceMarksTheFirstToneAndThenSends() {
+        let c = make(half: MemoryHalfPunctStore(spaceBehavior: "commit"))
+        c.type("rup")
+        XCTAssertTrue(c.panel.preselects && c.panel.tabFirst)
+        XCTAssertTrue(press(c, Keys.space, " "))
+        XCTAssertTrue(press(c, Keys.space, " ", held: true))
+        XCTAssertEqual(c.client.text, "", "the tone only, also while Space is held")
+        XCTAssertFalse(c.panel.tabFirst, "now Space sends")
+        let shown = c.client.marked
+        XCTAssertEqual(shown.count, 1)
+        c.press(51)  // Backspace
+        XCTAssertEqual(c.client.marked, "ㄐㄧㄣ")
+        XCTAssertTrue(c.panel.tabFirst)
+        c.press(tab)
+        XCTAssertEqual(c.panel.selected, 0)
+        c.press(Keys.esc)
+        c.press(Keys.space)
+        c.press(Keys.space)
+        XCTAssertEqual(c.client.text, shown)
+        let plain = make()
+        plain.type("rup")
+        XCTAssertTrue(plain.panel.preselects && !plain.panel.tabFirst)
+    }
+
+    /// docs/spec/mobile-scheme.md §1: Double Pinyin keeps habit 0, so nothing is preselected there; its English words are key scheme 3's.
+    func testDoublePinyinPreselectsNothingButInEnglish() {
+        let c = make(layout: "flypy")
+        c.type("ni")
+        XCTAssertTrue(c.panel.visible)
+        XCTAssertFalse(c.panel.preselects)
+        c.press(Keys.esc)
+        c.press(Keys.esc)
+        tapShift(c)
+        english(c, "hel")
+        XCTAssertTrue(c.panel.visible && c.panel.preselects)
+    }
+
     func testShortcutsStayTheApps() {
         let c = make()
         for flags: NSEvent.ModifierFlags in [.control, .command, [.command, .shift]] {

@@ -72,6 +72,23 @@ final class CandidateCellTests: XCTestCase {
         XCTAssertEqual(b.cells.map(\.contentWidth), widths)
     }
 
+    /// docs/spec/mobile-scheme.md §8: where Space marks the first tone no item is preselected and Tab goes to the first; the row does not move when that changes.
+    func testNothingIsPreselectedWhereSpaceMarksTheTone() {
+        let cells = CandidateCells(), page = list(4)
+        func out(_ tabFirst: Bool) -> CandidateCells.Update {
+            cells.update(candidates: page.texts, notes: page.notes, selected: -1, first: 0, columns: 0, preselect: true, tabFirst: tabFirst)
+        }
+        let a = out(true)
+        XCTAssertFalse(a.cells.contains(where: \.isPreselected))
+        XCTAssertEqual(a.cells.map(\.showsNumber), [true, false, false, false])
+        XCTAssertEqual(a.cells[0].numberText, CellMetrics.tabGlyph)
+        let widths = a.cells.map(\.contentWidth)
+        let b = out(false)
+        XCTAssertEqual(b.cells.map(\.isPreselected), [true, false, false, false])
+        XCTAssertEqual(b.cells.map(\.showsNumber), [false, true, false, false])
+        XCTAssertEqual(b.cells.map(\.contentWidth), widths)
+    }
+
     /// docs/spec/mobile-scheme.md §8: the last cell of a row that goes on fades to its right; what is highlighted never does.
     func testACellFadesTowardsWhereTheListGoesOn() throws {
         func ink(_ fade: CandidateCell.Fade, selected: Bool = false) throws -> (left: Double, right: Double) {
