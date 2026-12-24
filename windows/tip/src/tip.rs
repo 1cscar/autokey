@@ -4185,6 +4185,13 @@ impl TextService_Impl {
             return Some(true);
         }
         let _ = self.key_down(Some(ctx), WPARAM(end as usize), LPARAM(1));
+        // One Space may only mark the first tone, choose a part, or keep the choice in (the Space setting): on until the text is out.
+        for _ in 0..keys::PACKET_SPACES {
+            if end != 0x20 || self.comp.borrow().is_none() || client::has_pending_key() {
+                break;
+            }
+            let _ = self.key_down(Some(ctx), WPARAM(end as usize), LPARAM(1));
+        }
         self.space_held.set(false);
         let Some(ch) = ch else { return Some(false) };
         let (ctx2, done) = (ctx.clone(), Rc::new(Cell::new(false)));

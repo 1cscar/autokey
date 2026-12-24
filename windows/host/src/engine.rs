@@ -2477,7 +2477,11 @@ fn key_inner(me: Owner, k: Key, policy: ClientPolicy, left_context: &[u16], auth
     touch_activity();
     g.snap = None;
     let mut old_a: Option<EngineBox> = None;
-    let wait_rerank = if matches!(g.live_layout, 2 | 3) {
+    // Key scheme 3 sends what the screen shows, so nothing is waited for that could change it (docs/spec/mobile-scheme.md §4). Flypy keeps scheme 0.
+    let phone = g.live_layout != 2 && g.settings.as_ref().is_some_and(|s| s.key_scheme == 3);
+    let wait_rerank = if phone {
+        false
+    } else if matches!(g.live_layout, 2 | 3) {
         k.kind == KIND_SPACE && k.modifiers == 0 && g.selected_top
     } else {
         !g.window
@@ -2560,7 +2564,7 @@ fn key_inner(me: Owner, k: Key, policy: ClientPolicy, left_context: &[u16], auth
         #[cfg(test)]
         let mut applied_len = 0usize;
         // The space in front of an English word ends the word before it.
-        let trim_spaces = k.modifiers & MOD_ENGLISH == 0 && !matches!(g.live_layout, 2 | 3) && g.settings.as_ref().is_some_and(|s| s.space_behavior == 1);
+        let trim_spaces = k.modifiers & MOD_ENGLISH == 0 && !matches!(g.live_layout, 2 | 3) && g.settings.as_ref().is_some_and(|s| s.space_behavior == 1 && s.key_scheme != 3);
         if let Ok(utf8) = String::from_utf16(left_context) {
             let trimmed_len = if trim_spaces {
                 utf8.trim_end_matches(|c: char| {

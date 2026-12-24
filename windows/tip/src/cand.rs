@@ -308,6 +308,8 @@ pub struct Show {
     pub candidate_first: u32,
     pub candidate_total: u32,
     pub key_scheme: u8,
+    /// Key scheme 3: Space takes item 0 of a row nobody entered. False too on Flypy, which keeps scheme 0's row.
+    pub preselects: bool,
     /// User candidate window size preset (`0` standard 100%, `1` large 115%, `2` extra-large 130%).
     pub candidate_size: u8,
     /// Whether the settings gear button is permitted by the caller token (W8-01).
@@ -492,6 +494,7 @@ pub fn capture(
             candidate_first: out.candidate_first,
             candidate_total: out.candidate_total,
             key_scheme: cfg.key_scheme,
+            preselects: out.ui_state == 1,
             candidate_size: cfg.candidate_size,
             show_settings: crate::tip::can_launch_settings(),
             t_out,
@@ -1681,7 +1684,7 @@ fn draw_mode(
                 let passive = selected.is_none();
                 for (i, l) in layouts.iter().enumerate() {
                     let block = cells[i];
-                    let pre = m.mobile && selected.is_none() && i == 0;
+                    let pre = m.tab_at == 1 && selected.is_none() && i == 0;
                     let on = pre || selected == Some(i);
                     let hovered = !on && hover == Some(HitTarget::Item(i));
                     if on {
@@ -1697,7 +1700,7 @@ fn draw_mode(
                     }
                     let top = m.row_top(i) as f32;
                     let label: Option<[u16; 1]> = if passive {
-                        (i == usize::from(m.mobile)).then_some(TAB_GLYPH)
+                        (i == m.tab_at).then_some(TAB_GLYPH)
                     } else {
                         candidate_digit_label(i)
                     };
@@ -1764,7 +1767,7 @@ fn draw_mode(
                 let inner = Rect { left: m.border, top: m.border, right: width - m.border, bottom: height - m.border };
                 rt.FillRoundedRectangle(&rounded(inner, (m.window_radius - m.border).max(0)), &brush);
                 for (i, hc) in hcells.iter().enumerate() {
-                    let pre = m.mobile && selected.is_none() && i == 0;
+                    let pre = m.tab_at == 1 && selected.is_none() && i == 0;
                     let on = pre || selected == Some(i);
                     let hovered = !on && hover == Some(HitTarget::Item(i));
                     if on {
@@ -2002,7 +2005,10 @@ fn show_inner(v: &Show, on_action: Option<ActionCb>) -> bool {
     let comp = Rect { left: v_rect.left, top: v_rect.top, right: v_rect.right, bottom: v_rect.bottom };
     let (session, anchor) = ANCHOR.with(std::cell::Cell::get);
     let size = candlayout::anchored_size(anchor, comp, dpi, v.candidate_size);
-    let m = if v.key_scheme == 3 { Metrics::for_mobile(dpi, size) } else { Metrics::for_size(dpi, v.candidate_size) };
+    let mut m = if v.key_scheme == 3 { Metrics::for_mobile(dpi, size) } else { Metrics::for_size(dpi, v.candidate_size) };
+    if !v.preselects {
+        m.tab_at = 0;
+    }
     let light = light_theme();
     let footer = FooterSpec::from_parts(v.mode, v.candidate_first, v.candidate_total, v.key_scheme, v.show_settings);
     let Some((frame, regions)) = draw_mode(&d2d, &dw, &m, v.mode, &v.items, &v.readings, v.selected, None, footer, light, work_w, work_h) else {
@@ -2316,6 +2322,7 @@ mod tests {
             candidate_first: 0,
             candidate_total: total,
             key_scheme: 1,
+            preselects: false,
             candidate_size: 0,
             show_settings: false,
             t_out: 0,

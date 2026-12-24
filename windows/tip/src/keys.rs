@@ -124,9 +124,10 @@ pub fn map_key(vk: u32, m: Mods, page_keys_open: bool) -> Option<Key> {
     Some(Key { kind, ch, modifiers })
 }
 
-/// True iff Page Up / Page Down should be claimed (`candidate_vertical == 1 && candidate_selected >= 0`).
+/// True iff Page Up / Page Down should be claimed: a vertical candidate window (`candidate_vertical == 1 && candidate_selected >= 0`), or any
+/// composition of key scheme 3, whose core knows them in every state (docs/spec/mobile-scheme.md §4: five rows in the grid, else nothing).
 pub fn page_keys_open(out: &shanjie_win_proto::Out) -> bool {
-    out.candidate_vertical == 1 && out.candidate_selected >= 0
+    (out.candidate_vertical == 1 && out.candidate_selected >= 0) || (out.ui_state != 0 && !out.preedit.is_empty())
 }
 
 /// The keycaps whose Shift form is a punctuation key of docs/spec/keys-and-composition.md §8.1 (Shift+, gives ，, Shift+1 gives ！, …).
@@ -306,6 +307,9 @@ pub fn english_key(k: Key) -> Key {
 
 /// `VK_PACKET`: a character another program puts in (`KEYEVENTF_UNICODE`), not a key.
 pub const VK_PACKET: u32 = 0xE7;
+
+/// The most Spaces after the first one that `before_packet` asks for: a composition with nothing to choose takes none and stays.
+pub const PACKET_SPACES: usize = 16;
 
 /// Key scheme 3 (docs/spec/mobile-scheme.md §4): what ends an open composition before a character another program puts in, which would otherwise
 /// land inside it. Space sends the item it would send; an English word goes as it is, so Enter.
@@ -892,6 +896,15 @@ mod tests {
             assert!(!page_keys_open(&horiz), "horizontal candidate window (cols={cols}) must not claim page keys");
             assert!(map_key(0x21, plain(), page_keys_open(&horiz)).is_none(), "VK_PRIOR passes through on horizontal cols={cols}");
             assert!(map_key(0x22, plain(), page_keys_open(&horiz)).is_none(), "VK_NEXT passes through on horizontal cols={cols}");
+        }
+        // Key scheme 3: the grid is horizontal, and the keys are the core's in every state but idle.
+        for (state, cols, selected) in [(1u8, 0u8, -1), (5, 0, -1), (2, 0, 1), (3, 9, 0)] {
+            let mut phone = shanjie_win_proto::Out { ui_state: state, candidate_columns: cols, candidate_selected: selected, ..base.clone() };
+            phone.preedit = vec![0x3107];
+            assert!(map_key(0x21, plain(), page_keys_open(&phone)).is_some_and(|k| k.kind == KIND_PAGE_UP), "state {state}");
+            assert!(map_key(0x22, plain(), page_keys_open(&phone)).is_some_and(|k| k.kind == KIND_PAGE_DOWN), "state {state}");
+            phone.ui_state = 0;
+            assert!(!page_keys_open(&phone));
         }
     }
 

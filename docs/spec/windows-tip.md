@@ -210,7 +210,7 @@ Linux `debug` job 在既有步驟之後加三步（PR 僅在 `core=true && win=t
 ### 3.6 按鍵對應與 `OnTestKeyDown`
 
 - 虛擬鍵碼換成 `ShanjieKey`：`VK_SPACE` 2、`VK_RETURN` 3、`VK_BACK` 4、`VK_DELETE` 5、`VK_ESCAPE` 6、`VK_LEFT` 7、`VK_RIGHT` 8、`VK_UP` 9、`VK_DOWN` 10、`VK_HOME` 11、`VK_END` 12、`VK_TAB` 13。
-- `VK_PRIOR`（kind 14）、`VK_NEXT`（kind 15）**只在直排一般候選窗開著（`page_keys_open = (candidate_vertical == 1 && candidate_selected >= 0)`）、而且沒有任何修飾鍵（含 Caps Lock）時**才換成按鍵：核心只在直排候選窗開著且沒有修飾鍵時收這兩個鍵（`shanjie.h`）。被動預測列與已進入的直排／橫排預測列（`candidate_vertical ∈ {0, 2}`）上 `page_keys_open` 一律為假，所以 `PageUp`／`PageDown` 不會被吞掉。TIP 實例另外追蹤 `sel_open = (candidate_selected >= 0)` 供 `may_eat` 與 `Poller::tick` 判定是否開窗／已進入列（不同於可見性與 100 ms 慣性）；兩者皆在組字結束的每一條路（直通、`took_over`、`Release`、換焦點、停用、`OnCompositionTerminated`、改文件失敗、panic）清掉。表外的鍵（功能鍵、`VK_PROCESSKEY` 等）換不出來，直通。
+- `VK_PRIOR`（kind 14）、`VK_NEXT`（kind 15）**只在直排一般候選窗開著（`page_keys_open = (candidate_vertical == 1 && candidate_selected >= 0)`）、而且沒有任何修飾鍵（含 Caps Lock）時**，或按鍵習慣 3 組字中（`ui_state != 0`，`docs/spec/mobile-scheme.md` §4）才換成按鍵：習慣 0–2 的核心只在直排候選窗開著且沒有修飾鍵時收這兩個鍵（`shanjie.h`）。被動預測列與已進入的直排／橫排預測列（`candidate_vertical ∈ {0, 2}`）上 `page_keys_open` 一律為假，所以 `PageUp`／`PageDown` 不會被吞掉。TIP 實例另外追蹤 `sel_open = (candidate_selected >= 0)` 供 `may_eat` 與 `Poller::tick` 判定是否開窗／已進入列（不同於可見性與 100 ms 慣性）；兩者皆在組字結束的每一條路（直通、`took_over`、`Release`、換焦點、停用、`OnCompositionTerminated`、改文件失敗、panic）清掉。表外的鍵（功能鍵、`VK_PROCESSKEY` 等）換不出來，直通。
 - 右方數字鍵盤字元鍵（`KEYPAD`，15 個虛擬鍵碼：`VK_NUMPAD0..9` `0x60..=0x69` → `'0'..'9'`、`VK_MULTIPLY` `0x6A` → `'*'`、`VK_ADD` `0x6B` → `'+'`、`VK_SUBTRACT` `0x6D` → `'-'`、`VK_DECIMAL` `0x6E` → `'.'`、`VK_DIVIDE` `0x6F` → `'/'`）在 `map_key` 送 `KIND_KEYPAD`（`kind = 16`），`ch` 為對應 ASCII 字元；帶 Alt 或 Win 時同其餘按鍵回 `None` 不送核心；數字鍵盤 Enter 仍經 `VK_RETURN`（`0x0D`）對到 `kind = 3`（`ENTER`）。
 - 字元鍵（`0`–`9`、`A`–`Z`、`VK_OEM_1`–`VK_OEM_7`、`VK_OEM_PLUS`、`VK_OEM_MINUS`、`VK_OEM_COMMA`、`VK_OEM_PERIOD`）送 kind 1，`ch` 是美式鍵盤上該鍵**不按 Shift** 的字元（`a`、`1`、`,`、`;`、`` ` ``、`\` …）。標準注音排列依實體鍵位，與目前的鍵盤配置無關，所以用固定的表，不呼叫 `ToUnicode`。
 - 修飾鍵：Shift → bit0、Ctrl → bit1，Caps Lock 為開時帶 bit4（`GetKeyState` 的 toggle 位元；核心第 1 條直通）。按鍵習慣 1 或 3、有效中文模式、沒有 Ctrl 時，TIP 在換鍵與 `may_eat` 之前先走 `keys::route_caps`（下一條）清掉 bit4，核心收到的鍵沒有 Caps。帶 Alt 或 Win 的鍵（含 AltGr＝Ctrl+Alt）不送核心，`pfEaten = FALSE`。
@@ -604,7 +604,7 @@ Windows 版標點候選註記（`docs/spec/keys-and-composition.md` §8.3）：W
   - **快照**：整個常駐程序只有一格，記著擁有者 `(連線 ID, ctx)` 與快照號（`u64`，整個程序單調遞增，從 1 起；0 是客戶端「還沒有」的值），只在引擎鎖裡存與清。客戶端在之後的 `Poll` 帶回這個號碼（表示已寫進文件）才清掉；在那之前每次 `Poll` 都回同一份，不再套用。任何一個 `Key`（它的回應本來就帶完整組字）、任何連線的 `Release`、目前擁有者連線的 `Reset`／斷線、換擁有者，都清掉它（非擁有者的 idle 連線斷線／`Reset` 不影響目前擁有者的未確認快照）。
   - **`Poll` 的擁有者核對**：先用一份不必拿鎖的擁有者副本（只在引擎鎖裡更新）比對 `(連線 ID, ctx)`：不是擁有者就回固定的回應（「沒有變化」、旗標 0），不碰任何鎖、不動工作，內容不含任何組字，除了標頭的 `seq` 之外逐位元組固定。副本說是擁有者才 `try_lock` 引擎鎖：拿不到回「還在跑」，拿到之後用真的擁有者、工作的擁有者與快照的擁有者再核對一次，不符照樣回固定的回應。
   - **旗標**：每個 `Out` 與 `Polled` 帶 `pending`：這個擁有者還有沒套用的工作（排隊中、正在跑、已跑完），或有已套用、客戶端還沒確認的快照。非擁有者拿到的一律是 0。
-  - **Enter／句尾空白送出／雙拼與漢語拼音 Space**（標準／倚天於候選窗沒開時按 `kind == 3` Enter，或於 `SpaceBehavior == 1` 且 `g.space_commits_ready`（組字非空、無候選窗、無未完成音節、游標在尾端）時按無修飾 `kind == 2` 空白鍵，避免一聲或句中空白多等；或雙拼／漢語拼音 `live_layout ∈ {2, 3}` 於無修飾 `kind == 2` 空白鍵且 `selected_top` 為頁首第 0 項未展開時；同 Mac 殼的 `waitForRerank`）：有已跑完還沒套用的工作時不等，直接套用再處理這個按鍵；有排隊中或正在跑的工作時，先放掉引擎鎖，最多等 100 ms（`ENTER_WAIT`）等它跑完，再等鎖（`lock_wait`，不是 `try_lock`：這個鍵已經收下了），確認擁有者沒變才套用，接著處理這個按鍵；等不到就照當下的組字處理。等待期間其他連線照常拿鎖；擁有者在等待期間換了就不套用，這個按鍵照「別的擁有者送來的鍵」處理（§5.3）。等待算在這一鍵的回應時間裡。
+  - **Enter／句尾空白送出／雙拼與漢語拼音 Space**（標準／倚天於候選窗沒開時按 `kind == 3` Enter，或於 `SpaceBehavior == 1` 且 `g.space_commits_ready`（組字非空、無候選窗、無未完成音節、游標在尾端）時按無修飾 `kind == 2` 空白鍵，避免一聲或句中空白多等；或雙拼／漢語拼音 `live_layout ∈ {2, 3}` 於無修飾 `kind == 2` 空白鍵且 `selected_top` 為頁首第 0 項未展開時；按鍵習慣 3 除雙拼外都不等；同 Mac 殼的 `waitForRerank`）：有已跑完還沒套用的工作時不等，直接套用再處理這個按鍵；有排隊中或正在跑的工作時，先放掉引擎鎖，最多等 100 ms（`ENTER_WAIT`）等它跑完，再等鎖（`lock_wait`，不是 `try_lock`：這個鍵已經收下了），確認擁有者沒變才套用，接著處理這個按鍵；等不到就照當下的組字處理。等待期間其他連線照常拿鎖；擁有者在等待期間換了就不套用，這個按鍵照「別的擁有者送來的鍵」處理（§5.3）。等待算在這一鍵的回應時間裡。
   - **兩把鎖的順序**：引擎鎖（`SHARED`）→ 重排鎖（`RR`）；握著重排鎖時絕不去拿引擎鎖。重排鎖 poisoned 和引擎鎖一樣結束程序（結束碼 6）；重排執行緒起不來或結束了（它不會返回，結束就是 panic）以結束碼 9 結束程序，免得旗標永遠是 1、每個 Enter 白等 100 ms。
   - **工作的釋放**：每個工作恰好釋放一次（`engine::Job` 在 `Drop` 裡 `rerank_free`，一個工作同時只在一個地方：排隊格、重排執行緒手上、跑完格）。正在跑的只由重排執行緒釋放；其餘（沒開始跑的、跑完的，不論套用過沒有）由連線執行緒在重排鎖裡釋放：被新工作取代、換擁有者、`Release`／`Reset`、斷線、組字結束、套用之後。
   - **核心回 4**（`rerank_take` 或 `rerank_apply` 攔下 panic，引擎已自己重設）：擁有者清成沒有，下一個鍵照換擁有者處理（客戶端收到 `took_over`，結束手上的組字、字留著）。
@@ -1136,7 +1136,7 @@ Windows 可能載著一個不在使用者清單上的輸入法。量到：系統
 升級後，原本就開著的 App 還載著舊的 DLL，連的是新的常駐程序。DLL 在 `Welcome.build_hash` 和自己的不同時會把介面降級（`client.rs` 的 `sanitize_mismatched_config`、`sanitize_mismatched_out`）：手機式的候選窗與單按 Shift 都關掉，直到 App 重開。量到：0.3.2 升級到 0.3.3 之後，先前開著的 App 打得出注音但沒有候選窗。
 
 - 常駐程序在 `Welcome` 把 `Hello` 的 `build_hash` 原樣送回，所以 `PROTO` 相同就當成同一版，已經裝在使用者電腦上的舊 DLL 也適用。
-- 例外由常駐程序換回舊的意思：習慣 3 在 S1 的 `candidate_total` 是整份清單的數量，舊 DLL 的 `out_ok` 只收等於顯示數量的，所以 `build_hash` 不同的連線送出前改回顯示的數量（`proto::for_another_build`）。
+- 例外由常駐程序換回舊的意思：習慣 3 在 S1 的 `candidate_total` 是整份清單的數量，舊 DLL 的 `out_ok` 只收等於顯示數量的，所以 `build_hash` 不同的連線送出前改回顯示的數量（`proto::for_another_build`）。`ui_state` 的 5（空白鍵會標一聲）同樣換回 1：0.3.4 以前只收到 4。
 - 因此**格式或欄位的意思一改，就必須提高 `PROTO`**；`PROTO` 不同的照舊收到 `Refuse { 1 }`，那個 App 要重開。
 
 ## 7. 設定程式（`windows/settings` + `windows/settings-ui`，`shanjie-settings.exe`）

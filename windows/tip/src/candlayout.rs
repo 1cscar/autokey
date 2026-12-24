@@ -384,6 +384,8 @@ pub struct Metrics {
     pub horiz_grid_min_col_w: i32,
     /// Key scheme 3 (docs/spec/mobile-scheme.md §8): item 0 of a row nobody entered is the preselected one, and `⇥` stands on item 1.
     pub mobile: bool,
+    /// The cell `⇥` stands on in a row nobody entered. 0 with `mobile`: no item is preselected, because Space marks the first tone.
+    pub tab_at: usize,
     /// Key scheme 3's narrowest cell and widest text (0 and `i32::MAX` under the others).
     pub horiz_min_cell_w: i32,
     pub horiz_max_text_w: i32,
@@ -437,6 +439,7 @@ impl Metrics {
             horiz_cell_gap: scale(HORIZ_CELL_GAP, dpi),
             horiz_grid_min_col_w: scale(HORIZ_GRID_MIN_COL_W, dpi),
             mobile: false,
+            tab_at: 0,
             horiz_min_cell_w: 0,
             horiz_max_text_w: i32::MAX,
             edge_gap: 0,
@@ -464,6 +467,7 @@ impl Metrics {
             horiz_num_w: px(z.number_font),
             horiz_grid_min_col_w: px(z.grid_col_min_w),
             mobile: true,
+            tab_at: 1,
             horiz_min_cell_w: px(z.cell_min_w),
             horiz_max_text_w: px(MOBILE_TEXT_MAX_W),
             edge_gap: px(MOBILE_EDGE_GAP),
@@ -935,7 +939,7 @@ fn layout_horizontal_bounded(m: &Metrics, text_widths: &[i32], entered: bool, ma
     let label_room = m.horiz_num_w.saturating_add(m.horiz_num_gap);
     let cell_overhead = |i: usize| -> i32 {
         let base = m.horiz_cell_pad_x.saturating_mul(2);
-        if entered || i == usize::from(m.mobile) {
+        if entered || i == m.tab_at {
             base.saturating_add(label_room)
         } else {
             base
@@ -969,7 +973,7 @@ fn layout_horizontal_bounded(m: &Metrics, text_widths: &[i32], entered: bool, ma
     let top = if m.mobile { inset.saturating_add((m.row - m.block_h) / 2) } else { inset };
     let bottom = top.saturating_add(m.block_h);
     for (i, &raw_tw) in clamped_tw.iter().enumerate() {
-        let has_label = entered || i == usize::from(m.mobile);
+        let has_label = entered || i == m.tab_at;
         let text_w = raw_tw.min(cap);
         let overhead = cell_overhead(i);
         let cell_w = overhead.saturating_add(text_w).max(if total_tw <= text_budget { m.horiz_min_cell_w } else { 0 });
@@ -1839,6 +1843,13 @@ mod tests {
         // Long items leave room for it.
         let (w, _, _, controls) = layout_horizontal_row(&m, &[500; 9], false, more, 400);
         assert!(w <= 376 && controls.expand.is_some_and(|e| e.right <= w));
+
+        // Where Space marks the first tone `⇥` is on the first cell, and the window is as wide.
+        let marks = Metrics { tab_at: 0, ..m };
+        let at = |m: &Metrics| layout_horizontal(m, &[32; 9], false, 1920);
+        assert!(at(&m).2.iter().enumerate().all(|(i, c)| c.label_x.is_some() == (i == 1)));
+        assert!(at(&marks).2.iter().enumerate().all(|(i, c)| c.label_x.is_some() == (i == 0)));
+        assert_eq!(at(&m).0, at(&marks).0);
 
         // Nine or fewer, and the other key schemes: as before.
         for (total, scheme) in [(9, 3), (3, 3), (30, 0), (30, 1), (30, 2)] {

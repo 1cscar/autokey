@@ -102,7 +102,10 @@ pub const PROTO: u16 = 19;
 /// this project's own while it is on. The host's schedule, `--check-update` and the settings backend all read this.
 pub const UPDATES_ENABLED: bool = true;
 /// The largest `Out::ui_state`.
-pub const UI_STATE_MAX: u8 = 4;
+pub const UI_STATE_MAX: u8 = 5;
+/// `Out::ui_state`: composing, and Space marks the first tone instead of taking item 0 (docs/spec/mobile-scheme.md §4). Same `PROTO`: only a text
+/// service of the same build is sent it (`for_another_build`).
+pub const UI_STATE_SPACE_MARKS: u8 = 5;
 /// The most candidates one `Out` may carry (expanded grid up to 5 x 9 = 45; fits well inside `MAX_LEN`).
 pub const CAND_MAX: usize = 45;
 /// The longest candidate text of an `Out`, in UTF-16 units.
@@ -378,7 +381,7 @@ pub struct Out {
     pub active_span_utf16_len: u32,
     pub unfinished_span_utf16_start: u32,
     pub unfinished_span_utf16_len: u32,
-    /// Key scheme 3's state (docs/spec/mobile-scheme.md §2): 0 idle, 1 composing (item 0 is preselected), 2 selecting, 3 expanded, 4 next words. 0 under the others.
+    /// Key scheme 3's state (docs/spec/mobile-scheme.md §2): 0 idle, 1 composing (item 0 is preselected), 2 selecting, 3 expanded, 4 next words, 5 `UI_STATE_SPACE_MARKS`. 0 under the others.
     pub ui_state: u8,
     pub candidates: Vec<Vec<u16>>,
     /// Key scheme 3's vertical list: the reading of each candidate (empty text: none). Empty in every other window.
@@ -956,7 +959,7 @@ impl HostSession {
 ///   widened addition (and `unfinished_span_utf16_len == 0` requires `unfinished_span_utf16_start == 0`);
 /// - empty candidates: `candidate_selected == -1 && candidate_first == 0 && candidate_total == 0 && candidate_columns == 0`;
 /// - passive prediction row (`candidate_selected == -1 && !candidates.is_empty()`):
-///   `candidates.len() <= 9 && candidate_first == 0 && candidate_total == candidates.len() as u32 (key scheme 3's row, `ui_state == 1`: at least that, the whole list) && candidate_columns == 0 && (candidate_vertical == 0 || candidate_vertical == 2) && !preedit.is_empty() && candidates.iter().all(|c| cand_ok(c))`;
+///   `candidates.len() <= 9 && candidate_first == 0 && candidate_total == candidates.len() as u32 (key scheme 3's row, `ui_state` 1 or 5: at least that, the whole list) && candidate_columns == 0 && (candidate_vertical == 0 || candidate_vertical == 2) && !preedit.is_empty() && candidates.iter().all(|c| cand_ok(c))`;
 /// - open window / entered prediction row (`candidate_selected >= 0`):
 ///   `0 <= candidate_selected < candidates.len()`, `!preedit.is_empty()`, `u64(candidate_first) + candidates.len() <= u64(candidate_total)`, and `cand_ok` on every candidate;
 /// - any other negative `candidate_selected < -1` is rejected.
@@ -992,7 +995,7 @@ pub fn out_ok(o: &Out) -> bool {
     if o.candidate_selected == -1 {
         return n <= 9
             && o.candidate_first == 0
-            && (o.candidate_total == n as u32 || (o.ui_state == 1 && o.candidate_total > n as u32))
+            && (o.candidate_total == n as u32 || (matches!(o.ui_state, 1 | UI_STATE_SPACE_MARKS) && o.candidate_total > n as u32))
             && o.candidate_columns == 0
             && (o.candidate_vertical == 0 || o.candidate_vertical == 2)
             && !o.preedit.is_empty()
@@ -1008,6 +1011,10 @@ pub fn out_ok(o: &Out) -> bool {
 pub fn for_another_build(o: &mut Out) {
     if o.candidate_selected == -1 {
         o.candidate_total = o.candidates.len() as u32;
+    }
+    // Up to 0.3.4 `ui_state` ended at 4, and a larger one made the whole message invalid.
+    if o.ui_state == UI_STATE_SPACE_MARKS {
+        o.ui_state = 1;
     }
 }
 
@@ -1570,6 +1577,10 @@ mod tests {
         row.candidate_total = 30;
         for_another_build(&mut row);
         assert!(row.candidate_total == 2 && out_ok(&row));
+        (row.ui_state, row.candidate_total) = (UI_STATE_SPACE_MARKS, 30);
+        assert!(out_ok(&row));
+        for_another_build(&mut row);
+        assert!(row.ui_state == 1 && row.candidate_total == 2 && out_ok(&row));
         (row.candidate_selected, row.candidate_total) = (0, 30);
         for_another_build(&mut row);
         assert_eq!(row.candidate_total, 30);
@@ -1786,7 +1797,7 @@ mod tests {
         }
     }
 
-    /// PROTO 18: `ui_state` is the byte after the fixed `u32`s of `Out` and takes 0 to 4; key scheme 3 goes over the wire, 2 does not.
+    /// PROTO 18: `ui_state` is the byte after the fixed `u32`s of `Out` and takes 0 to 5; key scheme 3 goes over the wire, 2 does not.
     #[test]
     fn proto_18_carries_the_ui_state_and_key_scheme_3() {
         for state in 0..=UI_STATE_MAX {

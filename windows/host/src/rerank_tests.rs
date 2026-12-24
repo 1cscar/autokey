@@ -3228,6 +3228,15 @@ fn host_left_context_space_behavior_1_trimming_and_key2_preservation() {
         engine::release(b);
     }
 
+    // 5. Key scheme 3: the setting only means the first tone there, no Space goes to the app after the text, so nothing is trimmed.
+    let phone = Settings { key_scheme: 3, ..sb1.clone() };
+    let p_box = engine::rebuild_from_shared(&shared, root, &phone).need("rebuild key scheme 3");
+    engine::install_rebuilt(p_box, &phone);
+    let p = owner(436);
+    let _ = type_composition_and_commit(p, chat, ROW108_KEYS, &spaced_left);
+    check(probe::LAST_LEFT_CTX_LEN.load(Ordering::SeqCst) == spaced_str.len(), "key scheme 3 with space_behavior=1 leaves the text in front as it is");
+    engine::release(p);
+
     // Restore layout 0 baseline and end cleanly.
     let base = engine::rebuild_from_shared(&shared, root, &Settings { key_scheme: 0, rerank: true, prediction: false, ..Settings::default() }).need("rebuild baseline");
     engine::install_rebuilt(base, &Settings { key_scheme: 0, rerank: true, prediction: false, ..Settings::default() });
@@ -3974,6 +3983,32 @@ fn a_mode_change_rebuilds_into_the_new_mode_and_keeps_it() {
     check(unsafe { shanjie_core::ffi::shanjie_engine_asset_mode(e) } == 0, "a value above 1 loads memory first");
     // SAFETY: as above.
     unsafe { shanjie_core::ffi::shanjie_engine_free(e) };
+}
+
+/// docs/spec/mobile-scheme.md §4: key scheme 3 sends what the screen shows. Neither Space nor Enter waits for a rerank that could change it.
+#[test]
+fn key_scheme_3_sends_what_is_shown_without_waiting() {
+    let s = session();
+    for space_behavior in [0u8, 1] {
+        engine::apply_settings_in_place(&Settings { key_scheme: 3, rerank: true, prediction: true, abbreviation: true, space_behavior, ..Settings::default() });
+        for (n, end) in [crate::testkit::SPACE, ENTER].into_iter().enumerate() {
+            let me = owner(460 + n as u64 + 2 * u64::from(space_behavior));
+            let gate = probe::GATE.lock().unwrap_or_else(PoisonError::into_inner);
+            let shown = type_keys(me, &SENTENCE.replace("space", "'"));
+            check(shown.pending && shown.candidate_selected == -1, "a rerank is on its way");
+            let waits = probe::ENTER_WAITS.load(Ordering::SeqCst);
+            let o = key(me, kind(end));
+            check(probe::ENTER_WAITS.load(Ordering::SeqCst) == waits, "no wait");
+            check(o.commit == shown.preedit && o.preedit.is_empty(), "the text on the screen is sent");
+            drop(gate);
+            engine::release(me);
+        }
+    }
+    restore_test_baseline();
+    let end_owner = owner(469);
+    type_sentence(end_owner);
+    finished(end_owner);
+    s.end(&[end_owner]);
 }
 
 /// docs/spec/mobile-scheme.md §4 and §8: under key scheme 3 the row rolls with two items in sight after the highlighted one, says how long the list is
