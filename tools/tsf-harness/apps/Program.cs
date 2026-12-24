@@ -192,16 +192,21 @@ class Harness : Form {
     }
 
     [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h); [DllImport("user32.dll")] static extern uint InSendMessageEx(IntPtr r);
-    /// `--focus-blink`: the focus leaves the field for a moment and comes back while a word is open, as a change of the theme does now and then. Says
-    /// what is so afterwards: is the word still open, does the candidate window come back by itself, does it with the next key.
+    /// `--focus-blink`: the focus leaves the field for a moment and comes back while a word is open. The browser then ends the word itself, and so do the
+    /// other fields: what was typed stays as text. The candidate window must be there exactly when the word is still open, and the next key must work.
     async Task Blink(Field f) {
+        bool page = f.Name.StartsWith("Chromium");
         await f.Focus(); await Reset(f); await Type("a"); await Until(f, x => x == "ㄇ"); if (await Row(f, "before the focus moves") == null) return;
-        Trail("focus away"); SetFocus(Handle); await Task.Delay(15); web.Focus(); Trail("focus back");
-        var t = Stopwatch.StartNew(); await Task.Delay(100); while (t.ElapsedMilliseconds < 2000 && Window1() == null) await Task.Delay(15);
-        bool back = Window1() != null; var ms = t.ElapsedMilliseconds; await Type("w"); bool next = await Candidates(true) != null; var both = await f.Text(); await Type(" "); var sent = await Until(f, x => Han(x));
-        Console.WriteLine("note  " + f.Name + ": by itself " + (back ? "after " + ms + " ms" : "not in 2 s") + ", with the next key " + next + ", then " + Show(both) + ", Space sends " + Show(sent));
-        Check(f, "the candidate window is back after the focus was away for a moment", back, Look()); await Reset(f);
+        Trail("focus away"); SetFocus(Handle); await Task.Delay(15); if (page) web.Focus(); else await f.Focus(); Trail("focus back");
+        await Task.Delay(600); bool shown = Window1() != null; var told = page ? await Lost() ? "the page says the word ended" : "the page says the word is open" : "no page to ask";
+        await Type("w"); bool next = await Candidates(true) != null; var both = await f.Text(); await Type(" "); await Until(f, x => Han(x.Replace("ㄇ", ""))); var made = await f.Text();
+        bool ended = made == "ㄇ他", open = made == "每天"; // two keys of one word, or a new word after the text that stayed
+        Check(f, "focus away for a moment: a window exactly when the word is open", (ended || open) && shown == open && (!page || await Lost() == false && told.EndsWith("ended") == ended), "window " + shown + ", word " + (ended ? "ended" : open ? "open" : "?") + ", " + told);
+        Check(f, "focus away for a moment: nothing lost, and the next key opens the window", next && both == "ㄇㄊ", Show(both) + " then " + Show(made) + (next ? "" : " " + Look()));
+        await Reset(f);
     }
+    /// Did the page's word end because the focus left the field, with no key since?
+    async Task<bool> Lost() { return await Js("window.lost===1") == "true"; }
 
     /// Is there no candidate window, or did this program not see it? Everything that could tell why, without any text.
     static string Look() {
@@ -222,8 +227,11 @@ class Harness : Form {
             if (!Same(w, last)) { last = w; since = t.ElapsedMilliseconds; } else if (w != null && t.ElapsedMilliseconds - since >= 100) return w;
             await Task.Delay(15);
         }
-        var why = Look(); bool open = await f.Text() != "", later = false; while (t.ElapsedMilliseconds < 5000 && !later) { var w = Window1(); later = w != null && (want == null || want(w.Value)); await Task.Delay(15); }
-        Check(f, "the candidate window, " + step, false, why + ", a word is " + (open ? "" : "not ") + "open, " + (later ? "it came after " + t.ElapsedMilliseconds + " ms" : "it did not come in 5 s")); return null;
+        var why = Look(); string text = await f.Text(); bool later = false; while (t.ElapsedMilliseconds < 5000 && !later) { var w = Window1(); later = w != null && (want == null || want(w.Value)); await Task.Delay(15); }
+        // The browser moved the focus itself and ended the word: a window would be wrong now, and there is no result. Not so when autokey took the focus.
+        bool took; lock (trail) took = trail.Any(x => x.Contains(" focus ") && x.Contains("Shanjie"));
+        if (f.Name.StartsWith("Chromium") && !took && Window1() == null && await Lost()) throw new Interrupted("the focus left the field and came back, and the browser ended the word (" + step + "); before: " + why.Substring(why.IndexOf("before: ") + 8));
+        Check(f, "the candidate window, " + step, false, why + ", the field is " + (text != "" ? "not " : "") + "empty, " + (later ? "it came after " + t.ElapsedMilliseconds + " ms" : "it did not come in 5 s")); return null;
     }
     void Shot(string name) {
         if (shots == null) return;
@@ -529,7 +537,7 @@ class Harness : Form {
         var done = new TaskCompletionSource<bool>(); web.NavigationCompleted += (s, e) => done.TrySetResult(true);
         // `frame`: an editor that redraws its own contents on each input, as web editors do. `search`: Enter sends, as a chat box does.
         web.NavigateToString("<meta charset=utf-8><body style='font:18px sans-serif'><input id=i size=40><br><textarea id=t cols=40 rows=2></textarea><div id=c contenteditable style='border:1px solid;min-height:28px;width:420px'></div>" +
-            "<input id=chat size=40 placeholder=chat><input id=p type=password><script>window.log=[];for(const n of ['keydown','compositionstart','input'])document.addEventListener(n,e=>log.push(n+':'+(e.key||e.data||'')+(e.keyCode?'/'+e.keyCode:'')),true);window.sent=0;chat.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229)window.sent++}</script>");
+            "<input id=chat size=40 placeholder=chat><input id=p type=password><script>window.left=window.lost=0;document.addEventListener('keydown',()=>{left=lost=0},true);document.addEventListener('focusout',()=>{left=1},true);document.addEventListener('compositionend',()=>{if(left)lost=1},true);window.log=[];for(const n of ['keydown','compositionstart','input'])document.addEventListener(n,e=>log.push(n+':'+(e.key||e.data||'')+(e.keyCode?'/'+e.keyCode:'')),true);window.sent=0;chat.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229)window.sent++}</script>");
         await done.Task;
         if (!quick && !firstRow && !blink && !leave && !other && across == null && phone == null) await Idle(); Activate(); Native.SetForegroundWindow(Handle); await Task.Delay(300); if (Native.GetForegroundWindow() != Handle) await Return(); Front(); Listen(phone != null); Watch();
         Console.WriteLine("browser engine " + env.BrowserVersionString);
@@ -542,7 +550,7 @@ class Harness : Form {
             var fields = new[] { Web("i", "Chromium input"), Web("t", "Chromium textarea"), Web("c", "Chromium contenteditable"), chat,
                 Local("WinForms TextBox", () => box.Focus(), s => box.Text = s, () => box.Text, true), Local("RichEdit", () => rich.Focus(), s => rich.Text = s, () => WindowText(rich.Handle)),
                 Local("WPF TextBox", () => { host.Focus(); wpf.Focus(); }, s => wpf.Text = s, () => wpf.Text), Web("p", "Chromium password", true) };
-            if (blink) { await Blink(fields[0]); return; }
+            if (blink) { foreach (var f in fields.Where(x => !x.Password && !x.Hidden && (only == null || x.Name.Contains(only)))) await Blink(f); return; }
             if (firstRow) { await FirstRow(fields[0]); return; }
             if (trace) { await Trace(fields[0]); return; }
             if (phone != null) { await Phone(new[] { fields[0], fields.First(x => x.Name == "RichEdit") }, fields[1], phone, list); return; }
