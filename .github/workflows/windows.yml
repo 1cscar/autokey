@@ -2,6 +2,7 @@ name: Windows
 
 # The one automatic check of autokey's Windows version: scripts/windows/release.ps1 builds and tests on a clean machine exactly what it builds and
 # tests before a release. It never blocks a release and publishes nothing (docs/windows/release.md). The upstream matrix is ci.yml, by hand.
+# windows/updates.txt goes into no program and no test: a push of nothing but the signed update list starts no run.
 on:
   push:
     branches: [autokey]
@@ -9,6 +10,7 @@ on:
       - 'core/**'
       - 'data/**'
       - 'windows/**'
+      - '!windows/updates.txt'
       - 'scripts/windows/**'
       - 'tools/tsf-harness/**'
       - 'Cargo.toml'
@@ -21,6 +23,7 @@ on:
       - 'core/**'
       - 'data/**'
       - 'windows/**'
+      - '!windows/updates.txt'
       - 'scripts/windows/**'
       - 'tools/tsf-harness/**'
       - 'Cargo.toml'
