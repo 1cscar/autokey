@@ -315,6 +315,8 @@ final class CandidatePanelAdapter: CandidatePanel {
     /// True while the one-line English-run hint is what `render` drew (`showHint`): its cell has no number's room and the bar has
     /// no expand mark. Cleared by every `show` and by `hide`. (A click on it is ignored in `Session.candidateSelected`.)
     private var hintShown = false
+    /// True while `prepare` has the window up transparent; the first `render` or `hide` ends it.
+    private var preparing = false
     /// Widen-only column widths of the open grid (docs/spec/macos-shell.md §8.4); empty when collapsed or hidden.
     private var columnWidths: [CGFloat] = []
     /// The cells and the decision which survive an output (ShanjieKit); this class only adds and removes
@@ -343,6 +345,31 @@ final class CandidatePanelAdapter: CandidatePanel {
         cellSet.onSelect = { [weak self] position in self?.onSelect?(position) }
         glass.contentView = row
         window.contentView = glass
+    }
+
+    /// docs/spec/macos-shell.md §8.1: the first window of the process takes AppKit about 50 ms to make. This makes it at startup, transparent, and takes it
+    /// away again, so that the first key does not wait for it. An output that comes in between is shown as ever.
+    func prepare(vertical: Bool) {
+        guard shownPlan == nil, !window.isVisible else { return }
+        let sample = ["一", "二", "三", "四", "五", "六", "七", "八", "九"]
+        window.alphaValue = 0
+        render(sample, notes: sample.map { _ in nil }, selected: -1, columns: 0, first: 0, total: sample.count, vertical: vertical ? 1 : 0,
+               lineRect: nil, appearance: nil, glassTint: 0, level: PanelLevel.base, hint: false)
+        preparing = true
+        // Long enough for the window's contents to reach the window server.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            MainActor.assumeIsolated { if self?.preparing == true { self?.hide() } }
+        }
+    }
+
+    /// Takes the sample away before anything else is drawn or hidden.
+    private func endPreparing() {
+        guard preparing else { return }
+        preparing = false
+        window.orderOut(nil)
+        resetContent()
+        shownPlan = nil
+        window.alphaValue = 1
     }
 
     /// Puts the window and every cell at their final places through a zero-duration animation group.
@@ -545,6 +572,7 @@ final class CandidatePanelAdapter: CandidatePanel {
 
     private func render(_ candidates: [String], notes: [String?], selected: Int, columns: Int, first: Int, total: Int, vertical: Int,
                         lineRect: NSRect?, appearance: NSAppearance?, glassTint: Double, level: Int, hint: Bool) {
+        endPreparing()
         let hintChanged = hintShown != hint
         hintShown = hint
         // Setting the level re-sorts the window among the others, so only a change is written (the glass glow flickers on a reorder).
@@ -767,6 +795,7 @@ final class CandidatePanelAdapter: CandidatePanel {
     }
 
     func hide() {
+        endPreparing()
         // A running expand animation would keep moving the window after it is ordered out and show it
         // at its animated frame next time; end it first.
         if animating { settle(frame: shownFrame) }

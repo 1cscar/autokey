@@ -432,8 +432,9 @@ func runServer() -> Never {
     Timing.start()
 #endif
     // docs/spec/macos-shell.md §2.2: the engine is built after the IMK server exists.
+    let panel = CandidatePanelAdapter()
     App.shell = Shell(
-        resources: resources.absoluteURL, panel: CandidatePanelAdapter(),
+        resources: resources.absoluteURL, panel: panel,
         isSecureInput: { IsSecureEventInputEnabled() }, layoutStore: DefaultsLayoutStore(),
         learningDirectory: Shell.learningURL(), dialogs: AlertDialogs(), demoteStore: DefaultsDemoteStore(), predictionStore: DefaultsPredictionStore(), abbreviationStore: DefaultsAbbreviationStore(), englishStore: DefaultsEnglishStore(), acgPackStore: DefaultsAcgPackStore(), quotePackStore: DefaultsQuotePackStore(),
         glassTintStore: DefaultsGlassTintStore(), candidateOrientationStore: DefaultsCandidateOrientationStore(),
@@ -451,6 +452,8 @@ func runServer() -> Never {
         shuangpinStore: DefaultsShuangpinStore(), shuangpinFileStore: Shell.shuangpinSchemesURL().map { DiskShuangpinFileStore(directory: $0) },
         simplifiedOutputStore: DefaultsSimplifiedOutputStore(), assetModeStore: DefaultsAssetModeStore(),
         mobileStore: DefaultsMobileStore(), userWords: Shell.userWordsFile())
+    // After the run loop starts, so that the server answers first.
+    DispatchQueue.main.async { MainActor.assumeIsolated { panel.prepare(vertical: App.shell.candidateVertical) } }
     let updates = Updater.updates()
     App.shell?.updates = updates
     App.shell?.appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
