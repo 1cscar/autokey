@@ -33,7 +33,7 @@ final class PinyinShellTests: XCTestCase {
             predictionStore: MemoryPredictionStore(),
             abbreviationStore: MemoryAbbreviationStore(),
             englishStore: MemoryEnglishStore(overwrite: true),
-            acgPackStore: MemoryAcgPackStore(),
+            acgPackStore: MemoryAcgPackStore(true),
             quotePackStore: MemoryQuotePackStore(),
             glassTintStore: MemoryGlassTintStore(),
             candidateOrientationStore: MemoryCandidateOrientationStore(),

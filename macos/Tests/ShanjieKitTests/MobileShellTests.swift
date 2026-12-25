@@ -19,7 +19,7 @@ final class MobileShellTests: XCTestCase {
         let shell = Shell(resources: resources, panel: FakePanel(), isSecureInput: { [unowned self] in secure },
                           layoutStore: MemoryLayoutStore(layout), learningDirectory: nil, dialogs: FakeDialogs(), demoteStore: MemoryDemoteStore(),
                           predictionStore: MemoryPredictionStore(), abbreviationStore: MemoryAbbreviationStore(),
-                          englishStore: MemoryEnglishStore(), acgPackStore: MemoryAcgPackStore(),
+                          englishStore: MemoryEnglishStore(), acgPackStore: MemoryAcgPackStore(true),
                           quotePackStore: MemoryQuotePackStore(), glassTintStore: MemoryGlassTintStore(),
                           candidateOrientationStore: MemoryCandidateOrientationStore(vertical), rerankStore: MemoryRerankStore(false),
                           rerankRunner: HeldRerankRunner(), profileModeStore: MemoryProfileModeStore(), appProfileStore: MemoryAppProfileStore(),

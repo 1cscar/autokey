@@ -367,7 +367,7 @@ extension SpaceBehavior {
     }
 }
 
-/// Where the "動漫與遊戲詞" switch is kept (docs/spec/lexicon-and-packs.md §4.1, §4.2): `nil` means never chosen, which is on. Same arrangement as `PredictionStore`.
+/// Where the "動漫與遊戲詞" switch is kept (docs/spec/lexicon-and-packs.md §4.1, §4.2): `nil` means never chosen, which is off. Same arrangement as `PredictionStore`.
 @MainActor
 public protocol AcgPackStore: AnyObject {
     var acgPack: Bool? { get set }
@@ -870,9 +870,9 @@ public final class Shell {
     /// What `build()` sent to each engine it made, in order (test hook, like `fuzzySent`).
     private(set) var tone3Sent: [Bool] = []
     private let acgPackStore: AcgPackStore
-    /// The ACG word pack (default on): a layer over the always-on lexicon that is fixed when the engine is created, so a change builds another engine
+    /// The ACG word pack (default off, docs/spec/lexicon-and-packs.md §4.2): a layer over the always-on lexicon that is fixed when the engine is created, so a change builds another engine
     /// (in the background, sharing the lexicon and the models: only the layer is built).
-    private(set) var acgPackOn = true
+    private(set) var acgPackOn = false
     /// The pack's source date for the grey menu line (docs/spec/lexicon-and-packs.md §4.5): `latest_source_revision` of `Resources/packs/acg.json`
     /// as a UTC date, read once at init. `nil` (file or field missing or unreadable) means no line.
     let acgDataDate: String?
@@ -912,8 +912,8 @@ public final class Shell {
         (CoreEngine.packAstro, "astro-add.tsv", MenuEntry.Text.astroPack),
         (CoreEngine.packAcgmeme, "acgmeme-add.tsv", MenuEntry.Text.acgmemePack),
     ]
-    /// The mask `build()` passes to `shanjie_engine_new_packs`: one bit per switch that is on. The quote switch never chosen is off and the
-    /// IT, beauty and meme switches never chosen are on and the medical, legal, astro and anime meme quote ones are off, so an app that never touched any builds with the ACG, IT, meme and beauty bits (29).
+    /// The mask `build()` passes to `shanjie_engine_new_packs`: one bit per switch that is on. The ACG and quote switches never chosen are off and the
+    /// IT, beauty and meme switches never chosen are on and the medical, legal, astro and anime meme quote ones are off, so an app that never touched any builds with the IT, meme and beauty bits (28).
     var packMask: UInt32 { (acgPackOn ? CoreEngine.packACG : 0) | (quotePackOn ? CoreEngine.packQuotes : 0) | (itPackOn ? CoreEngine.packIT : 0) | (memePackOn ? CoreEngine.packMeme : 0) | (beautyPackOn ? CoreEngine.packBeauty : 0) | (medicalPackOn ? CoreEngine.packMedical : 0) | (legalPackOn ? CoreEngine.packLegal : 0) | (astroPackOn ? CoreEngine.packAstro : 0) | (acgmemePackOn ? CoreEngine.packAcgmeme : 0) }
     /// The pack bits the current engine was really built with (docs/spec/lexicon-and-packs.md §4.2, §4.3): `packMask` when that build worked, less the bits
     /// whose file is missing (the core loads nothing for them); 0 after the pack-less retry and 0 with no engine. The menu's 已開啟的詞包 section reads this, never the stored choices.
@@ -1529,7 +1529,7 @@ public final class Shell {
         profileMode = profileModeStore.profileMode.flatMap(ProfileMode.init(rawValue:)) ?? .auto
         self.appProfileStore = appProfileStore
         appProfiles = AppProfiles.parse(appProfileStore.appProfiles)
-        acgPackOn = acgPackStore.acgPack ?? true
+        acgPackOn = acgPackStore.acgPack ?? false
         quotePackOn = quotePackStore.quotePack ?? false
         self.itPackStore = itPackStore
         itPackOn = itPackStore.itPack ?? true

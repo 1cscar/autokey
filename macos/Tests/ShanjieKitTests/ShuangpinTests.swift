@@ -115,7 +115,7 @@ final class ShuangpinTests: XCTestCase {
     }
 
     private func makeShell(layout: String? = "flypy", store: ShuangpinStore = MemoryShuangpinStore(), files: ShuangpinFileStore? = nil,
-                           builder: PackBuilder = ImmediatePackBuilder(), acg: AcgPackStore = MemoryAcgPackStore()) -> Shell {
+                           builder: PackBuilder = ImmediatePackBuilder(), acg: AcgPackStore = MemoryAcgPackStore(true)) -> Shell {
         let shell = Shell(resources: resources, panel: FakePanel(), isSecureInput: { false }, layoutStore: MemoryLayoutStore(layout),
                           learningDirectory: nil, dialogs: FakeDialogs(), demoteStore: MemoryDemoteStore(), predictionStore: MemoryPredictionStore(),
                           abbreviationStore: MemoryAbbreviationStore(), englishStore: MemoryEnglishStore(overwrite: true), acgPackStore: acg,
@@ -367,7 +367,7 @@ final class ShuangpinTests: XCTestCase {
     func testGBPersistsAcrossRebuildsAndPackSwaps() throws {
         let store = MemoryShuangpinStore(scheme: "gb")
         let builder = HeldPackBuilder()
-        let acg = MemoryAcgPackStore()
+        let acg = MemoryAcgPackStore(true)
         let shell = makeShell(store: store, builder: builder, acg: acg)
         let c = Controller(shell)
         c.session.activate()
@@ -553,7 +553,7 @@ final class ShuangpinTests: XCTestCase {
         let runner = HeldRerankRunner()
         let shell = Shell(resources: dir, panel: FakePanel(), isSecureInput: { false }, layoutStore: MemoryLayoutStore("flypy"), learningDirectory: nil,
                           dialogs: FakeDialogs(), demoteStore: MemoryDemoteStore(), predictionStore: MemoryPredictionStore(), abbreviationStore: MemoryAbbreviationStore(),
-                          englishStore: MemoryEnglishStore(overwrite: true), acgPackStore: MemoryAcgPackStore(), quotePackStore: MemoryQuotePackStore(),
+                          englishStore: MemoryEnglishStore(overwrite: true), acgPackStore: MemoryAcgPackStore(true), quotePackStore: MemoryQuotePackStore(),
                           glassTintStore: MemoryGlassTintStore(), candidateOrientationStore: MemoryCandidateOrientationStore(), rerankStore: MemoryRerankStore(true),
                           rerankRunner: runner, profileModeStore: MemoryProfileModeStore(), appProfileStore: MemoryAppProfileStore(), spacingStore: MemorySpacingStore())
         let c = Controller(shell, bundle: "com.apple.MobileSMS")

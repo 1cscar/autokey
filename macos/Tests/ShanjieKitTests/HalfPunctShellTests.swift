@@ -30,7 +30,7 @@ final class HalfPunctShellTests: XCTestCase {
             predictionStore: MemoryPredictionStore(),
             abbreviationStore: MemoryAbbreviationStore(),
             englishStore: MemoryEnglishStore(english),
-            acgPackStore: MemoryAcgPackStore(),
+            acgPackStore: MemoryAcgPackStore(true),
             quotePackStore: MemoryQuotePackStore(),
             glassTintStore: MemoryGlassTintStore(),
             candidateOrientationStore: MemoryCandidateOrientationStore(),

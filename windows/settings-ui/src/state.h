@@ -56,7 +56,7 @@ struct SettingsData {
     bool rerank = true;
     uint8_t rerank_level = 1;
 
-    bool pack_acg = true;
+    bool pack_acg = false;
     bool pack_quotes = false;
     bool pack_it = true;
     bool pack_meme = true;
@@ -231,7 +231,7 @@ inline AppState LoadInitialState() {
         if (auto* p = s->Get("demote_sensitive")) dst.demote_sensitive = p->AsBool(true);
         if (auto* p = s->Get("rerank")) dst.rerank = p->AsBool(true);
         if (auto* p = s->Get("rerank_level")) dst.rerank_level = static_cast<uint8_t>(std::min<uint32_t>(p->AsUInt32(1), 2));
-        if (auto* p = s->Get("pack_acg")) dst.pack_acg = p->AsBool(true);
+        if (auto* p = s->Get("pack_acg")) dst.pack_acg = p->AsBool(false);
         if (auto* p = s->Get("pack_quotes")) dst.pack_quotes = p->AsBool(false);
         if (auto* p = s->Get("pack_it")) dst.pack_it = p->AsBool(true);
         if (auto* p = s->Get("pack_meme")) dst.pack_meme = p->AsBool(true);

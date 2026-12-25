@@ -354,7 +354,7 @@ SHANJIE_TW_CLEAN=off python3 tools/build_overlay.py --tails-only --supplement --
 - 類型 (c)：名字把既有詞庫的詞擠下第一名，不收（既有詞勝）；丟掉之後別的詞可能改變，重跑到沒有 (c) 為止（上限 `LEXICON_RULE_ROUNDS` = 5 輪，超過報錯）。
   - `data/lexicon/names-kept-c.tsv`（仿 `data/packs/acg-kept-c.tsv`，CC BY-SA 4.0，建置輸入不隨 App 內附）：三欄以 Tab 分隔（`讀音\t名字詞\t被擠下的詞庫詞`），讀音採空白分隔音節以對齊 `acg-kept-c.tsv` 與 `detect_collisions` 鍵格式。載入時嚴格檢查三欄格式、音節數等於名字詞字數且 `(讀音, 名字詞)` 不重複，不符即中止。僅收已出貨之 10 筆名單詞（`卜蜂`、`臺中一中`、`臺南大學`、`臺灣電視`、`投高`、`南僑`、`歌林`、`國巨`、`爭鮮`、`映泰`），在 `(c)` 迴圈內對符合 `(讀音, 詞)` 之項目豁免自動剔除；後段彙整未處置清單 `col` 時僅略過 `e[1] == "c"` 且 `(r, w)` 屬於 `kept_c` 之項目，同一讀音上任何類型 `(a)` 或 `with_pack` 衝突仍完整保留檢查不遮蔽；`names.json["kept_c"]` 記錄實際觸發並豁免之不重複 `(讀音, 詞)` 對數。未列於 `names-kept-c.tsv` 的新詞一旦觸發類型 `(c)` 仍一律自動剔除。
 - 類型 (a)：名單內同音，要在 `names-collisions.tsv` 有處置（欄位：讀音、保留的詞、排除的詞、理由；排除欄寫 `+詞` 表示兩個都留，`+` 後面是另一個留下的詞；同讀音的先後照列出現的順序，保留的詞在前）。涉及基底同音且會拆斷既有較長已出貨詞之衝突（如舊學校重定向 `大里高中` 撞基底 `大理高中`），於 `names-collisions.tsv` 明列排除。
-- 名字與動漫詞包的詞同音（詞包預設開）：名字把詞包詞擠下第一名時一律當未處置的 (a)；處置列可以把詞包詞排在最前面、名字用 `+` 留著，這時名字在那個讀音的分數最多是「詞包詞的分數 − `TIE`」（`below_pack`）。
+- 名字與動漫詞包的詞同音（詞包開著時）：名字把詞包詞擠下第一名時一律當未處置的 (a)；處置列可以把詞包詞排在最前面、名字用 `+` 留著，這時名字在那個讀音的分數最多是「詞包詞的分數 − `TIE`」（`below_pack`）。
 - 未處置的列寫到 `build/names/collisions.txt`；`names.json` 的 `unresolved_collision_readings` 要是 0 才合併。
 - 其他報告：`unreadable.txt`、`check-readings.txt`。
 
@@ -406,7 +406,7 @@ SHANJIE_TW_CLEAN=off python3 tools/build_overlay.py --tails-only --supplement --
 
 | 詞包 | 偏好鍵 | 沒設過時 | 設定視窗標籤 |
 |---|---|---|---|
-| 動漫與遊戲詞 | `acgPack` | 開 | 動漫與遊戲詞 |
+| 動漫與遊戲詞 | `acgPack` | **關** | 動漫與遊戲詞 |
 | 經典台詞 | `quotePack` | **關** | 經典台詞 |
 | 資訊與 AI 詞 | `itPack` | 開 | 資訊與 AI 詞 |
 | 美妝與保養詞 | `beautyPack` | 開 | 美妝與保養詞 |
@@ -419,7 +419,7 @@ SHANJIE_TW_CLEAN=off python3 tools/build_overlay.py --tails-only --supplement --
 - 開關只在設定視窗「詞包」區塊，依序動漫、經典台詞、資訊、美妝、迷因、醫學、法律、命理與占星、動畫迷因台詞（醫學、法律、命理占星與動畫迷因台詞的開關和其他詞包同一種 SwiftUI `Toggle`，介面落在第 1 級：系統原生元件，沒有新介面）；新詞包加在這一區。「動漫與遊戲詞」下方有一行灰字「資料更新至 YYYY-MM-DD（維基百科）」，日期取 `Resources/packs/acg.json` 的 `latest_source_revision`（UTC 日期，讀一次；檔案缺、欄位缺或讀不了就不顯示）；詞包關掉時照樣顯示。
 - 切換一個詞包：改開關、寫入偏好、發 `didChangeSettings`，再交給背景建置（同值不做任何事）；不送出組字，現行引擎繼續用，新引擎建好、組字區空了才換上，換上之後選單才列新的組合（`docs/spec/macos-shell.md` §2.1）。
 - 輸入選單沒有詞包開關，只有一段不能點的「已開啟的詞包」：系統的選單小標題「已開啟的詞包」，下面依設定順序每個詞包一行，列引擎**實際載入**的詞包（`loadedPackMask`：照設定的遮罩建成功就是它，缺檔的詞包不算；退回後只含留下的詞包），前後各一條分隔線（`docs/spec/macos-shell.md` §7）。每個詞包各一行，不寫成一長行，選單不會隨詞包變多而變寬。一個都沒載入就整段不顯示。選單不讀偏好值。
-- 遮罩（`packMask`）= 各開關為開的位元；一個從沒動過任何開關的 App 建出遮罩 29（動漫、資訊、迷因、美妝；經典台詞、醫學、法律、命理占星與動畫迷因台詞沒設過當作關）。「已開啟的詞包」那一段的順序是 `Shell.packTable` 的順序（動漫、經典台詞、資訊、美妝、迷因、醫學、法律、命理與占星、動畫迷因台詞）。
+- 遮罩（`packMask`）= 各開關為開的位元；一個從沒動過任何開關的 App 建出遮罩 28（資訊、迷因、美妝；動漫、經典台詞、醫學、法律、命理占星與動畫迷因台詞沒設過當作關）。Windows 相同（`Settings::product()`；`Settings::default()` 留著 29，給沿用上游基準的測試）。動漫詞包預設關，是因為四萬多個詞裡很多是四、五個字的人名，會插進日常用語之間（`ㄗㄨㄛㄊㄧㄇㄨ` 的「佐藤益木」）；`eval/dev/user-typing.txt` 與 `eval/dev/holdout-2026-10-03` 開關動漫、資訊、迷因、美妝四包的命中率相同。設過的照設定。「已開啟的詞包」那一段的順序是 `Shell.packTable` 的順序（動漫、經典台詞、資訊、美妝、迷因、醫學、法律、命理與占星、動畫迷因台詞）。
 
 ### 4.3 載入失敗的退回
 
@@ -654,7 +654,7 @@ SHANJIE_TW_CLEAN=off python3 tools/build_overlay.py --tails-only --supplement --
 - App：偏好鍵 `beautyPack`，沒設過當作開（§4.2）；設定視窗「詞包」區塊在「資訊與 AI 詞」之後加「美妝與保養詞」（迷因詞包之後又加在它下面，§9.3）（SwiftUI `Toggle`，和其他詞包開關同一種原生元件）；選單「已開啟的詞包」那一段照設定順序列出。
 - 打包：`beauty-add.tsv`、`beauty-sources.tsv`、`beauty.json` 進 `Resources/packs/`，建置輸入（`beauty-exclude.tsv`、`beauty-collisions.tsv`、`beauty-readings.tsv`）不進；`check-app.sh` 核對 `beauty.json`（§4.4）。
 - 自測：帶動漫、資訊與美妝詞包的引擎要求 `ㄇㄟˊ ㄘㄞˇ ㄍㄠ` 得到 `眉彩膏`（不帶美妝詞包時第一名是別的寫法），所以美妝詞包缺檔、壞檔或沒生效都失敗。
-- 評測重播 `shanjie-replay` 不給 `--packs` 時用 App 的預設 `acg,it,meme,beauty`（`docs/spec/evaluation.md` §4）。
+- 評測重播 `shanjie-replay` 不給 `--packs` 時用 `acg,it,meme,beauty`（`docs/spec/evaluation.md` §4）。
 
 ### 8.4 檢查集與驗證
 
@@ -704,7 +704,7 @@ SHANJIE_TW_CLEAN=off python3 tools/build_overlay.py --tails-only --supplement --
 - App：偏好鍵 `memePack`，沒設過當作開（§4.2）；設定視窗「詞包」區塊在「美妝與保養詞」之後加「迷因與實況用語」（SwiftUI `Toggle`，和其他詞包開關同一種原生元件）；選單「已開啟的詞包」那一段照設定順序列出（動漫、資訊、美妝、迷因，經典台詞開著時在動漫之後）；選單沒有開關。
 - 打包：`meme-add.tsv`、`meme-sources.tsv`、`meme.json` 進 `Resources/packs/`，建置輸入 `meme-collisions.tsv`、`meme-allow.tsv`、`meme-readings.tsv`、`meme-extra-readings.tsv` 不進；`check-app.sh` 核對 `meme.json` 與署名檔的 `packs/meme-add.tsv` 一段（§4.4）。
 - 自測：帶動漫、資訊、迷因與美妝詞包的引擎要求 `ㄎㄜˇ ㄧˇ ㄙㄜˋ ㄙㄜˋ` 得到 `可以色色`（`meme-add.tsv` 的第一列；不帶迷因詞包時聊天的第一名是 `可以瑟瑟`），所以迷因詞包缺檔、壞檔或沒生效都失敗。
-- 評測重播 `shanjie-replay` 不給 `--packs` 時用 App 的預設 `acg,it,meme,beauty`，遮罩 29（`docs/spec/evaluation.md` §4）。Windows 輸入法的常駐程序不載入迷因詞包（遮罩仍是 `1 | 4`）。
+- 評測重播 `shanjie-replay` 不給 `--packs` 時用 `acg,it,meme,beauty`，遮罩 29（App 的預設少動漫，§4.2；這裡不改，和以前量的可以比較）（`docs/spec/evaluation.md` §4）。Windows 輸入法的常駐程序不載入迷因詞包（遮罩仍是 `1 | 4`）。
 - 關掉詞包：不載入這些詞條，選字、候選窗、預測列和沒有這個詞包檔的引擎逐位元組相同。詞包不壓制字串：逐字或用較短的詞條拼得出來的詞，關掉後照樣打得出來；核心沒有壓制機制。
 
 ### 9.4 檢查集與驗證

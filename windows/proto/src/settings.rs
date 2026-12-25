@@ -390,11 +390,12 @@ impl Settings {
     }
 
     /// What this product starts with when the registry has no value (docs/spec/mobile-scheme.md): key scheme 3, unfinished syllables, the
-    /// horizontal row, and the data mapped whole: read piece by piece, a key took 16.6 ms at p95 in an app, not 12.1. `default()` stays upstream's, which the tests of schemes 0 and 1 are written against. Linux keeps its own defaults.
+    /// horizontal row, and the data mapped whole: read piece by piece, a key took 16.6 ms at p95 in an app, not 12.1. The anime and games pack is off:
+    /// its tens of thousands of names of four characters and more come up among everyday words. `default()` stays upstream's, which the tests of schemes 0 and 1 are written against. Linux keeps its own defaults.
     pub fn product() -> Self {
         let def = Self::default();
         if cfg!(windows) {
-            Self { key_scheme: 3, abbreviation: true, candidate_vertical: false, asset_mode: ASSET_MODE_MAX, english_candidates: true, ..def }
+            Self { key_scheme: 3, abbreviation: true, candidate_vertical: false, asset_mode: ASSET_MODE_MAX, english_candidates: true, pack_acg: false, ..def }
         } else {
             def
         }
@@ -886,10 +887,12 @@ mod tests {
         let def = Settings::default();
         assert_eq!(def.packs_mask(), 29);
 
-        // Absent -> default false, mask 29.
+        // Absent -> default false, and the mask this product starts with.
+        let start = Settings::product().packs_mask();
+        assert_eq!(start, if cfg!(windows) { 28 } else { 29 }, "the anime and games pack is off");
         let s_none = Settings::from_lookup(|_| None, std::iter::empty());
         assert!(!s_none.pack_medical && !s_none.pack_legal && !s_none.pack_astro);
-        assert_eq!(s_none.packs_mask(), 29);
+        assert_eq!(s_none.packs_mask(), start);
 
         // 0 -> false, 1 -> true, out-of-range (2, u32::MAX) -> default false via clamp_bool.
         for (raw, want) in [(0u32, false), (1, true), (2, false), (u32::MAX, false)] {
@@ -901,7 +904,7 @@ mod tests {
             assert_eq!(s.pack_medical, want, "medical raw={raw}");
             assert_eq!(s.pack_legal, want, "legal raw={raw}");
             assert_eq!(s.pack_astro, want, "astro raw={raw}");
-            let expected_mask = if want { 29 | PACK_MEDICAL | PACK_LEGAL | PACK_ASTRO } else { 29 };
+            let expected_mask = if want { start | PACK_MEDICAL | PACK_LEGAL | PACK_ASTRO } else { start };
             assert_eq!(s.packs_mask(), expected_mask, "raw={raw}");
         }
 
@@ -926,6 +929,13 @@ mod tests {
         assert_eq!(s_all.packs_mask(), 511);
     }
 
+    /// The anime and games pack is off until chosen; a choice made before, on or off, stays.
+    #[test]
+    fn the_acg_pack_follows_the_choice_and_is_off_without_one_on_windows() {
+        let read = |v: Option<u32>| Settings::from_lookup(|k| v.filter(|_| k == VAL_PACK_ACG), std::iter::empty()).pack_acg;
+        assert_eq!((read(None), read(Some(0)), read(Some(1))), (!cfg!(windows), false, true));
+    }
+
     /// MEME9-S3: `PackAcgmeme` defaults off (mask stays 29), parses with `clamp_bool` like the other eight packs, and sets bit 256.
     #[test]
     fn acgmeme_pack_parses_clamps_and_sets_bit_256() {
@@ -934,13 +944,14 @@ mod tests {
         let def = Settings::default();
         assert!(!def.pack_acgmeme);
         assert_eq!(def.packs_mask(), 29);
+        let start = Settings::product().packs_mask();
         // 0 -> false, 1 -> true, any other raw (42, 2, u32::MAX) -> the default (false) via clamp_bool.
         for (raw, want) in [(0u32, false), (1, true), (42, false), (2, false), (u32::MAX, false)] {
             let mut m = HashMap::new();
             m.insert(VAL_PACK_ACGMEME, raw);
             let s = Settings::from_lookup(|k| m.get(k).copied(), std::iter::empty());
             assert_eq!(s.pack_acgmeme, want, "acgmeme raw={raw}");
-            assert_eq!(s.packs_mask(), if want { 29 | PACK_ACGMEME } else { 29 }, "raw={raw}");
+            assert_eq!(s.packs_mask(), if want { start | PACK_ACGMEME } else { start }, "raw={raw}");
         }
     }
 

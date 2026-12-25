@@ -19,7 +19,7 @@ final class TrimMemoryTests: XCTestCase {
     ) -> Shell {
         Shell(resources: res ?? resources, panel: FakePanel(), isSecureInput: { false }, layoutStore: MemoryLayoutStore(),
               learningDirectory: nil, dialogs: FakeDialogs(), demoteStore: MemoryDemoteStore(), predictionStore: MemoryPredictionStore(),
-              abbreviationStore: MemoryAbbreviationStore(), englishStore: MemoryEnglishStore(), acgPackStore: MemoryAcgPackStore(), quotePackStore: MemoryQuotePackStore(),
+              abbreviationStore: MemoryAbbreviationStore(), englishStore: MemoryEnglishStore(), acgPackStore: MemoryAcgPackStore(true), quotePackStore: MemoryQuotePackStore(),
               glassTintStore: MemoryGlassTintStore(), candidateOrientationStore: MemoryCandidateOrientationStore(),
               rerankStore: MemoryRerankStore(), rerankRunner: rerankRunner, profileModeStore: MemoryProfileModeStore(),
               appProfileStore: MemoryAppProfileStore(), packBuilder: packBuilder, spacingStore: MemorySpacingStore(),

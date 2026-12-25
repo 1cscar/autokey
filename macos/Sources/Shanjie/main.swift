@@ -200,7 +200,7 @@ final class DefaultsHalfPunctStore: HalfPunctStore {
     }
 }
 
-/// The "動漫與遊戲詞" switch (docs/spec/lexicon-and-packs.md §4.1, §4.2), key `acgPack` in the same domain; absent means on.
+/// The "動漫與遊戲詞" switch (docs/spec/lexicon-and-packs.md §4.1, §4.2), key `acgPack` in the same domain; absent means off.
 @MainActor
 final class DefaultsAcgPackStore: AcgPackStore {
     var acgPack: Bool? {
