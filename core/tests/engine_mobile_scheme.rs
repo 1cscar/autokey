@@ -983,6 +983,48 @@ fn a_syllable_with_a_tone_is_that_syllable() {
     assert!(ty(&mut e, "a6wu0").candidates.iter().any(|w| w == "明天"));
 }
 
+/// §5: `ㄧㄢ` is one syllable and also `ㄧ` `ㄢ`. The likelier text comes first, and goes in whole.
+#[test]
+fn a_syllable_is_taken_apart_when_the_text_is_likelier() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Standard);
+    for (keys, text) in [("dku05j;", "可以安裝"), ("suapdku05j;a8", "你們可以安裝嗎")] {
+        let o = ty(&mut e, keys);
+        assert_eq!(o.candidates[0], text, "{:?}", o.candidates);
+        assert_eq!((key(&mut e, Space).commit.as_str(), e.mobile_state()), (text, MobileState::Idle));
+        // Highlighted, and with one key more or less.
+        let row = ty(&mut e, keys).candidates;
+        let o = key(&mut e, Down);
+        assert_eq!((o.selected, o.preedit.as_str()), (Some(0), text));
+        key(&mut e, Esc);
+        key(&mut e, Esc);
+        clear(&mut e);
+        assert_eq!(ty(&mut e, keys).candidates, row);
+        clear(&mut e);
+    }
+    // Where one syllable makes the likelier text, nothing is taken apart.
+    for (keys, text) in [("u0ru.", "研究"), ("vu0fm", "先去")] {
+        assert_eq!(ty(&mut e, keys).candidates[0], text);
+        clear(&mut e);
+    }
+}
+
+/// §3: 佐藤益木 is on the keys of 做題目 only when `ㄊㄧ` is two initials. With every sound typed in full it is not the first item; abbreviated, it can be.
+#[test]
+fn a_word_that_takes_a_full_syllable_for_two_initials_is_not_first() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut e = Engine::new_with_mode(&root.join("data/lexicon"), Layout::Standard, Some((&root.join("data/packs"), PACK_ACG)), AssetMode::SpeedFirst).unwrap();
+    e.load_lm(&root.join("data/lm/bigram.sjlm")).unwrap();
+    e.set_abbreviation(true).unwrap();
+    e.set_key_scheme(3).unwrap().unwrap();
+    let row = ty(&mut e, "yjiwuaj").candidates;
+    assert_eq!(row[0].chars().count(), 3, "{row:?}");
+    assert!(row.iter().any(|w| w == "佐藤益木") && row.iter().any(|w| w == "做題目"), "{row:?}");
+    clear(&mut e);
+    // An initial alone is no syllable: this is an abbreviation, and the order is the likeliest first as ever.
+    assert_eq!(ty(&mut e, "vmd").candidates[0], "信用卡");
+}
+
 /// Right after a Space that marked the first tone, Backspace takes back the tone only and a tone key replaces it; after any other key they do as ever.
 #[test]
 fn the_tone_a_space_marked_can_be_taken_back_or_replaced() {

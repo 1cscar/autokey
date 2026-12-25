@@ -28,6 +28,14 @@ pub(crate) struct Sentence {
     pub(crate) parts: Vec<usize>,
 }
 
+/// What `search` finds: sentences best first; prefixes longest first, then best first; and the likeliest text over every unit, one word or several.
+#[derive(Default)]
+pub(crate) struct Found {
+    pub(crate) sentences: Vec<Sentence>,
+    pub(crate) prefixes: Vec<Sentence>,
+    pub(crate) top: Option<(f64, Sentence)>,
+}
+
 /// A word and its reading, shared by every path through it.
 type Word = Arc<(String, Vec<String>)>;
 
@@ -76,11 +84,11 @@ fn span_key(units: &[Unit]) -> String {
     crate::predict::units_str(units)
 }
 
-/// `v` is the word before the units (`lm::history`). Sentences come best first; prefixes longest first, then best first.
-pub(crate) fn search(idx: &Index, lm: &Lm, cfg: Scoring, v: Option<u32>, units: &[Unit], cache: &mut SpanCache, most: usize) -> (Vec<Sentence>, Vec<Sentence>) {
+/// `v` is the word before the units (`lm::history`).
+pub(crate) fn search(idx: &Index, lm: &Lm, cfg: Scoring, v: Option<u32>, units: &[Unit], cache: &mut SpanCache, most: usize) -> Found {
     let n = units.len();
     if n < 2 {
-        return (Vec::new(), Vec::new());
+        return Found::default();
     }
     cache.at(std::ptr::from_ref(idx) as usize);
     let names: Vec<String> = units.iter().map(|u| span_key(std::slice::from_ref(u))).collect();
@@ -155,17 +163,25 @@ pub(crate) fn search(idx: &Index, lm: &Lm, cfg: Scoring, v: Option<u32>, units: 
             prefixes.push((j, score, Sentence { word: e.word.0.clone(), reading: e.word.1.clone(), parts: vec![e.word.1.len()] }));
         }
     }
-    let mut sentences: Vec<Sentence> = Vec::new();
-    for last in whole.iter().filter(|p| p.node > 0) {
+    let text = |last: &Step| {
         let (mut words, mut p) = (Vec::new(), last);
         while let Some(w) = &p.word {
             words.push(w);
             p = &cache.beams[p.node][p.at];
         }
         words.reverse();
-        let word: String = words.iter().map(|w| w.0.as_str()).collect();
-        if sentences.iter().all(|s| s.word != word) {
-            sentences.push(Sentence { word, reading: words.iter().flat_map(|w| w.1.iter().cloned()).collect(), parts: words.iter().map(|w| w.1.len()).collect() });
+        Sentence {
+            word: words.iter().map(|w| w.0.as_str()).collect(),
+            reading: words.iter().flat_map(|w| w.1.iter().cloned()).collect(),
+            parts: words.iter().map(|w| w.1.len()).collect(),
+        }
+    };
+    let top = whole.first().map(|p| (p.score, text(p)));
+    let mut sentences: Vec<Sentence> = Vec::new();
+    for last in whole.iter().filter(|p| p.node > 0) {
+        let s = text(last);
+        if sentences.iter().all(|o| o.word != s.word) {
+            sentences.push(s);
             if sentences.len() == most {
                 break;
             }
@@ -186,5 +202,5 @@ pub(crate) fn search(idx: &Index, lm: &Lm, cfg: Scoring, v: Option<u32>, units: 
             kept.push(s);
         }
     }
-    (sentences, kept)
+    Found { sentences, prefixes: kept, top }
 }

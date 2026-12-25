@@ -5,7 +5,7 @@
 //! second path. What is new is the whole-composition item in front of it (`mobile_row`) and `Engine::mob_expanded`.
 use super::*;
 use crate::abbr_lattice;
-use crate::predict::{predict_capped, FIRST_TONE};
+use crate::predict::{predict_capped, Index, FIRST_TONE};
 
 /// The `key` of the row item that stands for the composition as decoded: choosing it changes nothing, so nothing is learned from it.
 pub(super) const DECODED: &str = "\u{1}decoded";
@@ -29,6 +29,8 @@ const SLIP_LOOKUPS: usize = 12;
 const SLIP_WORDS: usize = 2;
 const SLIP_MARGIN: f64 = 1.0;
 const SLIP_UNITS: usize = 4;
+/// How much likelier the text has to be, in the model's logarithm, for a syllable to be taken apart (`mobile_apart`).
+const APART_MARGIN: f64 = 1.5;
 /// The least letters of an English word offered between Chinese ones.
 pub(super) const ENGLISH_MIN: usize = 3;
 /// Where an English word goes when the keys make sense in Chinese too, and an emoji: late in the first nine.
@@ -160,6 +162,11 @@ pub(super) fn emoji_of(word: &str) -> Option<&'static str> {
     table.get(word).copied()
 }
 
+/// Whether `chars` are a syllable in some tone. The lexicon also lists every symbol under itself, and an initial alone is none, but for ㄓ to ㄙ.
+fn toneless(idx: &Index, chars: &[char]) -> bool {
+    !matches!(chars, ['ㄅ'..='ㄒ']) && idx.has_toneless_syllable(chars)
+}
+
 impl Engine {
     pub(super) fn mobile_on(&self) -> bool {
         self.key_scheme == 3 && matches!(self.layout, Layout::Standard | Layout::Eten)
@@ -234,7 +241,7 @@ impl Engine {
             return;
         }
         if self.mobile_unfinished() {
-            self.mobile_unfinished_row();
+            let split = self.mobile_unfinished_row();
             self.mobile_rank();
             // More sentences were asked for than are listed, for the model to choose from.
             let mut sentences = 0;
@@ -242,6 +249,7 @@ impl Engine {
                 sentences += usize::from(p.key.starts_with(SENTENCE));
                 !p.key.starts_with(SENTENCE) || sentences <= SENTENCES
             });
+            self.mobile_other_cuts(split);
             self.mobile_slots();
             self.mobile_slips();
             self.mobile_chosen_first(usize::from(!self.pred.is_empty()));
@@ -396,6 +404,24 @@ impl Engine {
         }
     }
 
+    /// Every unit is a whole syllable: nothing is abbreviated.
+    fn mobile_whole(&self, idx: &Index, units: &[Unit]) -> bool {
+        units.iter().all(|u| u.done || (u.tone.is_none() && toneless(idx, &u.chars)))
+    }
+
+    /// docs/spec/mobile-scheme.md §3: where every unit is a whole syllable, a word that takes one for two initials (`ㄗㄨㄛ` `ㄊ` `ㄧ` `ㄇㄨ`) goes behind the
+    /// best item over the units, unless it was chosen before. `split`: the place of the text that is ahead of it as the likelier one.
+    fn mobile_other_cuts(&mut self, split: Option<usize>) {
+        let (n, units) = (self.syls.len(), self.mobile_units());
+        let Some(st) = self.lm.as_ref() else { return };
+        if !self.mobile_whole(st.capped.predict_index(&st.lm), &units) {
+            return;
+        }
+        let Some(best) = self.pred.iter().position(|p| p.start == n && p.reading.len() == units.len()) else { return };
+        let from = split.map_or(0, |i| i + 1).min(best);
+        self.pred[from..=best].sort_by_key(|p| p.start == n && p.reading.len() > units.len() && p.weight <= 0.0);
+    }
+
     /// docs/spec/mobile-scheme.md §3, three unfinished units or more: right after the best item come its own front parts and one character, so that the
     /// first places are not all readings of the same length.
     fn mobile_slots(&mut self) {
@@ -479,7 +505,9 @@ impl Engine {
             }));
         }
         found.sort_by(|a, b| b.1.weight.total_cmp(&a.1.weight).then(b.0.total_cmp(&a.0)));
-        let (from, words) = if typed.is_none() { (1, SLIP_WORDS) } else { (3, 1) };
+        // A sentence with a word in it makes sense as typed, too.
+        let sentence = self.pred.first().and_then(|p| Some((p.key.strip_prefix(SENTENCE)?, p.reading.len()))).is_some_and(|(parts, n)| parts.split(',').count() < n);
+        let (from, words) = if typed.is_none() && !sentence { (1, SLIP_WORDS) } else { (3, 1) };
         let from = from.min(self.pred.len());
         let mut at = from;
         for (_, p) in found {
@@ -1091,9 +1119,10 @@ impl Engine {
 
     /// docs/spec/mobile-scheme.md §3: the words over every unit (the row as computed, or the toned lookup), words that start in the finished
     /// syllables, sentences, then words over the first units only.
-    fn mobile_unfinished_row(&mut self) {
+    /// Returns the place of the text `mobile_apart` found, if any.
+    fn mobile_unfinished_row(&mut self) -> Option<usize> {
         let n = self.syls.len();
-        let Some(st) = self.lm.clone().filter(|_| self.predict_on && self.cursor == n) else { return };
+        let Some(st) = self.lm.clone().filter(|_| self.predict_on && self.cursor == n) else { return None };
         let units = self.mobile_units();
         let toned = units.iter().any(|u| u.done || u.tone.is_some());
         if toned {
@@ -1107,22 +1136,63 @@ impl Engine {
         }
         if units.len() < 2 {
             self.mobile_characters_first(&st, n, &units);
-            return;
+            return None;
         }
         let (key, v) = self.mobile_context(n, &st);
         let mut spans = std::mem::take(&mut self.mob_spans);
-        let (sentences, prefixes) =
-            abbr_lattice::search(st.capped.predict_index(&st.lm), &st.lm, st.lm.scoring(self.profile), st.lm.word_id(&v), &units, &mut spans, if self.mobile_model().is_some() { RANK_MAX } else { SENTENCES });
+        let (idx, cfg, before) = (st.capped.predict_index(&st.lm), st.lm.scoring(self.profile), st.lm.word_id(&v));
+        let found = abbr_lattice::search(idx, &st.lm, cfg, before, &units, &mut spans, if self.mobile_model().is_some() { RANK_MAX } else { SENTENCES });
         self.mob_spans = spans;
         let item = |s: abbr_lattice::Sentence, key: &str| Pred { word: s.word, reading: s.reading, start: n, key: key.to_string(), weight: 0.0, from_next: false };
-        self.mobile_push(sentences.into_iter().map(|s| {
+        let sentence = |s: abbr_lattice::Sentence| {
             let parts: Vec<String> = s.parts.iter().map(usize::to_string).collect();
             item(s, &format!("{SENTENCE}{}", parts.join(",")))
-        }));
-        self.mobile_push(prefixes.into_iter().map(|s| item(s, &key)));
+        };
+        let whole = self.mobile_whole(idx, &units);
+        let mut split = None;
+        if let Some((score, _)) = found.top.as_ref().filter(|_| whole) {
+            let mut alt = std::mem::take(&mut self.mob_alt);
+            let better = self.mobile_apart(idx, &units, *score, |u| abbr_lattice::search(idx, &st.lm, cfg, before, u, &mut alt, 1).top);
+            self.mob_alt = alt;
+            if let Some(s) = better {
+                let at = self.pred.iter().take_while(|p| p.weight > 0.0).count();
+                self.pred.retain(|p| p.word != s.word || p.weight > 0.0);
+                if self.pred.iter().all(|p| p.word != s.word) {
+                    self.pred.insert(at, if s.parts.len() > 1 { sentence(s) } else { item(s, &key) });
+                    split = Some(at);
+                }
+            }
+        }
+        self.mobile_push(found.sentences.into_iter().map(sentence));
+        self.mobile_push(found.prefixes.into_iter().map(|s| item(s, &key)));
         // The first character alone, chosen before or not: the prefixes of a long line may have none.
         let singles = self.mobile_query(&st, n, n, &units[..1], Mode::MX, 4);
         self.mobile_push(singles);
+        split
+    }
+
+    /// docs/spec/mobile-scheme.md §5: symbols that are one syllable can be two (`ㄧㄢ` is also `ㄧ` `ㄢ`, as in 可以安裝). From the first unit on, each is taken
+    /// apart where both halves are syllables, and stays so when the likeliest text becomes likelier than `score`.
+    fn mobile_apart(&self, idx: &Index, units: &[Unit], mut score: f64, mut top: impl FnMut(&[Unit]) -> Option<(f64, abbr_lattice::Sentence)>) -> Option<abbr_lattice::Sentence> {
+        let (mut cut, mut at, mut best) = (units.to_vec(), 0, None);
+        for u in units {
+            for k in 1..u.chars.len() {
+                let (a, b) = u.chars.split_at(k);
+                if !toneless(idx, a) || !toneless(idx, b) {
+                    continue;
+                }
+                let tone = if u.done { u.tone.or(Some(FIRST_TONE)) } else { None };
+                let mut other = cut.clone();
+                other.splice(at..=at, [Unit { chars: a.to_vec(), done: false, tone: None }, self.mobile_unit(b.to_vec(), tone)]);
+                if let Some((s, text)) = top(&other).filter(|(s, _)| *s > score + APART_MARGIN) {
+                    (cut, score, best) = (other, s, Some(text));
+                    at += 1;
+                    break;
+                }
+            }
+            at += 1;
+        }
+        best
     }
 
     /// The small model, when the semantic correction is on.

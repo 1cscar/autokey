@@ -2138,6 +2138,8 @@ pub struct Engine {
     /// docs/spec/mobile-scheme.md §4: the syllable the last key, a Space, ended with the first tone, for a Backspace or another tone right after it.
     mob_marked: Option<mobile_scheme::Marked>,
     mob_spans: crate::abbr_lattice::SpanCache,
+    /// The same for the units taken apart (`mobile_apart`).
+    mob_alt: crate::abbr_lattice::SpanCache,
     /// docs/spec/mobile-scheme.md §9: the user's own words with their readings.
     user_words: Vec<(String, Vec<String>)>,
     /// Vertical 3-column expand (`set_vertical_expand`, default false): latched at window open (`Cands::win_expand`).
@@ -3587,6 +3589,7 @@ impl Engine {
             mob_tones: Vec::new(),
             mob_marked: None,
             mob_spans: Default::default(),
+            mob_alt: Default::default(),
             user_words: Vec::new(),
             vertical_expand: false,
             punct_layout: 0,
@@ -4146,6 +4149,7 @@ impl Engine {
         // Drop rebuildable lazy caches.
         self.en_index = None;
         self.mob_spans = Default::default();
+        self.mob_alt = Default::default();
         if self.drun.is_none() {
             self.d_reuse = Default::default();
         }
