@@ -27,6 +27,7 @@
 
 - 需要 Windows 10 22H2 或 Windows 11，64 位元（x64）。
 - 安裝檔沒有數位簽章，Windows 可能跳出「Windows 已保護您的電腦」。可以用 `SHA256SUMS.txt` 核對檔案。
+- 這一版從 0.3.5 升級後實際打過字，重新開機後的情況沒有測。
 - 只在一台 Windows 11 電腦上實機測試過，遇到問題請開 issue。
 
 程式碼是 AGPL-3.0-only，原始碼就是這個標籤；內含 BopoMola 的 Apache-2.0 程式（`NOTICE`）。詞庫與語言模型各自的授權列在 `LICENSES/data.md`。
