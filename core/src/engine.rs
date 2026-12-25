@@ -22,6 +22,7 @@ mod digit_layer;
 mod pinyin_mode;
 mod english_typing;
 mod mobile_scheme;
+pub(crate) use mobile_scheme::{short_cost, typed_full};
 pub use mobile_scheme::MobileState;
 mod space_behavior;
 use space_behavior::is_pref_space_unit;

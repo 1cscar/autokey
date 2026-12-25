@@ -4,6 +4,7 @@
 use crate::lm::{Lm, Scoring};
 use crate::predict::{by_length, segment_words, ByLength, Index, Unit};
 use crate::trigram::TriMemo;
+use crate::engine::{short_cost, typed_full};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -66,7 +67,8 @@ pub(crate) struct SpanCache {
     spans: HashMap<String, Arc<Vec<Edge>>>,
     /// `by_length` of the first units seen.
     lengths: HashMap<Vec<char>, Option<ByLength>>,
-    scored: Option<(Scoring, Option<u32>)>,
+    /// What the scores of `beams` depend on besides the units: the last is `typed_full`.
+    scored: Option<(Scoring, Option<u32>, bool)>,
     units: Vec<String>,
     beams: Vec<Vec<Step>>,
 }
@@ -92,7 +94,8 @@ pub(crate) fn search(idx: &Index, lm: &Lm, cfg: Scoring, v: Option<u32>, units: 
     }
     cache.at(std::ptr::from_ref(idx) as usize);
     let names: Vec<String> = units.iter().map(|u| span_key(std::slice::from_ref(u))).collect();
-    if cache.scored != Some((cfg, v)) {
+    let full = typed_full(units);
+    if cache.scored != Some((cfg, v, full)) {
         cache.beams.clear();
     }
     let same = cache.units.iter().zip(&names).take_while(|(a, b)| a == b).count();
@@ -141,8 +144,9 @@ pub(crate) fn search(idx: &Index, lm: &Lm, cfg: Scoring, v: Option<u32>, units: 
         for i in j.saturating_sub(WORD_MAX)..j {
             let Some(edges) = spans.get(&(i, j)) else { continue };
             for e in edges.iter() {
+                let short = std::f64::consts::LOG10_E * short_cost(idx, &units[i..j], &e.word.1, full, j == n);
                 for (at, p) in cache.beams[i].iter().enumerate() {
-                    let score = p.score + lm.word3_in(&mut memo, cfg, p.u, p.v, e.wid, e.lp) - cost(i, j);
+                    let score = p.score + lm.word3_in(&mut memo, cfg, p.u, p.v, e.wid, e.lp) - cost(i, j) - short;
                     to.push(Step { score, u: p.v, v: e.wid, node: i, at, word: Some(e.word.clone()) });
                 }
             }
@@ -190,7 +194,7 @@ pub(crate) fn search(idx: &Index, lm: &Lm, cfg: Scoring, v: Option<u32>, units: 
     if skipped {
         cache.beams.clear(); // a later key finds the spans left out now, so these paths are not the ones it would compute
     }
-    (cache.scored, cache.units) = (Some((cfg, v)), names);
+    (cache.scored, cache.units) = (Some((cfg, v, full)), names);
     prefixes.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
     // One or two of each length, so that a long list of one length does not hide the shorter ones.
     let mut per = HashMap::new();

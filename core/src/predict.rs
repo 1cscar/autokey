@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
 
-const TONES: [char; 4] = ['ˊ', 'ˇ', 'ˋ', '˙'];
+pub(crate) const TONES: [char; 4] = ['ˊ', 'ˇ', 'ˋ', '˙'];
 
 /// Fixed-page `u32` array (262,144 elements = 1.00 MiB per page, exact-sized tail page) backed by
 /// `AnonBuf<u32>` (`mmap(MAP_PRIVATE | MAP_ANON)` / `munmap` on Unix) so transient startup scratch
@@ -1430,6 +1430,11 @@ impl Index {
     /// Whether `chars` equals a syllable in `syls` once its tone is stripped (docs/spec/prediction.md §6).
     pub fn has_toneless_syllable(&self, chars: &[char]) -> bool {
         self.core.toneless.contains(chars) || self.layer.as_ref().is_some_and(|l| l.toneless.contains(chars))
+    }
+
+    /// Whether some syllable begins with `chars`.
+    pub(crate) fn begins_syllable(&self, chars: &[char]) -> bool {
+        self.bucket(chars).is_some()
     }
 
     #[inline]

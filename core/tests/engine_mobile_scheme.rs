@@ -1208,3 +1208,69 @@ fn a_pick_outside_the_shown_row_is_refused() {
         clear(&mut e);
     }
 }
+
+/// The engine as the product sets it up: the packs that are on, the small model, and its order.
+fn shipped() -> Engine {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let packs = root.join("data/packs");
+    let mut e = Engine::new_with_mode(&root.join("data/lexicon"), Layout::Standard, Some((&packs, PACK_IT | PACK_MEME | PACK_BEAUTY)), AssetMode::SpeedFirst).unwrap();
+    e.load_lm(&root.join("data/lm/bigram.sjlm")).unwrap();
+    e.load_tinylm(&root.join("data/lm/tinylm.sjtl")).unwrap();
+    e.set_abbreviation(true).unwrap();
+    e.set_key_scheme(3).unwrap().unwrap();
+    e
+}
+
+fn keys_of(symbols: &str) -> String {
+    symbols.chars().map(|c| Layout::Standard.key_of_symbol(c).unwrap()).collect()
+}
+
+/// §5: every step reads a unit the same way, the small model's order too: one that is a whole syllable as typed is that syllable first.
+#[test]
+fn what_was_typed_in_full_comes_first_with_and_without_the_small_model() {
+    let mut e = shipped();
+    for model in [true, false] {
+        e.set_rerank(model).unwrap();
+        for (symbols, text) in [
+            ("ㄗㄨㄛㄊㄧㄇㄨ", "做題目"),
+            ("ㄓㄧㄡㄉㄧㄧ", "只有第一"),
+            ("ㄎㄜㄧㄢㄓㄨㄤ", "可以安裝"),
+            ("ㄅㄨㄊㄞㄑㄧㄥㄔㄨ", "不太清楚"),
+        ] {
+            assert_eq!(ty(&mut e, &keys_of(symbols)).candidates[0], text, "{symbols} {model}");
+            clear(&mut e);
+        }
+        // The last unit may still be on its way to a longer one, so there the likelier word weighs more.
+        if model {
+            assert_eq!(ty(&mut e, &keys_of("ㄅㄛㄌㄧㄉㄧ")).candidates[0], "玻璃底");
+            clear(&mut e);
+        }
+        // Single symbols are a way of typing of their own: nothing is held against the longer syllables.
+        assert_eq!(ty(&mut e, &keys_of("ㄒㄩㄎ")).candidates[0], "信用卡");
+        clear(&mut e);
+    }
+}
+
+/// §4: symbols no syllable begins with are more than one. So no two syllables typed one after the other leave the list empty.
+#[test]
+fn no_two_syllables_leave_the_list_empty() {
+    let mut e = shipped();
+    e.set_rerank(false).unwrap();
+    let base = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/lexicon/mcbpmf-data.txt")).unwrap();
+    let mut all: Vec<String> = base.lines().filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_whitespace().next()).filter(|r| !r.contains('-') && r.chars().all(|c| ('ㄅ'..='ㄩ').contains(&c) || "ˊˇˋ˙".contains(c)))
+        .map(|r| r.chars().filter(|c| !"ˊˇˋ˙".contains(*c)).collect()).collect();
+    all.sort();
+    all.dedup();
+    all.retain(|r| !r.is_empty());
+    assert!(all.len() > 380, "{}", all.len());
+    // A syllable that is one symbol runs into the next one, so more of these are tried. (All of them were, once: 2 minutes.)
+    for (i, a) in all.iter().enumerate() {
+        let step = if a.chars().count() == 1 { 7 } else { 41 };
+        for b in all.iter().skip(i % step).step_by(step) {
+            let o = ty(&mut e, &keys_of(&format!("{a}{b}")));
+            assert!(!o.candidates.is_empty(), "{a} {b}");
+            clear(&mut e);
+        }
+    }
+}

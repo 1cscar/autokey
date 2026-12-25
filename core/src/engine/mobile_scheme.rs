@@ -31,6 +31,9 @@ const SLIP_MARGIN: f64 = 1.0;
 const SLIP_UNITS: usize = 4;
 /// How much likelier the text has to be, in the model's logarithm, for a syllable to be taken apart (`mobile_apart`).
 const APART_MARGIN: f64 = 1.5;
+/// `short_cost`, natural logarithm: for a syllable of several symbols, and for a single symbol. From 4 to 8 the first gives the same hits (§7).
+const SHORT_COST: f64 = 4.0;
+const SHORT_SINGLE: f64 = 2.0;
 /// The least letters of an English word offered between Chinese ones.
 pub(super) const ENGLISH_MIN: usize = 3;
 /// Where an English word goes when the keys make sense in Chinese too, and an emoji: late in the first nine.
@@ -165,6 +168,29 @@ pub(super) fn emoji_of(word: &str) -> Option<&'static str> {
 /// Whether `chars` are a syllable in some tone. The lexicon also lists every symbol under itself, and an initial alone is none, but for ㄓ to ㄙ.
 fn toneless(idx: &Index, chars: &[char]) -> bool {
     !matches!(chars, ['ㄅ'..='ㄒ']) && idx.has_toneless_syllable(chars)
+}
+
+/// docs/spec/mobile-scheme.md §5: what it costs (natural log) that `reading` goes on past what was typed: a unit that is a whole syllable as typed
+/// (`ㄊㄧ`) was most likely meant as that one, not as the beginning of a longer one (`ㄊㄧㄢ`). A single symbol counts for less, and for nothing while
+/// all units are single symbols, a way of typing of its own. `full`: some unit of the whole line has more than one. `last`: the units end with the
+/// one still being typed.
+pub(crate) fn short_cost(idx: &Index, units: &[Unit], reading: &[String], full: bool, last: bool) -> f64 {
+    if units.len() != reading.len() {
+        return 0.0;
+    }
+    let one = |(i, (u, r)): (usize, (&Unit, &String))| {
+        if u.done || r.chars().filter(|c| !crate::predict::TONES.contains(c)).count() <= u.chars.len() || !toneless(idx, &u.chars) {
+            return 0.0;
+        }
+        let cost = if u.chars.len() > 1 { SHORT_COST } else if full { SHORT_SINGLE } else { 0.0 };
+        if last && i + 1 == units.len() { cost / 2.0 } else { cost }
+    };
+    units.iter().zip(reading).enumerate().map(one).sum()
+}
+
+/// Whether some unit has more than one symbol (`short_cost`).
+pub(crate) fn typed_full(units: &[Unit]) -> bool {
+    units.iter().any(|u| u.chars.len() > 1)
 }
 
 impl Engine {
@@ -968,13 +994,13 @@ impl Engine {
         }
     }
 
-    /// docs/spec/prediction.md §6's unit rule: a symbol that does not go forward in its unit opens the next one.
+    /// docs/spec/prediction.md §6's unit rule: a symbol that does not go forward in its unit opens the next one, and so does one no syllable goes on with.
     fn mobile_symbol(&mut self, ch: char, col: usize, sym: char) -> Result<Output, EngineError> {
         let closed = self.mob_tones.get(self.pend_prev.len()).is_some_and(Option::is_some);
         if closed && !self.abbr_composer() {
             return self.mobile_noop();
         }
-        if closed || (self.abbr_composer() && self.pend[col..].iter().any(Option::is_some)) {
+        if closed || (self.abbr_composer() && (self.pend[col..].iter().any(Option::is_some) || self.mobile_past_syllable(sym))) {
             let units = self.pend_prev.len() + 1;
             if units >= ABBR_MAX_UNITS || self.syls.len() + units >= self.unit_cap() {
                 return self.mobile_noop();
@@ -987,6 +1013,16 @@ impl Engine {
         self.mob_raw.push(ch);
         self.start_syllable(ch, col, sym);
         self.handled()
+    }
+
+    /// No syllable begins with the unit's symbols and `sym`: `ㄓ` `ㄧ` are two syllables, as in 只有.
+    fn mobile_past_syllable(&self, sym: char) -> bool {
+        let mut chars: Vec<char> = self.pend.iter().flatten().copied().collect();
+        if chars.is_empty() {
+            return false;
+        }
+        chars.push(sym);
+        self.lm.as_ref().is_some_and(|st| !st.capped.predict_index(&st.lm).begins_syllable(&chars))
     }
 
     /// A tone key on unfinished symbols: it ends the only unit when that is a syllable, else the last unit keeps the tone (`ㄇˊ`).
@@ -1163,6 +1199,19 @@ impl Engine {
                 }
             }
         }
+        // A word that goes on past what was typed waits behind the likeliest text when that one does not.
+        let full = typed_full(&units);
+        let short = |reading: &[String]| short_cost(idx, &units, reading, full, true);
+        let at = self.pred.iter().take_while(|p| p.weight > 0.0).count();
+        if self.pred.get(at).is_some_and(|p| p.start == n && short(&p.reading) > 0.0) {
+            if let Some((_, s)) = found.top.filter(|(_, s)| short(&s.reading) == 0.0) {
+                let p = match self.pred.iter().position(|p| p.word == s.word) {
+                    Some(i) => self.pred.remove(i),
+                    None => if s.parts.len() > 1 { sentence(s) } else { item(s, &key) },
+                };
+                self.pred.insert(at.min(self.pred.len()), p);
+            }
+        }
         self.mobile_push(found.sentences.into_iter().map(sentence));
         self.mobile_push(found.prefixes.into_iter().map(|s| item(s, &key)));
         // The first character alone, chosen before or not: the prefixes of a long line may have none.
@@ -1252,7 +1301,9 @@ impl Engine {
             let Some(Ok(ll)) = crate::tinylm::rowpool::scope(self.rerank_pool, || m.ll_pred(&words, &key)) else { return };
             known.extend(words.iter().map(|w| w.to_string()).zip(ll));
         }
-        let ll: Vec<f64> = at.iter().map(|&i| known[&self.pred[i].word]).collect();
+        let Some(st) = self.lm.as_ref() else { return };
+        let (idx, full) = (st.capped.predict_index(&st.lm), typed_full(&units));
+        let ll: Vec<f64> = at.iter().map(|&i| known[&self.pred[i].word] - short_cost(idx, &units, &self.pred[i].reading, full, true)).collect();
         let mut order: Vec<usize> = (0..at.len()).collect();
         order.sort_by(|&a, &b| ll[b].total_cmp(&ll[a]));
         let mut from: Vec<usize> = (0..self.pred.len()).collect();
