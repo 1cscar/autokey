@@ -203,7 +203,7 @@ impl Engine {
         self.space_behavior == 1
             && self.mobile_on()
             && self.mob_tones.get(self.pend_prev.len()).copied().flatten().is_none()
-            && (self.pend_prev.is_empty() || self.mob_tones.iter().any(Option::is_some))
+            && (0..self.pend_prev.len()).all(|i| self.mob_tones.get(i).copied().flatten().is_some())
             && self.pend.iter().any(Option::is_some)
             && self.mobile_syllable(&self.pend.iter().flatten().collect())
     }
@@ -457,7 +457,7 @@ impl Engine {
             // `ㄧ` `ㄊㄢ` was `ㄊㄧㄢ` with two keys the wrong way round.
             let column = |c: char| self.layout.key_of_symbol(c).and_then(|k| self.layout.symbol_of(k)).map_or(0, |x| x.0);
             for (i, w) in units.windows(2).enumerate() {
-                if w[0].tone.is_none() && w[1].chars.iter().all(|&c| w[0].chars.iter().all(|&d| column(c) != column(d))) {
+                if !w[0].done && w[0].tone.is_none() && w[1].chars.iter().all(|&c| w[0].chars.iter().all(|&d| column(c) != column(d))) {
                     let mut chars: Vec<char> = w[0].chars.iter().chain(&w[1].chars).copied().collect();
                     chars.sort_by_key(|&c| column(c));
                     let mut v = with(i + 1, chars);
@@ -1015,8 +1015,20 @@ impl Engine {
             .chain([&self.pend])
             .enumerate()
             .filter(|(_, u)| u.iter().any(Option::is_some))
-            .map(|(i, u)| Unit { chars: u.iter().flatten().copied().collect(), done: false, tone: self.mob_tones.get(i).copied().flatten() })
+            .map(|(i, u)| self.mobile_unit(u.iter().flatten().copied().collect(), self.mob_tones.get(i).copied().flatten()))
             .collect()
+    }
+
+    /// A tone ends a syllable: symbols that are one with it are that syllable and not the beginning of a longer one (`ㄉㄧˇ` is not `ㄉㄧㄢˇ`). One symbol
+    /// stays a beginning, as `ㄇˊ` is one of `ㄇㄧㄥˊ`.
+    fn mobile_unit(&self, chars: Vec<char>, tone: Option<char>) -> Unit {
+        if tone.is_some() && chars.len() > 1 {
+            let mark = tone.filter(|&t| t != FIRST_TONE); // the first tone has none in a reading
+            if self.mobile_syllable(&chars.iter().copied().chain(mark).collect()) {
+                return Unit { chars, done: true, tone: mark };
+            }
+        }
+        Unit { chars, done: false, tone }
     }
 
     /// The context in front of syllable `s`: the learner's key and the model's history word.
@@ -1083,7 +1095,7 @@ impl Engine {
         let n = self.syls.len();
         let Some(st) = self.lm.clone().filter(|_| self.predict_on && self.cursor == n) else { return };
         let units = self.mobile_units();
-        let toned = units.iter().any(|u| u.tone.is_some());
+        let toned = units.iter().any(|u| u.done || u.tone.is_some());
         if toned {
             self.pred = self.mobile_query(&st, n, n, &units, Mode::MX, PREDICT_MAX);
         }

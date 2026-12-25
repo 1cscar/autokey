@@ -1,7 +1,8 @@
 //! Hit rates of key scheme 3 with the text in front as an app gives it (docs/spec/mobile-scheme.md §7), with and without the small model's order:
 //!   cargo run --release -p core --example front_eval -- <rows> [more]
 //! Rows are `text in front|text|reading`. Each row is cut into the longest words of the lexicon (1 to 4 characters), each typed after everything in
-//! front of it; `phrase` is the first five characters of a row typed without a break. `A`: the first symbol of every character; `C`: all but the tones.
+//! front of it; `phrase` is the first five characters of a row typed without a break. `A`: the first symbol of every character; `C`: all but the tones;
+//! `S` and `T`: the same with the tone of the last of several characters.
 use core::engine::*;
 use std::path::Path;
 
@@ -42,7 +43,7 @@ fn main() {
             }
         }
     }
-    for mode in ["A", "C"] {
+    for mode in ["A", "C", "T", "S"] {
         for model in [false, true] {
             e.set_rerank(model).unwrap();
             let mut n = [[0usize; 4]; 6];
@@ -50,9 +51,13 @@ fn main() {
                 e.reset(ResetMode::Discard);
                 e.set_left_context(left);
                 let mut row = Vec::new();
-                for s in syl {
-                    for c in s.chars().filter(|c| Layout::Standard.key_of_symbol(*c).is_some()).take(if mode == "A" { 1 } else { 3 }) {
+                for (i, s) in syl.iter().enumerate() {
+                    for c in s.chars().filter(|c| Layout::Standard.key_of_symbol(*c).is_some()).take(if matches!(mode, "A" | "S") { 1 } else { 3 }) {
                         row = e.key(Key::ch(Layout::Standard.key_of_symbol(c).unwrap(), 0)).unwrap().candidates;
+                    }
+                    if matches!(mode, "T" | "S") && i + 1 == syl.len() && i > 0 {
+                        let key = s.chars().find_map(|c| "ˊˇˋ˙".chars().position(|t| t == c)).map_or('\'', |t| ['6', '3', '4', '7'][t]);
+                        row = e.key(Key::ch(key, 0)).unwrap().candidates;
                     }
                 }
                 let rank = row.iter().position(|w| w == answer);

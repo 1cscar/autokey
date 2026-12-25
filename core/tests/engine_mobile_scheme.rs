@@ -951,6 +951,38 @@ fn space_marks_the_last_unit_when_an_earlier_one_has_a_tone() {
     }
 }
 
+/// §4, the Space setting 1: one tone in the middle of a line typed without them does not make Space mark the last unit; Space sends what is shown.
+#[test]
+fn space_sends_when_an_earlier_unit_has_no_tone() {
+    use KeyKind::*;
+    let mut e = engine(Layout::Standard);
+    e.set_space_behavior(1).unwrap().unwrap();
+    // ㄨㄣ ㄗˋ ㄙ ㄏ ㄅㄨ ㄊㄞ ㄑㄧㄥ ㄔㄨ
+    for keys in ["jpy4nc1jw9fu/tj", "wu0a6wu0", "a6wu0rup"] {
+        let first = ty(&mut e, keys).candidates[0].clone();
+        assert_eq!((e.mobile_ui_state(), e.mobile_preselected()), (1, Some(0)), "{keys}");
+        let o = key(&mut e, Space);
+        assert_eq!((o.commit, e.mobile_state()), (first, MobileState::Idle), "{keys}");
+    }
+    // Every unit in front has one: the tones are being typed.
+    ty(&mut e, "a6wu0 rup");
+    assert_eq!(e.mobile_ui_state(), 5);
+    assert_eq!(key(&mut e, Space).commit, "");
+}
+
+/// §5: a tone ends a syllable, so `ㄉㄧˇ` is 底 and never the beginning of `ㄉㄧㄢˇ`. One symbol with a tone is still a beginning.
+#[test]
+fn a_syllable_with_a_tone_is_that_syllable() {
+    let mut e = engine(Layout::Standard);
+    for (keys, word, longer) in [("1ixu2u3", "玻璃底", "玻璃點"), ("fu/tj3", "清楚", "青蠢"), ("fu/tj'", "清出", "青春"), ("fu/tjp'", "青春", "青窗")] {
+        clear(&mut e);
+        let row = ty(&mut e, keys).candidates;
+        assert!(row.iter().any(|w| w == word) && row.iter().all(|w| w != longer), "{keys}: {row:?}");
+    }
+    clear(&mut e);
+    assert!(ty(&mut e, "a6wu0").candidates.iter().any(|w| w == "明天"));
+}
+
 /// Right after a Space that marked the first tone, Backspace takes back the tone only and a tone key replaces it; after any other key they do as ever.
 #[test]
 fn the_tone_a_space_marked_can_be_taken_back_or_replaced() {
